@@ -1,31 +1,18 @@
 # Praxinoscope
 
-An agent skill that uses Codex's built-in image tool to draw a game's art in bulk and keep it consistent. A coding agent (Claude Code, or Codex itself) reads `SKILL.md`, writes a style pack and a manifest, runs the batches, checks the results and stops at a few gates where a person decides.
+[![CI](https://github.com/DozenTwelve/Praxinoscope/actions/workflows/ci.yml/badge.svg)](https://github.com/DozenTwelve/Praxinoscope/actions/workflows/ci.yml)
 
-The core idea fits in one line: **in a set of assets, what stays fixed and what changes.** Every reference picture says "take these things from that picture, change the rest". The manifest writes both down, and prompts, staleness, checks and redraws all come from it.
+An agent skill that draws a game's art in bulk with Codex's built-in image tool and keeps it consistent and managed.
 
-## What it does
+![one cold start: seven looks explored, one style chosen, the game scene](showcase/img/hero.webp)
 
-- **Find a style.** It can search for references and download them with an honest client. `describe` reverses a style pack from them. `explore` draws every look × subject and `matrix` lays the results out as a comparison grid. `narrow` turns the chosen row into a style pack.
-- **Fill a game.** `run` makes one `codex exec` per picture. It runs in parallel, resumes after an interruption, can wait out the usage limit overnight, and never retries a blocked picture. `status` lists stale pictures and `run --stale 1` redraws them.
-- **Check.**
-  - `lint` catches manifest mistakes.
-  - `check` checks aspect, transparency and seams.
-  - `sheet` makes contact sheets.
-  - `scene` shows the pictures in a game-resolution preview.
-  - `serve` opens the asset library in a local web page, where a person can keep, reject with a reason, or accept.
-- **Make it game-ready.**
-  - `bake`: game size, palette, alpha cut, seamless tiles, colour bled under transparency.
-  - Frame sequences: aligned by ink overlap and pinned where still, with sprite sheet, gif and onion skin.
-  - `motion`: bobbing and recolours drawn in code.
-  - `export`: a TexturePacker-JSON atlas (PixiJS, Phaser, importers elsewhere), and Godot `.tres` if asked.
-- **3D to 2D.** `turn` renders a glb with Blender into 4 or 8 directions with walk cycles, all in one camera and one light, and the renders feed the same bake and export.
+*A new agent with only `SKILL.md`, on "an octopus repairing books in an undersea library": seven looks for four subjects, one style chosen and narrowed, baked into the game at 1920×1080.*
 
-## Requirements
+## Why
 
-- [Codex CLI](https://github.com/openai/codex), logged in. It does all the drawing.
-- Python 3 and [uv](https://docs.astral.sh/uv/). Commands that touch pixels run as `uv run --with pillow prax.py …`.
-- Optional: Blender (`blender` on `PATH` or `BLENDER=`) for `turn`.
+Codex comes with a built-in image tool, and most people's image quota goes unused. Drawing one good picture is easy. A game needs hundreds of pictures, with the same character in every pose and one palette and camera throughout, and you need to know which pictures went stale after a change. That part is hard, and it is what this skill does.
+
+A coding agent (Claude Code, or Codex itself) reads `SKILL.md`, writes a style pack and a manifest, runs the batches, checks the results and stops at a few gates where a person decides. The core idea fits in one line: **in a set of assets, what stays fixed and what changes.** Every reference says what to take from it and what to change. The manifest writes both down, and prompts, staleness, checks and redraws all come from it.
 
 ## Install
 
@@ -43,9 +30,88 @@ git clone https://github.com/DozenTwelve/Praxinoscope
 ./Praxinoscope/install/install.sh      # links into ~/.claude/skills and ~/.agents/skills
 ```
 
-`--copy` copies instead of linking; `--uninstall` removes both.
+`--copy` copies instead of linking; `--uninstall` removes both. It needs the [Codex CLI](https://github.com/openai/codex), logged in, and [uv](https://docs.astral.sh/uv/) (more under [Requirements](#requirements)).
 
-Then ask for art in plain words, for example "I'm making a small top-down pixel survival game; draw a first batch: the hero's walk, two enemies and a floor tile, and export it for Godot." The agent picks the skill up by itself.
+Then ask for art in plain words, for example "I'm making a small top-down pixel survival game; draw a first batch: the hero's walk, two enemies and a floor tile, and export it for Godot." The agent picks up the skill by itself.
+
+## What it does
+
+All pictures below came out of the experiments that built the skill. Codex drew them unless the text says otherwise, and the labels are the asset ids and file names the skill wrote. [More pictures](showcase/README.md).
+
+### 1. Explore looks
+
+`explore` draws every look in the style pack against the same few subjects, and `matrix` lays out the results as a grid. `narrow` turns the chosen row into a style pack. This grid is for a late-night subway game: 8 looks × 4 subjects in one batch.
+
+<img src="showcase/img/explore-subway.webp" width="460" alt="8 looks × 4 subjects for a subway game">
+
+### 2. Keep what must stay, change the rest
+
+Each manifest entry names its reference and says what to `keep` ("the whole sprite line for line") and what to `change` ("only the face: sad"). With `"same": "silhouette"`, `check` measures that the outline did not move. Six characters, each a base sprite followed by its expressions:
+
+![six characters and their expressions](showcase/img/doomer-cast.webp)
+
+### 3. Every "no" becomes a rule
+
+A rejected picture moves to `_rejected/<id>.<reason>.png`, and the reason becomes a rule in a new version of the style pack. When a reference changes, `status` lists the pictures that depended on it and `run --stale 1` redraws them. These portraits were learned from Disco Elysium's painting style; the person's reference pictures are not shown. Left to right: `too-realistic` (v1), `onehue` (v4), `stale` (v5 changed the portraits), and the one now in the game.
+
+![portrait versions: too-realistic, onehue, stale, final](showcase/img/rejected-cards.webp)
+
+### 4. A style from references
+
+The agent can search for references; `prax ref` downloads them with an honest client and records where each one came from, and `describe` writes a style pack from them. Top: public-domain plates from Ernst Haeckel's *Kunstformen der Natur* (1904). Bottom: insects and towers for a tower-defence game, drawn in that style.
+
+![Haeckel plates on top, the game's insects and towers below](showcase/img/haeckel.webp)
+
+Plates via Wikimedia Commons / Biodiversity Heritage Library: [56](https://commons.wikimedia.org/wiki/File:Kunstformen_der_Natur_(Tafel_56)_BHL47388257.jpg), [17](https://commons.wikimedia.org/wiki/File:Kunstformen_der_Natur_(Tafel_17)_BHL47388053.jpg), [64](https://commons.wikimedia.org/wiki/File:Kunstformen_der_Natur_(Tafel_64)_BHL47388303.jpg), [85](https://commons.wikimedia.org/wiki/File:Kunstformen_der_Natur_(Tafel_85)_BHL47388417.jpg).
+
+### 5. Fill a set
+
+`run` makes one `codex exec` per picture. It runs in parallel, resumes after an interruption, waits out the usage limit overnight and never retries a blocked picture. Two approved pilots became the style reference for these 36 Shan Hai Jing cards, and all 36 came out right on the first try.
+
+![36 Shan Hai Jing cards](showcase/img/shanhai-all.webp)
+
+### 6. Make it game-ready
+
+`bake` crops each picture to its subject, scales it to game size, presses it to the pack's palette, cuts alpha and makes tiles seamless. Frame sequences are aligned by ink overlap and pinned where still, with a sprite sheet, gif and onion skin. `motion` draws bobbing and recolours in code. `export` writes a TexturePacker-JSON atlas (PixiJS, Phaser, importers elsewhere), plus Godot `.tres` if asked. In each pair, the drawing is on the left and the baked sprite on the right:
+
+![drawings and their baked sprites](showcase/img/neon-bake.webp)
+
+### 7. 3D to 2D
+
+`lift` sends a drawing to fal.ai and gets a glb back (about $0.30 each). `turn` renders it with Blender in 8 directions, with walk cycles, one camera and one light. Top: a drawing made for lifting, with flat light and no shadows. Bottom: the counter-example. The attendant's painted shadows were baked into the texture as colour.
+
+![drawings and their models turning](showcase/img/lift.webp)
+
+### 8. Review in the browser
+
+`serve` opens the asset library in a local page, grouped by kind, with stale and unreviewed filters, the picture at game size, and lint warnings at the top. A person keeps a picture or rejects it with a reason, and the reason feeds step 3. From the command line, `lint` catches manifest mistakes, `check` checks aspect, transparency and seams, `sheet` makes contact sheets and `scene` shows a game-resolution preview.
+
+![the serve page on the neon project](showcase/img/serve.webp)
+
+### 9. Tested on new agents
+
+Four times, a new session in an empty folder got one sentence about a game and nothing about the skill. All four picked up the skill on their own. The picture at the top is the third session; the [records](review/coldstart.md) list what each one did and what was fixed after it.
+
+## Where it comes from
+
+| | |
+|---|---|
+| [![Dark Pattern](showcase/img/game-darkpattern.webp)](https://darkpattern.diamonddoge.org/) | [![Road's End](showcase/img/game-roads-end.webp)](https://re.diamonddoge.org/) |
+| **Dark Pattern**: poker-hand combat and loot rerolls in the browser, in a woodcut look. [Play](https://darkpattern.diamonddoge.org/) · [itch.io](https://dozentwelve.itch.io/dark-pattern) | **Road's End**: a short survival-horror demo, a snowy road at night with one flashlight. [Play](https://re.diamonddoge.org/) · [itch.io](https://dozentwelve.itch.io/roads-end) |
+
+The skill grew out of making the art for these two games. Dark Pattern's art was drawn mostly by `gpt-image-2.5-flare` through OpenRouter, about 360 image calls at 1–2 cents each, and a few pictures came from Codex. It kept one manifest of every asset, one style text in front of every prompt, rejects with the reason, and a cost ledger. Codex drew Road's End's props, trees, cars and ground. Praxinoscope is that practice written down for Codex.
+
+## Numbers
+
+- 325 Codex drawings across all the test projects' logs, with a median of 64 seconds and 110k input tokens each. Most of those tokens were cached: 23.4M of 27.3M in the first overnight run.
+- That night, 168 `codex exec` calls in a row all succeeded, up to 8 in parallel.
+- Cold starts: 8, 18, 51 and 9 drawings, in 1, 4, 5 and 3 rounds. One of the four was Codex itself as the agent, filing its pictures with `prax take` ([record](review/formb.md)).
+
+## Requirements
+
+- [Codex CLI](https://github.com/openai/codex), logged in. It does all the drawing.
+- Python 3 and [uv](https://docs.astral.sh/uv/). Commands that touch pixels run as `uv run --with pillow prax.py …`.
+- Optional: Blender (`blender` on `PATH` or `BLENDER=`) for `turn`, and a fal.ai key in `FAL_KEY` for `lift`.
 
 Inside Codex's `workspace-write` sandbox, Codex draws in its own session and files each picture with `prax take`. A nested `run` and `serve` need the person's own terminal. `skill/praxinoscope/references/codex.md` explains the details.
 
@@ -66,6 +132,7 @@ log.tsv review.tsv _rejected/   calls, verdicts, rejected pictures with the reas
 - `tools/`: `validate_skill.py` and `trigger_check.py`, checks on the skill itself.
 - `.claude-plugin/`, `install/`: the plugin and marketplace manifests, and the install script.
 - `test/`: fixture projects the skill was tested on. Images are not committed.
+- `showcase/`: the pictures on this page and a few more, with `build.py`, which rebuilds them from the experiment folders. These are the only committed images.
 - `review/`: cold-start records, with fresh agents using only `SKILL.md`, and the 3D research.
 - `AGENTS.md`: rules for working in this repo. `CHANGELOG.md`.
 - `DESIGN.md`, `REPORT.md`: working notes (Chinese).

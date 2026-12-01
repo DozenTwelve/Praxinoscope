@@ -1,4 +1,4 @@
-# images stay local for now (user: code and docs only)
+# images stay local (user: code and docs only), except the chosen showcase pictures
 *.png
 *.jpg
 *.jpeg
@@ -7,3 +7,4 @@
 __pycache__/
 .DS_Store
 *.glb
+!showcase/img/**
