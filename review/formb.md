@@ -1,6 +1,6 @@
 # 形态 B 冷启动验收（2026-12-01）
 
-Codex 自己当 agent。skill 装在 `~/.agents/skills/praxinoscope`（符号链接；冷启动那段时间临时指向 worktree 里带 `take` 的版本，跑完已指回 main）。新文件夹 `/Users/a1212/Projects/prax-formb`，`codex exec --sandbox workspace-write`，续聊用 `codex exec resume <thread> -c sandbox_mode="workspace-write"`（`resume` 没有 `--sandbox`，不写就退回用户默认的 full access）。用户贴：
+Codex 自己当 agent。skill 装在 `~/.agents/skills/praxinoscope`（符号链接；冷启动那段时间临时指向 worktree 里带 `take` 的版本，跑完已指回 main）。新文件夹 `~/Projects/prax-formb`，`codex exec --sandbox workspace-write`，续聊用 `codex exec resume <thread> -c sandbox_mode="workspace-write"`（`resume` 没有 `--sandbox`，不写就退回用户默认的 full access）。用户贴：
 
 > 我在做一个小的横版解谜游戏，主题是深夜的自助洗衣店，画风想要 1960 年代的儿童绘本（平涂、有限色、印刷颗粒）。先帮我出一小批试试：主角 1 张、2 个道具、1 张背景。
 

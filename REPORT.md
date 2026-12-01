@@ -104,4 +104,4 @@
 
 **机器上留下的**
 - `~/.agents/skills/praxinoscope` 符号链接（给 Codex），`~/.codex` 没动。
-- `/Users/a1212/Projects/prax-coldstart2`、`/Users/a1212/Projects/prax-formb` 两个冷启动文件夹；Orca 里多了一个 `prax-formb` 仓库条目；`/private/tmp/prax-review-test-*`。形态 B 留下的 serve 终端我关了。
+- `~/Projects/prax-coldstart2`、`~/Projects/prax-formb` 两个冷启动文件夹；Orca 里多了一个 `prax-formb` 仓库条目；`/private/tmp/prax-review-test-*`。形态 B 留下的 serve 终端我关了。

@@ -1,2 +1,2 @@
 #!/bin/bash
-exec uv run -q --with pillow /Users/a1212/Projects/Praxinoscope/skill/praxinoscope/scripts/prax.py "$@"
+exec uv run -q --with pillow "$(dirname "$0")/../skill/praxinoscope/scripts/prax.py" "$@"

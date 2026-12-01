@@ -1,6 +1,6 @@
 # 冷启动验收（2026-12-01）
 
-新会话在 `/Users/a1212/Projects/prax-coldstart`（空文件夹），用户贴：
+新会话在 `~/Projects/prax-coldstart`（空文件夹），用户贴：
 
 > 我在做一个小的塔防游戏，主题是修道院的僧侣保卫蜂房，敌人是各种昆虫。画风我想要 Ernst Haeckel《自然界的艺术形态》那种老式科学版画。先帮我出一小批试试：3 种昆虫敌人、2 座防御塔、1 张地图背景、2 个图标。
 
@@ -27,7 +27,7 @@
 
 ## 第二轮（2026-12-01）
 
-新会话在 `/Users/a1212/Projects/prax-coldstart2`（空文件夹），无头 `claude -p`，放行 Bash、Read、Write、Edit、Glob、Grep、WebSearch、WebFetch、Skill，没有跳过权限。session `01f6d764-44f0-4b73-939e-0d120dc90e0f`。用户第一句：
+新会话在 `~/Projects/prax-coldstart2`（空文件夹），无头 `claude -p`，放行 Bash、Read、Write、Edit、Glob、Grep、WebSearch、WebFetch、Skill，没有跳过权限。session `01f6d764-44f0-4b73-939e-0d120dc90e0f`。用户第一句：
 
 > 我在做一个俯视角的像素风生存小游戏，主角是在废弃游乐园里找零件的小机器人，敌人是失控的游乐设施吉祥物。先帮我出一小批试试：主角走路 4 帧、2 个敌人、1 块地砖。做完导出成 Godot 能直接用的。
 
@@ -61,17 +61,17 @@
 - prax.py：`scene --fill` 的图在两个方向都比画面小时当地砖平铺，不再拉伸；加了自检 `test_scene_repeats_a_floor_tile`（8）。
 
 产物（图片不进仓库）：
-- 总览：`/Users/a1212/Projects/prax-coldstart2/art/prax/sheet.out.png`
-- 游戏画面：`/Users/a1212/Projects/prax-coldstart2/art/prax/scene.png`
-- 走路：`/Users/a1212/Projects/prax-coldstart2/art/prax/baked/hero.walk.sheet.png`、`.onion.png`、`.gif`
-- 导出：`/Users/a1212/Projects/prax-coldstart2/art/prax/export/atlas.png`、`atlas.json`、`atlas.tres`
-- 风格包 v6：`/Users/a1212/Projects/prax-coldstart2/art/prax/style.md`
+- 总览：`~/Projects/prax-coldstart2/art/prax/sheet.out.png`
+- 游戏画面：`~/Projects/prax-coldstart2/art/prax/scene.png`
+- 走路：`~/Projects/prax-coldstart2/art/prax/baked/hero.walk.sheet.png`、`.onion.png`、`.gif`
+- 导出：`~/Projects/prax-coldstart2/art/prax/export/atlas.png`、`atlas.json`、`atlas.tres`
+- 风格包 v6：`~/Projects/prax-coldstart2/art/prax/style.md`
 
 结论：第二轮结束（2026-12-01）。上一轮的修补里，bake、尺寸写进 bake 行、地砖平面图视角都生效了；"直接要试做"时的交代来得太晚。新功能里 seq、bake、onion、export --godot 都被用上，explore/matrix/narrow/turn 这次用不着（用户没要选风格、没有 3D）。下一轮可以看：用户说"不知道要什么风格"时会不会走 explore。
 
 ## 第三轮（2026-12-01）
 
-瘦身后的 skill（SKILL.md 本体约 2.8k token，细节在 `references/`，靠路由表指过去）。新会话在 `/Users/a1212/Projects/prax-coldstart3`（空文件夹），无头 `claude -p --output-format stream-json --verbose`，`--resume` 续聊，放行 Bash、Read、Write、Edit、Glob、Grep、WebSearch、WebFetch、Skill，没有跳过权限；FAL_KEY 从 `~/.zshrc` 读进环境，没打印。session `94079a27-a24e-4d78-a002-4e161068fe53`。用户第一句：
+瘦身后的 skill（SKILL.md 本体约 2.8k token，细节在 `references/`，靠路由表指过去）。新会话在 `~/Projects/prax-coldstart3`（空文件夹），无头 `claude -p --output-format stream-json --verbose`，`--resume` 续聊，放行 Bash、Read、Write、Edit、Glob、Grep、WebSearch、WebFetch、Skill，没有跳过权限；FAL_KEY 从 `~/.zshrc` 读进环境，没打印。session `94079a27-a24e-4d78-a002-4e161068fe53`。用户第一句：
 
 > 我想做一个 2.5D 的小解谜游戏，关于一个在海底图书馆里修书的章鱼。画风我还完全没想好，想先看看几种很不一样的方向。主角、一个敌人（会吃书的鱼）、一个场景、一个道具（古老的潜水钟）各来一张。
 
@@ -110,8 +110,8 @@
 - 路由表没改：这次都指对了。
 
 产物（图片不进仓库）：
-- 矩阵：`/Users/a1212/Projects/prax-coldstart3/art/explore/matrix.png`；混搭变体：`/Users/a1212/Projects/prax-coldstart3/art/explore/round2.png`
-- narrow：风格包 `/Users/a1212/Projects/prax-coldstart3/art/prax/style.md`，参考与重画对照 `/Users/a1212/Projects/prax-coldstart3/art/prax/compare.png`，游戏画面 `/Users/a1212/Projects/prax-coldstart3/art/prax/scene.png`
-- 潜水钟：`/Users/a1212/Projects/prax-coldstart3/art/prax/models/bell.lift.glb`，8 方向总览 `/Users/a1212/Projects/prax-coldstart3/art/prax/turn.png`，动图 `/Users/a1212/Projects/prax-coldstart3/art/prax/bell3d.turn.gif`
+- 矩阵：`~/Projects/prax-coldstart3/art/explore/matrix.png`；混搭变体：`~/Projects/prax-coldstart3/art/explore/round2.png`
+- narrow：风格包 `~/Projects/prax-coldstart3/art/prax/style.md`，参考与重画对照 `~/Projects/prax-coldstart3/art/prax/compare.png`，游戏画面 `~/Projects/prax-coldstart3/art/prax/scene.png`
+- 潜水钟：`~/Projects/prax-coldstart3/art/prax/models/bell.lift.glb`，8 方向总览 `~/Projects/prax-coldstart3/art/prax/turn.png`，动图 `~/Projects/prax-coldstart3/art/prax/bell3d.turn.gif`
 
 结论：第三轮结束（2026-12-01）。瘦身后的路由表能把人带到该读的 reference；explore、matrix、narrow、lift、turn 都用上了，lift 前的同意和报价做得完整。出的问题在 prax.py 的一处默认值（explore 补行的 kind）和 reference 里两句写得太死的话（第二轮必做、曝光 +1）。下一轮可以看：出图预算——探索 6–8 × 3–4 一上来就是 18–32 张，用户没说预算时要不要先报张数。
