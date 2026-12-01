@@ -10,6 +10,7 @@
                                        [--say "NAME|LINE"] [--pixel N]
     uv run --with pillow prax.py bake  PROJECT [--only ID,ID] [--force 1]   # sequences ("seq" in the manifest) as one
     uv run --with pillow prax.py motion PROJECT ID|SEQ NAME [--bob 0.05] [--frames 4] [--swap aaaaaa:bbbbbb,...] [--ms 125]
+    uv run --with pillow prax.py export PROJECT [--out DIR] [--max 2048] [--pad 2] [--extrude 1] [--godot 1]
     python3 prax.py describe PROJECT PIC [PIC ...] --ask "Write a style guide …"   # Codex looks, writes, draws nothing
     uv run --with pillow prax.py ref   PROJECT URL NAME [--note "what it is"]     # a reference from the web
     uv run --with pillow prax.py cut   PROJECT IMAGE --grid 6x4 [--box x0,y0,x1,y1] [--inset 0.03] [--name N]
@@ -550,12 +551,16 @@ def pin(base, im, cells=64, still=32):
 
 
 def bake_seq(proj, name, ids, assets, b):
-    """Frames -> aligned to frame 0, pinned, cropped to the box of all of them, all scaled alike, then the sheet."""
+    """Frames -> aligned to frame 0, pinned (unless the bake says "align": false), cropped to the box of all of them,
+    all scaled alike, then the sheet."""
     from PIL import Image
     ims = [Image.open(out_png(proj, i)).convert("RGBA") for i in ids]
     ims = [im if im.size == ims[0].size else im.resize(ims[0].size, Image.LANCZOS) for im in ims]
     frames, a0 = [ims[0]], ink(ims[0])
     for aid, im in zip(ids[1:], ims[1:]):
+        if b.get("align") is False:  # meant to change size (an explosion, growing): aligning would undo it
+            frames.append(im)
+            continue
         p = align(a0, ink(im))
         f, share = pin(ims[0], warp(im, *p))
         frames.append(f)
@@ -641,6 +646,136 @@ def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=125):
             ims[n] = out
     write_seq(proj, name, ims, [ms] * len(ims), [f"{name}.{i}" for i in range(len(ims))])
     print(f"baked/{name}.sheet.png\t{len(ims)} frames")
+
+
+# ---------- export: atlases for engines ----------
+
+def extruded(im, e):
+    """The picture with its edge pixels repeated e times around it, so a filtering engine never samples a neighbour."""
+    from PIL import Image
+    if not e:
+        return im
+    w, h = im.size
+    wide = Image.new("RGBA", (w + 2 * e, h))  # first the side columns stretched out, then the top and bottom rows
+    wide.paste(im.crop((0, 0, 1, h)).resize((e, h), Image.NEAREST), (0, 0))
+    wide.paste(im.crop((w - 1, 0, w, h)).resize((e, h), Image.NEAREST), (w + e, 0))
+    wide.paste(im, (e, 0))
+    out = Image.new("RGBA", (w + 2 * e, h + 2 * e))
+    out.paste(wide.crop((0, 0, w + 2 * e, 1)).resize((w + 2 * e, e), Image.NEAREST), (0, 0))
+    out.paste(wide.crop((0, h - 1, w + 2 * e, h)).resize((w + 2 * e, e), Image.NEAREST), (0, h + e))
+    out.paste(wide, (0, e))
+    return out
+
+
+def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
+    """baked/ -> atlas pages + TexturePacker JSON (hash), which PixiJS and Phaser load: each frame's rectangle, a pivot
+    (also as "anchor", the key Pixi reads) and duration in ms for sequence frames; sequences under "animations";
+    several pages linked by meta.related_multi_packs. Packing is shelves, tallest first; a sequence stays on one page.
+    Every picture is extruded (its edge repeated) and padded. godot: also a Godot 4 SpriteFrames .tres per page."""
+    from PIL import Image
+    _, specs, assets, _ = load(proj)
+    baked, out = os.path.join(proj, "baked"), out or os.path.join(proj, "export")
+    groups = []  # ([(frame name, picture, extra json)], sequence name or None)
+    for aid, a in assets.items():
+        src, dst = out_png(proj, aid), os.path.join(baked, aid + ".png")
+        if not os.path.exists(src):
+            print(f"{aid}\tnot drawn")
+        elif not os.path.exists(dst):
+            print(f"{aid}\tNOT BAKED" + ("" if specs.get("kind: " + a["kind"], {}).get("bake") else
+                                         f" (kind {a['kind']} has no bake: line)") + ", left out")
+        else:
+            if os.path.getmtime(dst) < os.path.getmtime(src):
+                print(f"{aid}\tSTALE BAKE: out/ is newer than baked/, run bake")
+            if not a.get("seq"):
+                groups.append(([(aid, Image.open(dst).convert("RGBA"), {})], None))
+    for f in sorted(glob.glob(os.path.join(baked, "*.sheet.json"))):  # sequences: the manifest's and motion's
+        meta, name = json.load(open(f)), os.path.basename(f)[:-len(".sheet.json")]
+        ids = seqs(assets).get(name)  # None: made by motion
+        if ids and ([fr["id"] for fr in meta["frames"]] != ids or not all(os.path.exists(out_png(proj, i)) for i in ids)):
+            print(f"{name}\tNOT BAKED: its sheet does not match the drawn frames (one rejected or added?), left out; run bake")
+            continue
+        sheet = Image.open(os.path.join(baked, meta["image"])).convert("RGBA")
+        groups.append(([(fr["id"], sheet.crop((fr["x"], fr["y"], fr["x"] + fr["w"], fr["y"] + fr["h"])),
+                         {"pivot": {"x": round(meta["anchor"][0] / fr["w"], 4), "y": round(meta["anchor"][1] / fr["h"], 4)},
+                          "duration": fr["ms"]}) for fr in meta["frames"]], name))
+
+    names = [n for frames, _ in groups for n, _, _ in frames]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:  # e.g. an asset "x.0" and frame 0 of motion's "x"
+        sys.exit("export: two pictures would share the name " + ", ".join(twice) + "; rename one")
+
+    def fit(shelves, im):  # shelves: [y, height, x used]; returns where im goes, or None
+        w, h = im.width + 2 * extrude + pad, im.height + 2 * extrude + pad
+        for s in shelves:
+            if h <= s[1] and s[2] + w - pad <= maxside:
+                s[2] += w
+                return s[2] - w, s[0]
+        y = sum(s[1] for s in shelves)
+        if y + h - pad <= maxside and w - pad <= maxside:
+            shelves.append([y, h, w])
+            return 0, y
+
+    pages = []  # [shelves, [(name, picture, extra, x, y)], {sequence: [frame names]}]
+    for frames, name in sorted(groups, key=lambda g: -max(im.height for _, im, _ in g[0])):
+        fresh = [[], [], {}]
+        for page in pages + [fresh]:
+            shelves = [s[:] for s in page[0]]
+            spots = [fit(shelves, im) for _, im, _ in frames]
+            if None not in spots:
+                break
+        else:
+            sys.exit(f"export: {name or frames[0][0]} does not fit in {maxside}x{maxside}; raise --max")
+        if page is fresh:
+            pages.append(page)
+        page[0][:] = shelves
+        page[1] += [(n, im, x, xy[0], xy[1]) for (n, im, x), xy in zip(frames, spots)]
+        if name:
+            page[2][name] = [n for n, _, _ in frames]
+    if not pages:
+        sys.exit("export: nothing baked yet; run bake first")
+    os.makedirs(out, exist_ok=True)
+    for old in os.listdir(out):  # an earlier export may have had more pages; only our own names
+        if re.fullmatch(r"atlas(-\d+)?\.(png|json|tres)", old):
+            os.remove(os.path.join(out, old))
+    stems = ["atlas"] if len(pages) == 1 else [f"atlas-{i}" for i in range(len(pages))]
+    for stem, (_, items, anims) in zip(stems, pages):
+        W = max(x + im.width + 2 * extrude for _, im, _, x, _ in items)
+        H = max(y + im.height + 2 * extrude for _, im, _, _, y in items)
+        atlas, frames = Image.new("RGBA", (W, H)), {}
+        for n, im, extra, x, y in items:
+            atlas.paste(extruded(im, extrude), (x, y))
+            pivot = {"anchor": extra["pivot"]} if "pivot" in extra else {}
+            frames[n] = {"frame": {"x": x + extrude, "y": y + extrude, "w": im.width, "h": im.height}, "rotated": False,
+                         "trimmed": False, "spriteSourceSize": {"x": 0, "y": 0, "w": im.width, "h": im.height},
+                         "sourceSize": {"w": im.width, "h": im.height}, **extra, **pivot}
+        atlas.save(os.path.join(out, stem + ".png"))
+        meta = {"app": "praxinoscope", "version": "1.0", "image": stem + ".png", "format": "RGBA8888",
+                "size": {"w": W, "h": H}, "scale": "1"}
+        if len(pages) > 1:
+            meta["related_multi_packs"] = [s + ".json" for s in stems if s != stem]
+        json.dump({"frames": frames, "animations": anims, "meta": meta}, open(os.path.join(out, stem + ".json"), "w"), indent=1)
+        if godot and anims:
+            godot_frames(os.path.join(out, stem + ".tres"), stem + ".png", anims, frames)
+        print(f"{os.path.join(out, stem)}.png\t{W}x{H}\t{len(frames)} frames\t{len(anims)} sequences")
+
+
+def godot_frames(path, image, anims, frames):
+    """A Godot 4 SpriteFrames resource: one animation per sequence, each frame an AtlasTexture region of the page.
+    The texture path is relative to the .tres, so keep the two side by side in the Godot project."""
+    subs, out = [], []
+    for name, ids in anims.items():
+        base = frames[ids[0]]["duration"]
+        cells = []
+        for fid in ids:
+            r = frames[fid]["frame"]
+            subs.append(f'[sub_resource type="AtlasTexture" id="f{len(subs)}"]\natlas = ExtResource("1")\n'
+                        f'region = Rect2({r["x"]}, {r["y"]}, {r["w"]}, {r["h"]})\n')
+            cells.append(f'{{\n"duration": {frames[fid]["duration"] / base!r},\n"texture": SubResource("f{len(subs) - 1}")\n}}')
+        out.append(f'{{\n"frames": [{", ".join(cells)}],\n"loop": true,\n"name": &{json.dumps(name)},\n"speed": {1000 / base!r}\n}}')
+    with open(path, "w") as f:
+        f.write(f'[gd_resource type="SpriteFrames" load_steps={len(subs) + 2} format=3]\n\n'
+                f'[ext_resource type="Texture2D" path="{image}" id="1"]\n\n' + "\n".join(subs) +
+                f'\n[resource]\nanimations = [{", ".join(out)}]\n')
 
 
 # ---------- serve: the asset library, and where a person says yes / no ----------
@@ -834,6 +969,9 @@ if __name__ == "__main__":
     elif cmd == "motion":
         motion(proj, pos[2], pos[3], float(opts.get("bob", 0)), int(opts.get("frames", 4)), opts.get("swap", ""),
                int(opts.get("ms", 125)))
+    elif cmd == "export":
+        export(proj, opts.get("out"), int(opts.get("max", 2048)), int(opts.get("pad", 2)), int(opts.get("extrude", 1)),
+               opts.get("godot", "0") not in ("0", ""))
     elif cmd == "describe":
         describe(proj, pos[2:], opts["ask"], opts.get("effort", "medium"))
     elif cmd == "ref":

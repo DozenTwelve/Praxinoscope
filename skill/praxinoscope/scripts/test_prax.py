@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Self-check for prax.py's local parts (no Codex calls):  uv run --with pillow test_prax.py"""
-import json, os, sys, tempfile
+import glob, json, os, sys, tempfile
 
 from PIL import Image, ImageChops, ImageDraw
 
@@ -143,6 +143,24 @@ def test_bake_sequence_keeps_the_body_still():
         assert os.path.exists(os.path.join(d, "baked", "w" + ext))
 
 
+def test_bake_sequence_align_false_keeps_growth():
+    def grow(align):
+        d = project('## kind: fx\nbake: {"size": 64, "resample": "box", "alpha": 110%s}\nA burst.\n' % align,
+                    [{"id": f"g{i}", "kind": "fx", "subject": "x", "seq": "g"} for i in range(3)])
+        os.makedirs(os.path.join(d, "out"))
+        for i, r in enumerate((80, 86, 92)):  # each frame ~7% bigger: inside what align would scale away
+            im = Image.new("RGBA", (256, 256))
+            ImageDraw.Draw(im).ellipse((128 - r, 128 - r, 128 + r, 128 + r), fill=(255, 140, 0, 255))
+            im.save(os.path.join(d, "out", f"g{i}.png"))
+        prax.bake(d, {})
+        return [Image.open(os.path.join(d, "baked", f"g{i}.png")).getchannel("A").getbbox() for i in range(3)]
+    off = grow(', "align": false')
+    widths = [b[2] - b[0] for b in off]
+    assert widths[0] < widths[1] < widths[2], off
+    on = grow("")
+    assert max(b[2] - b[0] for b in on) - min(b[2] - b[0] for b in on) < widths[2] - widths[0], on  # aligned: flattened
+
+
 def test_motion_swaps_colours_and_bobs():
     d = project("## kind: c\nA character.\n", [{"id": "c", "kind": "c", "subject": "x"}])
     os.makedirs(os.path.join(d, "out"))
@@ -160,6 +178,65 @@ def test_motion_swaps_colours_and_bobs():
     boxes = [sheet.crop((f["x"], 0, f["x"] + f["w"], f["h"])).getchannel("A").getbbox() for f in meta["frames"]]
     assert len(boxes) == 4 and {b[3] for b in boxes} == {40}, boxes  # the feet stay on the ground
     assert boxes[2][1] > boxes[0][1]                                  # half way, the top has come down
+
+
+def test_export_packs_pages_extrudes_and_reads_back():
+    import contextlib, io, random
+    rnd = random.Random(1)
+    assets = [{"id": f"p{i}", "kind": "k", "subject": "x"} for i in range(12)] + \
+             [{"id": f"w{i}", "kind": "k", "subject": "x", "seq": "w", "ms": 100 + 20 * i} for i in range(3)] + \
+             [{"id": "raw", "kind": "k", "subject": "x"}, {"id": "nobake", "kind": "plain", "subject": "x"}]
+    d = project('## kind: k\nbake: {"size": 40}\nA.\n\n## kind: plain\nB.\n', assets)
+    for sub in ("out", "baked"):
+        os.makedirs(os.path.join(d, sub))
+    pics = {}
+    for a in assets:
+        im = Image.new("RGBA", (rnd.randint(5, 60), rnd.randint(5, 60)))
+        im.putdata([(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256), rnd.choice((0, 255))) for _ in range(im.width * im.height)])
+        im.save(os.path.join(d, "out", a["id"] + ".png"))
+        if a["id"] not in ("raw", "nobake") and not a.get("seq"):
+            im.save(os.path.join(d, "baked", a["id"] + ".png"))
+            pics[a["id"]] = im
+    frames = [Image.new("RGBA", (24, 30), (40 * i, 200, 90, 255)) for i in range(3)]
+    for i, f in enumerate(frames):
+        f.save(os.path.join(d, "baked", f"w{i}.png"))
+        pics[f"w{i}"] = f
+    prax.write_seq(d, "w", frames, [100, 120, 140], ["w0", "w1", "w2"])
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+        prax.export(d, maxside=128, pad=2, extrude=1, godot=True)
+    assert "raw\tNOT BAKED" in log.getvalue() and "nobake\tNOT BAKED (kind plain has no bake: line)" in log.getvalue(), log.getvalue()
+    pages = sorted(glob.glob(os.path.join(d, "export", "atlas-*.json")))
+    assert len(pages) > 1, pages  # 14 pictures up to 60px do not fit in one 128px page
+    seen = {}
+    for p in pages:
+        meta = json.load(open(p))
+        assert sorted(meta["meta"]["related_multi_packs"]) == sorted(os.path.basename(q) for q in pages if q != p)
+        atlas = Image.open(os.path.join(d, "export", meta["meta"]["image"])).convert("RGBA")
+        assert max(atlas.size) <= 128
+        rects = []
+        for n, f in meta["frames"].items():
+            r = f["frame"]
+            assert list(atlas.crop((r["x"], r["y"], r["x"] + r["w"], r["y"] + r["h"])).getdata()) == list(pics[n].getdata()), n
+            for y in range(r["h"]):  # extruded: the column left of the picture repeats its first column
+                assert atlas.getpixel((r["x"] - 1, r["y"] + y)) == pics[n].getpixel((0, y)), n
+            assert atlas.getpixel((r["x"] - 1, r["y"] - 1)) == pics[n].getpixel((0, 0)), n  # and the corner
+            rects.append((r["x"] - 1, r["y"] - 1, r["x"] + r["w"] + 1, r["y"] + r["h"] + 1))
+            seen[n] = f
+        for i, a in enumerate(rects):
+            for b in rects[:i]:
+                assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1], (a, b)  # no overlap, extrusion too
+        if "w" in meta["animations"]:
+            assert meta["animations"]["w"] == ["w0", "w1", "w2"]
+            assert [meta["frames"][n]["duration"] for n in meta["animations"]["w"]] == [100, 120, 140]
+            assert meta["frames"]["w0"]["pivot"] == meta["frames"]["w0"]["anchor"] == {"x": 0.5, "y": 1.0}
+            assert 'name": &"w"' in open(p[:-5] + ".tres").read()
+    assert set(seen) == set(pics), set(pics) ^ set(seen)
+    os.remove(os.path.join(d, "out", "w1.png"))  # a frame rejected after the bake: its old sheet must not ship
+    with contextlib.redirect_stdout(log):
+        prax.export(d, maxside=128)
+    assert "w\tNOT BAKED" in log.getvalue()
+    assert not any("w0" in json.load(open(p))["frames"] for p in glob.glob(os.path.join(d, "export", "atlas*.json")))
 
 
 if __name__ == "__main__":

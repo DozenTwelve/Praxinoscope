@@ -202,7 +202,7 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
 3. `run --stale`：风格包改了以后重画旧图。
 4. 清单检查：参考图找不到、多张参考图没写 role、重复的参考图（老板娘第一版就有）。
 5. ~~帧序列做全~~（2026-12-01 做了，见下面"第 5 项的决定"）：对齐、钉住不动的部分、精灵表、动画预览，程序生成的动作（晃身体、换色）。
-6. 导出给引擎：图集 + 元数据。
+6. ~~导出给引擎~~（2026-12-01 做了，见下面"第 6 项的决定"）：图集 + 元数据。
 7. 3D：Blender（本机已装，`/opt/homebrew/bin/blender`），2D 转 3D 多半要用外部 API（用户）。先查 GitHub 和各家 API。
 8. 探索：画风 × 主体自动写清单、拼对比矩阵（地铁那组是演示）。
 9. 形态 B：Codex 自己读 SKILL.md 跑。
@@ -217,7 +217,21 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
 - **整组 bake**：对齐、pin 之后用所有帧的并集外框裁，同一个缩放，`bake_one` 关掉单张裁切。产物 `baked/<id>.png` 每帧一张，外加 `baked/<seq>.sheet.png/.sheet.json/.gif/.onion.png`。json 中性：每帧矩形、id、ms、锚点（第 0 帧墨迹的底边中点，对齐后每帧同一点）。第 6 项在它上面做。
 - **程序动作** `motion`：不进清单，命令直接写 `baked/<名>.*`，serve 扫 `baked/*.sheet.json` 也能播。`--bob` 以脚底为定点压扁再回来；`--swap` 精确换色，所以要在 bake 过（压了色板）的图上用。
 - **neon 实测**：单张 bake 时 4 帧的缩放是 4.29 到 5.17（每 100 原图像素对应的成品像素），帧间大小跳 20%；整组 bake 只有一个缩放、帧都是 27×40。和第 0 帧不同的像素：单张 bake 79/63/79%，整组 72/35/63%。walk2、walk4 只 pin 住 7%、13%：Codex 把整个人重画了（walk2 的头大了约 19%），对齐救不了，bake 会对 pin < 20% 的帧报警，叫人看洋葱图重画。
-- **已知局限**：按墨迹重合找缩放，姿势收拢的帧会被放大（walk2 被放大 11.6%，方向反了）。爆炸这类本来就该变大的序列不该对齐，现在没有开关，要用时加。
+- **已知局限**：按墨迹重合找缩放，姿势收拢的帧会被放大（walk2 被放大 11.6%，方向反了）。爆炸这类本来就该变大的序列不该对齐：bake 行写 `"align": false`，只留共享外框和共享缩放（第 6 项时补上）。
+
+### 第 6 项的决定：导出给引擎（2026-12-01）
+
+- **命令** `export PROJECT [--out DIR] [--max 2048] [--pad 2] [--extrude 1] [--godot 1]`，默认写进 `PROJECT/export/`。输入是 `baked/`：清单里每张单图的 `baked/<id>.png`，加上 `baked/*.sheet.json` 的每一帧（清单的序列和 motion 做的都算）。画了没 bake 的逐条报 `NOT BAKED`（kind 没有 bake 行也说明），baked 比 out 旧的报 `STALE BAKE`，都照常导出其余的。
+- **格式只做一种：TexturePacker JSON（hash）**。查过源码（2026-12-01，pixijs dev 的 `Spritesheet.ts`、`spritesheetAsset.ts`，phaser master 的 `JSONHash.js`）：
+  - Pixi 读 `frame`、`rotated`、`trimmed`、`spriteSourceSize`、`sourceSize`、`anchor`（不读 `pivot`）、顶层 `animations`（名字 → 帧名数组），多页靠 `meta.related_multi_packs`（相对 json 的路径数组）；`meta.image` 相对 json 所在目录。
+  - Phaser 读 `anchor || pivot`，不读 `animations`、不读多页（每页单独 `load.atlas`），顶层其他键放进 `texture.customData`。
+  - 两家都不读 `duration`；它是 Aseprite 导出的写法，留着给要的人。
+  - 所以每个序列帧同时写 `pivot`（TexturePacker 自己的键）和 `anchor`（Pixi 的键），值是 sheet.json 的 anchor 除以帧宽高。单图不写 pivot，用引擎默认。不旋转、不裁边（bake 已经裁过），`trimmed: false`。
+- **打包**：shelf，按高度从高到低，先放进第一个放得下的页；一个序列整组放进同一页（Pixi 的 `animations` 只在本页的帧里找）。不追求省空间：neon 44 张出来是 2011×141 的一长条，引擎照样读。单张比 `--max` 大直接报错。
+- **extrude 全部做，默认 1 像素**：本来只有无缝地砖和最近邻的像素图需要，但给每张图都 extrude 没坏处，只多几个像素，省掉一条"哪些图要"的判断。
+- **Godot 4**：`--godot 1` 每页写一个 SpriteFrames `.tres`，每个序列一个动画，每帧一个内嵌 AtlasTexture；`speed` = 1000/第 0 帧 ms，`duration` = 本帧 ms/第 0 帧 ms。约 20 行，所以做了。贴图路径写成相对 .tres 的 `atlas.png`。本机没有 Godot，没在 Godot 里实际打开过。单图不进 .tres。
+- **不做其他引擎**（Unity、Cocos、Defold……）：TexturePacker JSON 是事实标准，各家都有现成的导入插件，再写一种格式只是重复。
+- **验证**：neon（像素图 + 走路序列）和 cards（480×672 的卡，`--max 2048` 分成 3 页）都导出过；一个 PixiJS 页面从 CDN 加载导出的 json，播 `char.suit.walk`、摆几张单图，截图确认能读。
 
 **不做**：多后端，出图暂时只锚定 Codex；游戏、关卡、把测试项目画到满意。
 

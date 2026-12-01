@@ -110,6 +110,7 @@ log.tsv         one line per call: time, id, ok/FAIL/BLOCKED, seconds, tokens, e
 review.tsv      the person's verdicts from serve: time, id, keep/reject/accept, reason
 baked/<id>.png  the picture as the game uses it (bake)
 baked/<seq>.*   a sequence: .sheet.png + .sheet.json (for the engine), .gif and .onion.png (for people)
+export/atlas*   everything baked, packed for the engine (export)
 _rejected/      rejected pictures, the reason in the name: <id>.<reason>.png
 ```
 
@@ -144,6 +145,7 @@ Start the file with: version, which kind of consistency, where it is seen (displ
 - `seamless`: for tiles; blends in a copy shifted by half so it always tiles
 - transparent pixels always get the colour of their opaque neighbours (the model leaves coloured halos under alpha 0, which engines bleed into the edge when they filter); visible pixels are unchanged
 - `glow`: for lights added in-game; the model's "black" becomes pure black and the edges fade out, otherwise it adds a box
+- `align`: `false` for a sequence that is meant to change size or place (an explosion, growing); its frames are then neither aligned nor pinned, only cropped to one box and scaled alike
 
 ### assets.json
 
@@ -179,6 +181,7 @@ uv run --with pillow prax.py scene PROJECT shot.png --fill bg.room-night --put g
 uv run --with pillow prax.py bake PROJECT              # game-size pictures per the bake: lines; --only, --force 1
 uv run --with pillow prax.py motion PROJECT girl girl.idle --bob 0.03 --frames 6       # frames made in code
 uv run --with pillow prax.py motion PROJECT girl.walk girl.walk.red --swap ff2d95:c8102e  # recolour, exact hex
+uv run --with pillow prax.py export PROJECT --max 2048 --pad 2 --godot 1   # atlas pages + JSON for the engine
 ```
 
 - `run`: one `codex exec` per picture in an empty temp folder (reasoning effort low), references passed as `--image=refN.png`. Drawn pictures are skipped, so it resumes; entries wait for their references. Three failures in a row almost always mean the 5-hour usage limit: with `--wait` it sleeps that many seconds and goes on, so it can run overnight. Blocked pictures are not retried. It does not start while `lint` reports errors. When Codex is cut off, the picture is often already in `~/.codex/generated_images/<thread>/`; the script picks it up.
@@ -187,6 +190,7 @@ uv run --with pillow prax.py motion PROJECT girl.walk girl.walk.red --swap ff2d9
 - `sheet`: everything at one height on grey (grey shows through transparency), `/` starts a row; **put the anchor first**. Judge "is this one batch" only from a sheet.
 - `bake`: redoes a picture only when the original is newer. For pixel games, give `scene` the `baked/<id>.png` paths. A sequence is baked as one: each frame is aligned to frame 0 by scale and shift (by where the drawing overlaps most, not by its outer box, which a stepping foot moves), parts that barely differ from frame 0 take frame 0's pixels (no redraw jitter), then all frames share one crop box and one scale. It writes `baked/<seq>.sheet.png` (one row) and `.sheet.json` (each frame's rectangle, order, ms, and the anchor: bottom centre of frame 0's drawing, the same point in every frame), a `.gif`, and an `.onion.png` with the frames and, under each, what differs from frame 0 in pink. `serve` plays sequences at the top of the page.
 - `motion`: no Codex. From a still (an id) or a sequence (its name), baked pictures where there are any: `--bob` squashes by that share of the height and back, feet fixed; `--swap` maps exact colours (use it on baked palette pictures). Writes the same `baked/<name>.*` files.
+- `export`: packs every baked picture and sequence frame (the manifest's and motion's) into `export/atlas.png` + `atlas.json`, or `atlas-0`, `atlas-1` … when one page of `--max` pixels is not enough (a sequence stays on one page). The JSON is TexturePacker's hash format, which PixiJS (`Assets.load`, sequences under `animations`, pages linked) and Phaser (`load.atlas`) read and most engines have an importer for; sequence frames carry `duration` (ms) and a pivot (`pivot` and `anchor`, 0–1). Each picture's edge pixels are repeated once around it (`--extrude`) so filtering never bleeds a neighbour in. `--godot 1` adds a SpriteFrames `.tres` per page. It lists what is drawn but not baked, and stale bakes; bake first.
 - `scene`: one frame at game resolution (background covers the frame, sprites or props placed as `id:x:foot-y:height`, optional dialogue box, `--pixel 4` for a nearest-neighbour pixel game). A picture that looks good alone does not count; look at it in the game. The scene is a quick check, not a level to polish.
 
 ## After each batch
