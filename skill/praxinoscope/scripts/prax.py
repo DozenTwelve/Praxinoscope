@@ -13,6 +13,8 @@
     uv run --with pillow prax.py export PROJECT [--out DIR] [--max 2048] [--pad 2] [--extrude 1] [--godot 1]
     python3 prax.py turn  PROJECT MODEL.glb NAME --kind KIND [--views 8] [--angle 30] [--ortho 1] [--size 512]
                                        [--action Walk] [--fps 12]          # Blender renders, not Codex drawings
+    uv run --with pillow prax.py lift PROJECT ID [--model fal-ai/trellis-2] [--resolution 1024] [--faces 50000] [--seed 1]
+                                       [--resume REQUEST_ID] [--timeout 600] [--force 1]   # out/ID.png -> models/ID.glb (fal.ai, FAL_KEY)
     python3 prax.py take  PROJECT ID [IMAGE]    # drawing in a Codex session: the prompt for ID; then file IMAGE as ID
     python3 prax.py describe PROJECT PIC [PIC ...] --ask "Write a style guide …"   # Codex looks, writes, draws nothing
     uv run --with pillow prax.py ref   PROJECT URL NAME [--note "what it is"]     # a reference from the web
@@ -307,6 +309,8 @@ def status(proj):
         s = ("BLOCKED" if aid in blocked else "-") if not os.path.exists(out_png(proj, aid)) else \
             f"stale ({old[aid]})" if aid in old else "ok"
         print(f"{aid}\t{a['kind']}\t{s}" + (f"\tseq {a['seq']}" if a.get("seq") else ""))
+    for glb, s in lift_stale(proj).items():
+        print(f"{glb}\tmodel\t{s}")
     err, warn = lint(proj, blocks, assets, specs)
     for e in err + warn:
         print("lint:", e)
@@ -908,6 +912,116 @@ def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, act
           + f") in out/, {res['engine']}; the model's actions: {', '.join(res['actions']) or 'none'}")
 
 
+# ---------- lift: a picture -> a 3D model (fal.ai), the other way from turn ----------
+
+FAL_PRICE = {"fal-ai/trellis-2": {512: 0.25, 1024: 0.30, 1536: 0.35}}  # USD a call, fal's model page, 2026-12-01
+FAL_POLL = 5
+FAL_BILLING = "https://fal.ai/dashboard/billing"
+
+
+def fal_http(url, key=None, body=None, out=None):
+    """One request with curl (Python's urllib has failed SSL checks under uv's Python): (http code, body text).
+    The key goes in through curl's config on stdin, never on the command line, so ps and errors never show it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd = ["curl", "-sS", "--max-time", "300", "-w", "\n%{http_code}", "-K", "-"]
+        if body is not None:
+            json.dump(body, open(os.path.join(tmp, "body.json"), "w"))
+            cmd += ["-H", "Content-Type: application/json", "--data-binary", "@" + os.path.join(tmp, "body.json")]
+        if out:
+            cmd += ["-L", "-o", out]
+        conf = f'header = "Authorization: Key {key}"\n' if key else ""
+        p = subprocess.run(cmd + [url], input=conf, capture_output=True, text=True)
+    text, _, code = p.stdout.rpartition("\n")
+    if p.returncode or not code.isdigit():
+        return 0, (p.stderr.strip()[-200:] or "curl failed").replace(key or "\0", "***")
+    return int(code), text
+
+
+def fal_fail(what, code, text, rid=None, model=None, aid=None):
+    try:
+        detail = json.loads(text).get("detail", text)
+    except (ValueError, AttributeError):
+        detail = text
+    msg = f"lift: {what} failed (HTTP {code}): {str(detail)[:400]}"
+    if code in (401, 402, 403) or re.search(r"locked|balance", str(detail), re.I):
+        msg += f"\nNot retried. Check the account at {FAL_BILLING}, or ask fal support (a new account can stay locked for a while after a top-up)."
+    if rid:
+        msg += f"\nNothing more is charged by fetching it later: lift PROJECT {aid} --model {model} --resume {rid}"
+    sys.exit(msg)
+
+
+def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed=1, resume=None, timeout=600, force=False):
+    """out/<id>.png -> models/<id>.glb via a fal.ai queue endpoint, and models/<id>.json: endpoint, parameters,
+    request id, the picture's sha1, time and estimated price. One submit per call and never a retry, so a failure
+    never charges twice; a timeout prints the request id for --resume, which only fetches. FAL_KEY is read from the
+    environment and never written anywhere."""
+    import base64, io
+    from PIL import Image
+    key = os.environ.get("FAL_KEY") or sys.exit("lift: FAL_KEY is not set. Make a key at https://fal.ai/dashboard/keys and "
+                                                "export it in your shell profile (e.g. ~/.zshrc); it is never written to the project.")
+    src, glb, side = out_png(proj, aid), os.path.join(proj, "models", aid + ".glb"), os.path.join(proj, "models", aid + ".json")
+    if not os.path.exists(src):
+        sys.exit(f"lift: no out/{aid}.png; draw it first")
+    sha = file_sha1(src)
+    if not resume and not force and os.path.exists(glb) and os.path.exists(side) and json.load(open(side)).get("source_sha1") == sha:
+        sys.exit(f"lift: models/{aid}.glb is already from this picture; --force 1 pays for it again")
+    params = {"resolution": resolution, "decimation_target": faces, "texture_size": 2048, "seed": seed}
+    base, t = "https://queue.fal.run/" + "/".join(model.split("/")[:2]), time.time()
+    if resume:
+        rid = resume
+        status_url, response_url = f"{base}/requests/{rid}/status", f"{base}/requests/{rid}"
+    else:
+        im = Image.open(src)
+        im.thumbnail((1024, 1024))
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        body = {"image_url": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(), **params}
+        code, text = fal_http("https://queue.fal.run/" + model, key, body)  # the one call that costs money
+        if code != 200:
+            fal_fail("submit", code, text)
+        sub = json.loads(text)
+        rid, status_url, response_url = sub["request_id"], sub["status_url"], sub["response_url"]
+        print(f"lift: submitted {aid} to {model}, request {rid}", flush=True)
+    while True:
+        code, text = fal_http(status_url, key)
+        if code not in (200, 202):
+            fal_fail("status", code, text, rid, model, aid)
+        state = json.loads(text).get("status")
+        if state == "COMPLETED":
+            break
+        if time.time() - t > timeout:
+            sys.exit(f"lift: still {state} after {timeout} s; fetch it later without paying again:\n"
+                     f"  lift PROJECT {aid} --model {model} --resume {rid}")
+        time.sleep(FAL_POLL)
+    code, text = fal_http(response_url, key)
+    if code != 200 or "model_glb" not in text:
+        fal_fail("result", code, text, rid, model, aid)
+    os.makedirs(os.path.join(proj, "models"), exist_ok=True)
+    code, err = fal_http(json.loads(text)["model_glb"]["url"], out=glb + ".part")  # a public file: no key
+    if code != 200:
+        fal_fail("download", code, err, rid, model, aid)
+    os.replace(glb + ".part", glb)
+    price = FAL_PRICE.get(model, {}).get(resolution)
+    json.dump({"id": aid, "endpoint": model, "params": params, "request_id": rid, "source": f"out/{aid}.png",
+               "source_sha1": sha, "lifted": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(time.time() - t),
+               "price_usd": price}, open(side, "w"), indent=1)
+    print(f"models/{aid}.glb\t{os.path.getsize(glb) // 1024} KB\t{round(time.time() - t)} s\t~${price}\t"
+          f"next: turn PROJECT models/{aid}.glb NAME --kind K")
+
+
+def lift_stale(proj):
+    """models/<id>.glb -> "ok" or why it is stale: its picture was redrawn (or is gone) since it was lifted. Renders
+    made from it go stale on their own once it is lifted again (turn_stale follows the model's sha1)."""
+    res = {}
+    for side in sorted(glob.glob(os.path.join(proj, "models", "*.json"))):
+        rec, rel = json.load(open(side)), "models/" + os.path.basename(side)[:-5] + ".glb"
+        if "source_sha1" in rec:
+            src = os.path.join(proj, rec["source"])
+            res[rel] = (f"stale ({rec['source']} missing)" if not os.path.exists(src) else
+                        f"stale ({rec['source']} redrawn; lift again)" if file_sha1(src) != rec["source_sha1"] else "ok")
+    return res
+
+
 # ---------- serve: the asset library, and where a person says yes / no ----------
 
 def library(proj):
@@ -1234,6 +1348,10 @@ if __name__ == "__main__":
         turn(proj, pos[2], pos[3], opts.get("kind") or sys.exit("turn: --kind KIND (a '## kind:' in style.md)"),
              int(opts.get("views", 8)), float(opts.get("angle", 30)), opts.get("ortho", "1") not in ("0", ""),
              int(opts.get("size", 512)), opts.get("action"), float(opts.get("fps", 12)))
+    elif cmd == "lift":
+        lift(proj, pos[2], opts.get("model", "fal-ai/trellis-2"), int(opts.get("resolution", 1024)),
+             int(opts.get("faces", 50000)), int(opts.get("seed", 1)), opts.get("resume"), int(opts.get("timeout", 600)),
+             opts.get("force", "0") not in ("0", ""))
     elif cmd == "take":
         take(proj, pos[2], pos[3] if len(pos) > 3 else None)
     elif cmd == "describe":

@@ -118,6 +118,7 @@ review.tsv      the person's verdicts from serve: time, id, keep/reject/accept, 
 baked/<id>.png  the picture as the game uses it (bake)
 baked/<seq>.*   a sequence: .sheet.png + .sheet.json (for the engine), .gif and .onion.png (for people)
 export/atlas*   everything baked, packed for the engine (export)
+models/<id>.glb a 3D model lifted from out/<id>.png (lift); models/<id>.json says how and from which picture
 _rejected/      rejected pictures, the reason in the name: <id>.<reason>.png
 ```
 
@@ -199,6 +200,7 @@ python3 prax.py explore PROJECT --kind probe --subject hero="…" --subject coin
 uv run --with pillow prax.py matrix PROJECT matrix.png --h 240   # looks x subjects, labelled, gaps kept
 python3 prax.py narrow PROJECT woodblock ../pack                  # picked look(s) -> a new style pack's start
 python3 prax.py turn PROJECT models/fox.glb fox --kind fox --views 8 --angle 30 --action Walk --fps 12   # Blender, not Codex
+uv run --with pillow prax.py lift PROJECT chest       # out/chest.png -> models/chest.glb on fal.ai (FAL_KEY); --resume REQUEST_ID
 ```
 
 - `run`: one `codex exec` per picture in an empty temp folder (reasoning effort low), references passed as `--image=refN.png`. Drawn pictures are skipped, so it resumes; entries wait for their references. Three failures in a row almost always mean the 5-hour usage limit: with `--wait` it sleeps that many seconds and goes on, so it can run overnight. Blocked pictures are not retried. It does not start while `lint` reports errors. When Codex is cut off, the picture is often already in `$CODEX_HOME/generated_images/<thread>/` (`~/.codex` by default); the script picks it up.
@@ -209,6 +211,13 @@ python3 prax.py turn PROJECT models/fox.glb fox --kind fox --views 8 --angle 30 
 - `motion`: no Codex. From a still (an id) or a sequence (its name), baked pictures where there are any: `--bob` squashes by that share of the height and back, feet fixed; `--swap` maps exact colours (use it on baked palette pictures). Writes the same `baked/<name>.*` files.
 - `export`: packs every baked picture and sequence frame (the manifest's and motion's) into `export/atlas.png` + `atlas.json`, or `atlas-0`, `atlas-1` … when one page of `--max` pixels is not enough (a sequence stays on one page). The JSON is TexturePacker's hash format, which PixiJS (`Assets.load`, sequences under `animations`, pages linked) and Phaser (`load.atlas`) read and most engines have an importer for; sequence frames carry `duration` (ms) and a pivot (`pivot` and `anchor`, 0–1). Each picture's edge pixels are repeated once around it (`--extrude`) so filtering never bleeds a neighbour in. `--godot 1` adds a SpriteFrames `.tres` per page, holding the sequences; single pictures are regions in the JSON, or use their `baked/` PNGs. It lists what is drawn but not baked, and stale bakes; bake first.
 - `turn`: when one character must be seen from several sides (4 or 8 directions, a walk in each) and look the same in all of them, which Codex cannot draw reliably, render it from a 3D model (a glb) with Blender (`blender` on PATH or `BLENDER=`) instead. It writes `out/<id>.png` (`fox.sw`, or `fox.walk.sw.03` with one `seq` per direction) and entries with `"render"`: `run` never sends them to Codex, and they are stale only when the model file or the camera changed (run `turn` again). One camera, light and scale for every view and action, so bake keeps the frame whole and the anchor is the floor point. Renders look 3D; to bring them into the style pack, use one as a `keep` reference ("same pose and framing, drawn in the style").
+- `lift`: when the person wants a 3D model, or one thing seen turning (a set of views that must match), and has no model: one drawn picture becomes `models/<id>.glb` on fal.ai (`fal-ai/trellis-2` by default; `--resolution 1024`, `--faces 50000`, `--seed 1`), then `turn PROJECT models/<id>.glb NAME --kind K`. **Ask first**: the picture is uploaded to fal and the model's maker, and each call costs about $0.30; before a batch, say the total. The key comes only from `FAL_KEY` in the environment; never write it into a file or print it. `models/<id>.json` records the endpoint, parameters, request id, the picture's sha1 and the price; `status` reports the model stale when its picture is redrawn, and renders from it go stale once it is lifted again. It submits once and never retries: when fal says the account is locked or out of money (new accounts can stay locked for a while after a top-up), stop and send the person to fal's billing page or support; when it times out, `--resume REQUEST_ID` fetches the result without paying again. Draw the picture for it in its own kind:
+  ```markdown
+  ## kind: lift
+  spec: {"ar": "1:1", "alpha": true}
+  A square picture (1:1) made to be turned into a 3D model: ONE object alone, centred, whole, on a transparent background. Seen from the front, slightly from above. Flat even light from every side: no cast shadows, no dark shading side, no rim light, no glow; every surface shows its own colour. Full, solid shapes, a clear silhouette, no thin loose parts.
+  ```
+  Lessons from testing: shadows and dark sides are baked into the model's colours (a figure with a shaded half came back with a black face); glowing parts become plain colour; the back is the model's own guess. A flat-lit chest came back nearly perfect.
 - `scene`: one frame at game resolution (background covers the frame, sprites or props placed as `id:x:foot-y:height`, optional dialogue box, `--pixel 4` for a nearest-neighbour pixel game). `--tile 1` repeats the fill unscaled instead (a baked floor tile). A picture that looks good alone does not count; look at it in the game. The scene is a quick check, not a level to polish.
 
 ## After each batch

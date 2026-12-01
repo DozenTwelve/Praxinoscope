@@ -400,6 +400,98 @@ def test_take_files_a_session_picture_like_run():
     assert prax.stale(d, blocks, assets) == {"base": "prompt changed"}
 
 
+FAKE_CURL = r'''#!%s
+# a stand-in for curl that answers like fal's queue; it logs each call's command line and whether a key came in
+import json, os, sys
+args, conf = sys.argv[1:], sys.stdin.read() if "-K" in sys.argv else ""
+url, mode = args[-1], open(os.environ["FAKE_MODE"]).read()
+call = {"url": url, "argv": args, "key": "Authorization: Key " in conf}
+if "--data-binary" in args:
+    import base64, io
+    from PIL import Image
+    sent = json.load(open(args[args.index("--data-binary") + 1][1:]))["image_url"].split(",", 1)[1]
+    call["size"] = Image.open(io.BytesIO(base64.b64decode(sent))).size
+with open(os.environ["FAKE_LOG"], "a") as f:
+    f.write(json.dumps(call) + "\n")
+base = "https://queue.fal.run/fal-ai/trellis-2/requests/r1"
+if url.endswith("/fal-ai/trellis-2"):
+    body, code = ({"detail": "User is locked. Reason: Exhausted balance."}, 403) if mode == "locked" else \
+                 ({"request_id": "r1", "status_url": base + "/status", "response_url": base}, 200)
+elif url.endswith("/status"):
+    body, code = {"status": "IN_QUEUE" if mode == "queue" else "COMPLETED"}, 200
+elif url == base:
+    body, code = {"model_glb": {"url": "https://v3.fal.media/files/x.glb"}}, 200
+else:
+    open(args[args.index("-o") + 1], "wb").write(b"glTF fake model")
+    body, code = "", 200
+sys.stdout.write((json.dumps(body) if body else "") + "\n" + str(code))
+'''
+
+
+def test_lift_submits_once_keeps_the_key_secret_and_goes_stale_with_its_picture():
+    import contextlib, io
+    d = project("## kind: lift\nx\n", [{"id": "chest", "kind": "lift", "subject": "x"}])
+    os.makedirs(os.path.join(d, "out"))
+    Image.new("RGBA", (2048, 1024), (200, 100, 0, 255)).save(os.path.join(d, "out", "chest.png"))
+    bin_, log, mode, secret = os.path.join(d, "bin"), os.path.join(d, "calls.log"), os.path.join(d, "mode"), "fal_SECRET-key-123"
+    os.makedirs(bin_)
+    open(os.path.join(bin_, "curl"), "w").write(FAKE_CURL % sys.executable)
+    os.chmod(os.path.join(bin_, "curl"), 0o755)
+    env = {k: os.environ.get(k) for k in ("PATH", "FAL_KEY", "FAKE_LOG", "FAKE_MODE")}
+    os.environ.update(PATH=bin_ + os.pathsep + os.environ["PATH"], FAL_KEY=secret, FAKE_LOG=log, FAKE_MODE=mode)
+    prax.FAL_POLL, said = 0, io.StringIO()
+
+    def lift(m, **kw):
+        open(mode, "w").write(m)
+        if os.path.exists(log):
+            os.remove(log)
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            try:
+                prax.lift(d, "chest", **kw)
+            except SystemExit as e:
+                said.write(str(e))
+                return str(e)
+        return ""
+
+    try:
+        why = lift("locked")  # locked: one request, fal's words, the billing page, no model
+        calls = [json.loads(l) for l in open(log)]
+        assert len(calls) == 1 and "User is locked" in why and prax.FAL_BILLING in why, (calls, why)
+        assert not os.path.exists(os.path.join(d, "models", "chest.glb"))
+        why = lift("queue", timeout=0)  # still queued at the deadline: the request id to resume, one submit
+        assert "--resume r1" in why and sum(c["url"].endswith("trellis-2") for c in map(json.loads, open(log))) == 1, why
+        assert lift("ok", resume="r1") == ""  # resume only fetches
+        calls = [json.loads(l) for l in open(log)]
+        assert [c["url"].rsplit("/", 1)[-1] for c in calls] == ["status", "r1", "x.glb"], calls
+        assert all(c["key"] for c in calls[:2]) and not calls[2]["key"]  # the key goes to fal, never to the file host
+        assert lift("ok").startswith("lift: models/chest.glb is already") and not os.path.exists(log)  # no paying twice
+        assert lift("ok", force=True) == ""
+        calls = [json.loads(l) for l in open(log)]
+        assert [c["url"].rsplit("/", 1)[-1] for c in calls] == ["trellis-2", "status", "r1", "x.glb"], calls
+        assert calls[0]["size"] == [1024, 512], calls[0]  # the picture goes up at 1024 on its long side
+        rec = json.load(open(os.path.join(d, "models", "chest.json")))
+        assert rec["request_id"] == "r1" and rec["price_usd"] == 0.30 and rec["params"]["resolution"] == 1024
+        assert open(os.path.join(d, "models", "chest.glb"), "rb").read() == b"glTF fake model"
+        for root, _, files in os.walk(d):  # the key is nowhere: no file, no command line, no output
+            for f in files:
+                assert secret not in open(os.path.join(root, f), "rb").read().decode(errors="replace"), f
+        assert secret not in said.getvalue()
+        os.environ.pop("FAL_KEY")
+        assert "FAL_KEY is not set" in lift("ok", force=True)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            prax.status(d)
+        assert "models/chest.glb\tmodel\tok" in out.getvalue(), out.getvalue()
+        Image.new("RGBA", (64, 64), (0, 100, 200, 255)).save(os.path.join(d, "out", "chest.png"))  # redrawn
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            prax.status(d)
+        assert "models/chest.glb\tmodel\tstale (out/chest.png redrawn" in out.getvalue(), out.getvalue()
+    finally:
+        for k, v in env.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
