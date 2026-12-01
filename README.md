@@ -1,6 +1,12 @@
-# Praxinoscope
+# ![Praxinoscope: From Concept to Asset. An engraving of Reynaud's praxinoscope, its strip of a walking figure turning from pencil sketches into a finished game sprite.](showcase/img/banner.webp)
 
 [![CI](https://github.com/DozenTwelve/Praxinoscope/actions/workflows/ci.yml/badge.svg)](https://github.com/DozenTwelve/Praxinoscope/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FDozenTwelve%2FPraxinoscope%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=blue)](CHANGELOG.md)
+[![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-D97757)](#install)
+[![Works with Codex](https://img.shields.io/badge/works_with-Codex-10A37F)](#install)
+[![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](skill/praxinoscope/scripts/prax.py)
+[![GitHub stars](https://img.shields.io/github/stars/DozenTwelve/Praxinoscope?style=flat&color=yellow)](https://github.com/DozenTwelve/Praxinoscope/stargazers)
 
 An agent skill that draws a game's art in bulk with Codex's built-in image tool and keeps it consistent and managed.
 
@@ -135,6 +141,7 @@ log.tsv review.tsv _rejected/   calls, verdicts, rejected pictures with the reas
 - `showcase/`: the pictures on this page and a few more, with `build.py`, which rebuilds them from the experiment folders. These are the only committed images.
 - `review/`: cold-start records, with fresh agents using only `SKILL.md`, and the 3D research.
 - `AGENTS.md`: rules for working in this repo. `CHANGELOG.md`.
+- `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `ACCESSIBILITY.md`, `.github/`: how to report and propose changes, issue forms, the pull request template and CI.
 - `DESIGN.md`, `REPORT.md`: working notes (Chinese).
 
 Checks, with no Codex, fal or Blender calls (CI runs them too):
@@ -146,3 +153,7 @@ python3 tools/trigger_check.py
 ```
 
 The skill's layout, checks and install script follow [EL4CTEO/blender-skills](https://github.com/EL4CTEO/blender-skills) (MIT).
+
+## License
+
+[MIT](LICENSE).

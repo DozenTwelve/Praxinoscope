@@ -1,7 +1,7 @@
 ---
 name: praxinoscope
 description: Draw a game's art in bulk with Codex's image tool and keep it consistent — style packs, a manifest of what stays fixed and what changes, overnight batches, contact sheets, a review page, baking to game size. Use when the user wants game art (characters, expressions, backgrounds, props, tiles, sprites, CGs) generated, wants to find or fill a style, or asks how to keep art consistent or managed.
-license: proprietary
+license: MIT
 compatibility: Codex CLI (logged in) draws; Python 3 and uv (Pillow) run the scripts. Optional Blender for turn, a fal.ai key for lift.
 metadata:
   version: "0.1.0"

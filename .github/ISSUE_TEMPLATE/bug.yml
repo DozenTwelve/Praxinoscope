@@ -1,0 +1,43 @@
+name: Bug
+description: prax.py crashed or printed something wrong, or the skill told the agent to do something that cannot work.
+labels: [bug]
+body:
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The `prax.py` command that went wrong, or the part of SKILL.md / references that is wrong.
+      placeholder: prax.py run art/ --only hero
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Paste the output. Remove any key first.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`metadata.version` in SKILL.md, or the commit of your checkout."
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Python, Codex CLI version; Blender version if `turn` is involved.
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent running the skill
+      options: [Claude Code, Codex, Other, None (ran prax.py by hand)]

@@ -1,0 +1,22 @@
+name: Feature request
+description: Something you tried to do with the skill and could not.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Every feature names the test that needed it, so start from a real game and a real request.
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tried to do
+      description: The game, what you asked for, and where the skill or prax.py stopped you.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+  - type: textarea
+    id: workaround
+    attributes:
+      label: What you do now instead

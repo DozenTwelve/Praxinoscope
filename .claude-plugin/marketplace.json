@@ -6,6 +6,7 @@
     {
       "name": "praxinoscope",
       "source": "./",
+      "license": "MIT",
       "description": "One skill: style packs, manifests, batches, review page, bake, export, 3D to sprites"
     }
   ]

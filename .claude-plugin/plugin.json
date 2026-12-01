@@ -5,6 +5,7 @@
   "author": { "name": "DozenTwelve" },
   "homepage": "https://github.com/DozenTwelve/Praxinoscope",
   "repository": "https://github.com/DozenTwelve/Praxinoscope",
+  "license": "MIT",
   "keywords": ["game-art", "codex", "image-generation", "sprites", "style", "pixel-art", "atlas"],
   "skills": "./skill/"
 }

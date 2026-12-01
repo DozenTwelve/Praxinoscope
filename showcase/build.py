@@ -7,7 +7,8 @@
 --covers holds darkpattern.webp and roads-end.webp, the two games' covers; default: --cold's Self/site/img.
 The two games' own pictures are read from --cold's DarkPattern/main and ResidentEvil (art folders only).
 The 3D section needs Blender (prax.py turn); it downloads the Khronos Fox sample unless --fox gives it.
-The serve screenshot (img/serve.webp) is taken by hand and is not rebuilt here.
+The serve screenshot (img/serve.webp), the banner (img/banner.webp) and the social preview (img/social-preview.png)
+are made by hand and are kept as they are, not rebuilt here.
 """
 import argparse, glob, json, os, re, shutil, statistics, subprocess, sys, tempfile, urllib.request
 
@@ -167,7 +168,8 @@ def main():
     # build into a temporary folder; showcase/img is replaced only when every picture is there and checked
     global IMG
     out, IMG = IMG, tempfile.mkdtemp(prefix="showcase-img-")
-    shutil.copy(os.path.join(out, "serve.webp"), IMG)  # taken by hand, not rebuilt
+    for f in ("serve.webp", "banner.webp", "social-preview.png"):  # made by hand, not rebuilt
+        shutil.copy(os.path.join(out, f), IMG)
 
     hero(cs3)
 
@@ -245,7 +247,7 @@ def main():
     print(f"total\t{len(sizes)} files, {total / 1e6:.1f} MB")
     assert total < 10e6, "over the 10 MB budget"
     for md in ("../README.md", "README.md"):  # every picture the pages show was built
-        for name in re.findall(r"img/([\w.-]+\.webp)", open(os.path.join(HERE, md)).read()):
+        for name in re.findall(r"img/([\w.-]+\.(?:webp|png))", open(os.path.join(HERE, md)).read()):
             assert name in sizes, f"{md} shows img/{name}, which this build did not make"
     shutil.rmtree(out)
     shutil.move(IMG, out)

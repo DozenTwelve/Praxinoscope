@@ -1,0 +1,53 @@
+name: Art result
+description: The skill drew or managed something badly on your game. These reports are how the skill gets better.
+labels: [art-feedback]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A person's taste about one game belongs in that game's `style.md`. Report here when the skill itself led the agent wrong: a gate skipped, a style that drifted, a set that would not stay consistent, stale pictures not caught, a bake that broke the art.
+  - type: input
+    id: game
+    attributes:
+      label: What game
+      description: Genre and look in a line, e.g. "pixel-art roguelike, 16-colour palette".
+    validations:
+      required: true
+  - type: textarea
+    id: asked
+    attributes:
+      label: What was asked
+      description: What you or the agent asked for, and the relevant part of `style.md` / `assets.json`.
+    validations:
+      required: true
+  - type: textarea
+    id: came-out
+    attributes:
+      label: What came out
+      description: Attach a contact sheet (`prax.py sheet`) or the pictures, and say what is wrong with them.
+    validations:
+      required: true
+  - type: dropdown
+    id: gate
+    attributes:
+      label: Which gate
+      description: SKILL.md's four gates, or the work between them.
+      options:
+        - "Gate 1: entry point (what to start from)"
+        - "Gate 2: style (explore, references, narrow, style pack)"
+        - "Gate 3: pilot (the first few of each kind)"
+        - "Gate 4: spot check after the bulk run"
+        - Between gates (run, check, stale pictures, redraws)
+        - Making it game-ready (bake, export, motion, turn, lift)
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`metadata.version` in SKILL.md, or the commit of your checkout."
