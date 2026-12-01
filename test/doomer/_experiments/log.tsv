@@ -1,0 +1,14 @@
+11-30 23:55:02	drummer	ok	74s	{"input_tokens": 165951, "cached_input_tokens": 148480, "cache_write_input_tokens": 0, "output_tokens": 980, "reasoning_output_tokens": 176}	
+11-30 23:55:09	dad	ok	81s	{"input_tokens": 97193, "cached_input_tokens": 58496, "cache_write_input_tokens": 0, "output_tokens": 842, "reasoning_output_tokens": 50}	
+11-30 23:55:35	girl-base	ok	107s	{"input_tokens": 164133, "cached_input_tokens": 147072, "cache_write_input_tokens": 0, "output_tokens": 1636, "reasoning_output_tokens": 169}	
+11-30 23:56:05	bg-street	ok	63s	{"input_tokens": 112543, "cached_input_tokens": 93184, "cache_write_input_tokens": 0, "output_tokens": 799, "reasoning_output_tokens": 41}	
+11-30 23:56:24	bg-room	ok	75s	{"input_tokens": 129470, "cached_input_tokens": 100352, "cache_write_input_tokens": 0, "output_tokens": 992, "reasoning_output_tokens": 48}	
+11-30 23:58:49	drummer-v2	ok	91s	{"input_tokens": 140799, "cached_input_tokens": 122496, "cache_write_input_tokens": 0, "output_tokens": 971, "reasoning_output_tokens": 36}	
+11-30 23:59:12	dad-v2	ok	114s	{"input_tokens": 225114, "cached_input_tokens": 185600, "cache_write_input_tokens": 0, "output_tokens": 1983, "reasoning_output_tokens": 221}	
+11-30 23:59:19	hero	ok	121s	{"input_tokens": 608609, "cached_input_tokens": 564096, "cache_write_input_tokens": 0, "output_tokens": 2582, "reasoning_output_tokens": 626}	
+12-01 00:01:03	girl-smile	ok	111s	{"input_tokens": 241959, "cached_input_tokens": 221696, "cache_write_input_tokens": 0, "output_tokens": 1871, "reasoning_output_tokens": 100}	
+12-01 00:01:05	girl-cry	ok	106s	{"input_tokens": 251097, "cached_input_tokens": 229504, "cache_write_input_tokens": 0, "output_tokens": 1586, "reasoning_output_tokens": 62}	
+12-01 00:01:53	girl-blush	ok	184s	{"input_tokens": 358629, "cached_input_tokens": 330496, "cache_write_input_tokens": 0, "output_tokens": 2523, "reasoning_output_tokens": 342}	
+12-01 00:04:31	dad-v3	ok	173s	{"input_tokens": 590260, "cached_input_tokens": 564736, "cache_write_input_tokens": 0, "output_tokens": 4177, "reasoning_output_tokens": 1090}	
+12-01 00:04:41	drummer-v3	ok	182s	{"input_tokens": 283332, "cached_input_tokens": 237696, "cache_write_input_tokens": 0, "output_tokens": 2648, "reasoning_output_tokens": 339}	
+12-01 00:07:13	cg-rooftop	ok	109s	{"input_tokens": 161873, "cached_input_tokens": 138240, "cache_write_input_tokens": 0, "output_tokens": 1331, "reasoning_output_tokens": 47}	

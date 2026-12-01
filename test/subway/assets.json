@@ -1,0 +1,162 @@
+[
+ {
+  "id": "pixel16.hero",
+  "kind": "probe",
+  "subject": "the main character: a young woman working the night shift as a subway station attendant, in a tired navy uniform and cap, holding a flashlight, full body, standing. Art style: 16-bit pixel art like a mid-1990s console game: a visible pixel grid, a limited palette of about 24 colours, crisp dithering, no anti-aliasing."
+ },
+ {
+  "id": "pixel16.monster",
+  "kind": "probe",
+  "subject": "the monster: a tall thin train conductor in an old-fashioned uniform and cap, his face completely smooth and blank with no features, white gloves, holding a ticket punch, full body. Art style: 16-bit pixel art like a mid-1990s console game: a visible pixel grid, a limited palette of about 24 colours, crisp dithering, no anti-aliasing."
+ },
+ {
+  "id": "pixel16.car",
+  "kind": "probe",
+  "subject": "the place: the inside of an empty last-train subway carriage at night, long bench seats, hanging straps swaying, flickering fluorescent tubes, black windows. Art style: 16-bit pixel art like a mid-1990s console game: a visible pixel grid, a limited palette of about 24 colours, crisp dithering, no anti-aliasing."
+ },
+ {
+  "id": "pixel16.token",
+  "kind": "probe",
+  "subject": "the item: one old worn subway token, a brass coin with a hole in the middle and a simple engraved train pattern, seen close up, alone. Art style: 16-bit pixel art like a mid-1990s console game: a visible pixel grid, a limited palette of about 24 colours, crisp dithering, no anti-aliasing."
+ },
+ {
+  "id": "onebit.hero",
+  "kind": "probe",
+  "subject": "the main character: a young woman working the night shift as a subway station attendant, in a tired navy uniform and cap, holding a flashlight, full body, standing. Art style: 1-bit black and white pixel art with heavy ordered dithering, like an early Macintosh game, no grey, no colour."
+ },
+ {
+  "id": "onebit.monster",
+  "kind": "probe",
+  "subject": "the monster: a tall thin train conductor in an old-fashioned uniform and cap, his face completely smooth and blank with no features, white gloves, holding a ticket punch, full body. Art style: 1-bit black and white pixel art with heavy ordered dithering, like an early Macintosh game, no grey, no colour."
+ },
+ {
+  "id": "onebit.car",
+  "kind": "probe",
+  "subject": "the place: the inside of an empty last-train subway carriage at night, long bench seats, hanging straps swaying, flickering fluorescent tubes, black windows. Art style: 1-bit black and white pixel art with heavy ordered dithering, like an early Macintosh game, no grey, no colour."
+ },
+ {
+  "id": "onebit.token",
+  "kind": "probe",
+  "subject": "the item: one old worn subway token, a brass coin with a hole in the middle and a simple engraved train pattern, seen close up, alone. Art style: 1-bit black and white pixel art with heavy ordered dithering, like an early Macintosh game, no grey, no colour."
+ },
+ {
+  "id": "woodblock.hero",
+  "kind": "probe",
+  "subject": "the main character: a young woman working the night shift as a subway station attendant, in a tired navy uniform and cap, holding a flashlight, full body, standing. Art style: Japanese ukiyo-e woodblock print: flat colour areas, bold black key lines, visible wood grain and paper texture, muted indigo, vermilion and ochre."
+ },
+ {
+  "id": "woodblock.monster",
+  "kind": "probe",
+  "subject": "the monster: a tall thin train conductor in an old-fashioned uniform and cap, his face completely smooth and blank with no features, white gloves, holding a ticket punch, full body. Art style: Japanese ukiyo-e woodblock print: flat colour areas, bold black key lines, visible wood grain and paper texture, muted indigo, vermilion and ochre."
+ },
+ {
+  "id": "woodblock.car",
+  "kind": "probe",
+  "subject": "the place: the inside of an empty last-train subway carriage at night, long bench seats, hanging straps swaying, flickering fluorescent tubes, black windows. Art style: Japanese ukiyo-e woodblock print: flat colour areas, bold black key lines, visible wood grain and paper texture, muted indigo, vermilion and ochre."
+ },
+ {
+  "id": "woodblock.token",
+  "kind": "probe",
+  "subject": "the item: one old worn subway token, a brass coin with a hole in the middle and a simple engraved train pattern, seen close up, alone. Art style: Japanese ukiyo-e woodblock print: flat colour areas, bold black key lines, visible wood grain and paper texture, muted indigo, vermilion and ochre."
+ },
+ {
+  "id": "screentone.hero",
+  "kind": "probe",
+  "subject": "the main character: a young woman working the night shift as a subway station attendant, in a tired navy uniform and cap, holding a flashlight, full body, standing. Art style: black and white horror manga panel: sharp ink lines, screentone dots for shading, heavy solid blacks, speed lines."
+ },
+ {
+  "id": "screentone.monster",
+  "kind": "probe",
+  "subject": "the monster: a tall thin train conductor in an old-fashioned uniform and cap, his face completely smooth and blank with no features, white gloves, holding a ticket punch, full body. Art style: black and white horror manga panel: sharp ink lines, screentone dots for shading, heavy solid blacks, speed lines."
+ },
+ {
+  "id": "screentone.car",
+  "kind": "probe",
+  "subject": "the place: the inside of an empty last-train subway carriage at night, long bench seats, hanging straps swaying, flickering fluorescent tubes, black windows. Art style: black and white horror manga panel: sharp ink lines, screentone dots for shading, heavy solid blacks, speed lines."
+ },
+ {
+  "id": "screentone.token",
+  "kind": "probe",
+  "subject": "the item: one old worn subway token, a brass coin with a hole in the middle and a simple engraved train pattern, seen close up, alone. Art style: black and white horror manga panel: sharp ink lines, screentone dots for shading, heavy solid blacks, speed lines."
+ },
+ {
+  "id": "watercolor.hero",
+  "kind": "probe",
+  "subject": "the main character: a young woman working the night shift as a subway station attendant, in a tired navy uniform and cap, holding a flashlight, full body, standing. Art style: soft storybook watercolour and pencil: loose washes, paper texture, gentle muted colours, a quiet eerie mood."
+ },
+ {
+  "id": "watercolor.monster",
+  "kind": "probe",
+  "subject": "the monster: a tall thin train conductor in an old-fashioned uniform and cap, his face completely smooth and blank with no features, white gloves, holding a ticket punch, full body. Art style: soft storybook watercolour and pencil: loose washes, paper texture, gentle muted colours, a quiet eerie mood."
+ },
+ {
+  "id": "watercolor.car",
+  "kind": "probe",
+  "subject": "the place: the inside of an empty last-train subway carriage at night, long bench seats, hanging straps swaying, flickering fluorescent tubes, black windows. Art style: soft storybook watercolour and pencil: loose washes, paper texture, gentle muted colours, a quiet eerie mood."
+ },
+ {
+  "id": "watercolor.token",
+  "kind": "probe",
+  "subject": "the item: one old worn subway token, a brass coin with a hole in the middle and a simple engraved train pattern, seen close up, alone. Art style: soft storybook watercolour and pencil: loose washes, paper texture, gentle muted colours, a quiet eerie mood."
+ },
+ {
+  "id": "lowpoly.hero",
+  "kind": "probe",
+  "subject": "the main character: a young woman working the night shift as a subway station attendant, in a tired navy uniform and cap, holding a flashlight, full body, standing. Art style: late-1990s PlayStation 3D render: low-poly models, wobbly low-resolution textures, harsh vertex lighting, a slight fog."
+ },
+ {
+  "id": "lowpoly.monster",
+  "kind": "probe",
+  "subject": "the monster: a tall thin train conductor in an old-fashioned uniform and cap, his face completely smooth and blank with no features, white gloves, holding a ticket punch, full body. Art style: late-1990s PlayStation 3D render: low-poly models, wobbly low-resolution textures, harsh vertex lighting, a slight fog."
+ },
+ {
+  "id": "lowpoly.car",
+  "kind": "probe",
+  "subject": "the place: the inside of an empty last-train subway carriage at night, long bench seats, hanging straps swaying, flickering fluorescent tubes, black windows. Art style: late-1990s PlayStation 3D render: low-poly models, wobbly low-resolution textures, harsh vertex lighting, a slight fog."
+ },
+ {
+  "id": "lowpoly.token",
+  "kind": "probe",
+  "subject": "the item: one old worn subway token, a brass coin with a hole in the middle and a simple engraved train pattern, seen close up, alone. Art style: late-1990s PlayStation 3D render: low-poly models, wobbly low-resolution textures, harsh vertex lighting, a slight fog."
+ },
+ {
+  "id": "gouache.hero",
+  "kind": "probe",
+  "subject": "the main character: a young woman working the night shift as a subway station attendant, in a tired navy uniform and cap, holding a flashlight, full body, standing. Art style: flat graphic gouache with huge black shadow shapes and a few spot colours, strong silhouettes, very little detail, like a pulp comic cover."
+ },
+ {
+  "id": "gouache.monster",
+  "kind": "probe",
+  "subject": "the monster: a tall thin train conductor in an old-fashioned uniform and cap, his face completely smooth and blank with no features, white gloves, holding a ticket punch, full body. Art style: flat graphic gouache with huge black shadow shapes and a few spot colours, strong silhouettes, very little detail, like a pulp comic cover."
+ },
+ {
+  "id": "gouache.car",
+  "kind": "probe",
+  "subject": "the place: the inside of an empty last-train subway carriage at night, long bench seats, hanging straps swaying, flickering fluorescent tubes, black windows. Art style: flat graphic gouache with huge black shadow shapes and a few spot colours, strong silhouettes, very little detail, like a pulp comic cover."
+ },
+ {
+  "id": "gouache.token",
+  "kind": "probe",
+  "subject": "the item: one old worn subway token, a brass coin with a hole in the middle and a simple engraved train pattern, seen close up, alone. Art style: flat graphic gouache with huge black shadow shapes and a few spot colours, strong silhouettes, very little detail, like a pulp comic cover."
+ },
+ {
+  "id": "riso.hero",
+  "kind": "probe",
+  "subject": "the main character: a young woman working the night shift as a subway station attendant, in a tired navy uniform and cap, holding a flashlight, full body, standing. Art style: two-colour risograph print in fluorescent pink and teal: visible grain, slightly misregistered colour layers, halftone dots."
+ },
+ {
+  "id": "riso.monster",
+  "kind": "probe",
+  "subject": "the monster: a tall thin train conductor in an old-fashioned uniform and cap, his face completely smooth and blank with no features, white gloves, holding a ticket punch, full body. Art style: two-colour risograph print in fluorescent pink and teal: visible grain, slightly misregistered colour layers, halftone dots."
+ },
+ {
+  "id": "riso.car",
+  "kind": "probe",
+  "subject": "the place: the inside of an empty last-train subway carriage at night, long bench seats, hanging straps swaying, flickering fluorescent tubes, black windows. Art style: two-colour risograph print in fluorescent pink and teal: visible grain, slightly misregistered colour layers, halftone dots."
+ },
+ {
+  "id": "riso.token",
+  "kind": "probe",
+  "subject": "the item: one old worn subway token, a brass coin with a hole in the middle and a simple engraved train pattern, seen close up, alone. Art style: two-colour risograph print in fluorescent pink and teal: visible grain, slightly misregistered colour layers, halftone dots."
+ }
+]

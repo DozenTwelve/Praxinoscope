@@ -1,0 +1,668 @@
+[
+ {
+  "id": "hero",
+  "kind": "sprite",
+  "subject": "the hero, exactly the man of the anchor: black beanie with a grey band, stubble, eye bags, half-closed eyes, unlit cigarette, black hoodie, hands in the front pocket.",
+  "refs": [
+   {
+    "from": "anchors/doomer.png",
+    "role": "the character",
+    "keep": "his face, beanie, stubble, eye bags, cigarette",
+    "change": "crop widened to the waist, no background"
+   }
+  ]
+ },
+ {
+  "id": "girl",
+  "kind": "sprite",
+  "subject": "the heroine, exactly the woman of the anchor: short black bob with a curl on the left, choker with a round pendant, black t-shirt with two stitched X marks.",
+  "refs": [
+   {
+    "from": "anchors/doomergirl.png",
+    "role": "the character",
+    "keep": "her face, hair, choker, t-shirt",
+    "change": "crop widened to the waist"
+   }
+  ]
+ },
+ {
+  "id": "girl.blush",
+  "kind": "sprite",
+  "subject": "the heroine, she looks aside, embarrassed, the blush much stronger across her cheeks and nose, lips pressed together.",
+  "refs": [
+   {
+    "from": "girl",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same woman, pose, clothes, size and place on the canvas",
+    "change": "only the face: she looks aside, embarrassed, the blush much stronger across her cheeks and nose, lips pressed together",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "girl.smile",
+  "kind": "sprite",
+  "subject": "the heroine, a small, rare, tired smile, eyes softened, the eye bags still there.",
+  "refs": [
+   {
+    "from": "girl",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same woman, pose, clothes, size and place on the canvas",
+    "change": "only the face: a small, rare, tired smile, eyes softened, the eye bags still there",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "girl.cry",
+  "kind": "sprite",
+  "subject": "the heroine, crying quietly, brows tilted up, tears as two simple light-blue streaks, mouth trembling.",
+  "refs": [
+   {
+    "from": "girl",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same woman, pose, clothes, size and place on the canvas",
+    "change": "only the face: crying quietly, brows tilted up, tears as two simple light-blue streaks, mouth trembling",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "dad",
+  "kind": "sprite",
+  "subject": "the hero's father, a laid-off steelworker in his late fifties: grey flat-top, thick grey moustache, grey stubble, deeper eye bags, faded blue factory work jacket over a grey wool sweater, thermos cup in one hand, stubborn and worn out.",
+  "refs": [
+   {
+    "from": "hero",
+    "role": "the face template",
+    "keep": "the construction of the Wojak face: the long head, the big chin, the bumpy nose, the ears, the line work",
+    "change": "hair, headwear, facial hair, expression, clothes, as the subject says"
+   },
+   {
+    "from": "anchors/doomer.png"
+   }
+  ]
+ },
+ {
+  "id": "drummer",
+  "kind": "sprite",
+  "subject": "the band's drummer, the Bloomer of the cast: shaved head, small earring, clean-shaven, no eye bags, bright open eyes, calm hopeful smile, sleeveless black t-shirt, drumsticks on his shoulder.",
+  "refs": [
+   {
+    "from": "hero",
+    "role": "the face template",
+    "keep": "the construction of the Wojak face: the long head, the big chin, the bumpy nose, the ears, the line work",
+    "change": "hair, headwear, facial hair, expression, clothes, as the subject says"
+   },
+   {
+    "from": "anchors/doomer.png"
+   }
+  ]
+ },
+ {
+  "id": "bassist",
+  "kind": "sprite",
+  "subject": "the band's bassist, a lanky long-haired metalhead in his twenties: long straight greasy black hair parted in the middle and falling past the shoulders, thin wispy moustache, a black leather jacket over a black t-shirt, a bass guitar strap across the chest, a blank, slightly stoned stare.",
+  "refs": [
+   {
+    "from": "hero",
+    "role": "the face template",
+    "keep": "the construction of the Wojak face: the long head, the big chin, the bumpy nose, the ears, the line work",
+    "change": "hair, headwear, facial hair, expression, clothes, as the subject says"
+   }
+  ]
+ },
+ {
+  "id": "madam",
+  "kind": "sprite",
+  "subject": "the owner of the town's old dance hall, a tough woman in her forties, drawn as a Wojak meme character: the same crude pale Wojak face as ref1.png (same head shape, same tired half-lowered eyes with eye-bag arcs, same broken-curve nose, same small flat mouth, two or three wrinkle lines), with crude, slightly overdone makeup drawn on top of that face: smudged blue eyeshadow, red lipstick a little outside the lips. Big permed hair dyed dark red as one flat shape, gold hoop earrings, a fake fur collar on a shiny purple blouse, a thin cigarette in her fingers, a shrewd, amused look. She must look like she belongs to the same meme family as ref1.png, not like a pretty cartoon woman.",
+  "refs": [
+   {
+    "from": "anchors/madam-face.png",
+    "role": "the character",
+    "keep": "the same woman: her Wojak face, makeup, dark red perm, gold hoop earrings, fur collar, purple blouse, cigarette, the line work",
+    "change": "zoomed out: she is smaller in the picture, seen from the waist up, her whole hair inside the picture with clear space above it and on both sides"
+   },
+   {
+    "from": "girl",
+    "role": "the framing to match",
+    "keep": "the framing only: how big the head is in the picture, how much space is above it, where the body is cut at the waist",
+    "change": "everything else: the person, face, hair, clothes, pose"
+   }
+  ]
+ },
+ {
+  "id": "hero.angry",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, angry: brows pulled down hard, eyes narrowed, mouth a tight frown.",
+  "refs": [
+   {
+    "from": "hero",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: angry: brows pulled down hard, eyes narrowed, mouth a tight frown",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "hero.laugh",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, laughing out loud: eyes squeezed shut, mouth wide open.",
+  "refs": [
+   {
+    "from": "hero",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: laughing out loud: eyes squeezed shut, mouth wide open",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "hero.sad",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, sad: brows tilted up, eyes looking down, mouth turned down.",
+  "refs": [
+   {
+    "from": "hero",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: sad: brows tilted up, eyes looking down, mouth turned down",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "hero.surprised",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, surprised: eyes wide open, brows raised, mouth a small round O.",
+  "refs": [
+   {
+    "from": "hero",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: surprised: eyes wide open, brows raised, mouth a small round O",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "girl.angry",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, angry: brows pulled down hard, eyes narrowed, mouth a tight frown.",
+  "refs": [
+   {
+    "from": "girl",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: angry: brows pulled down hard, eyes narrowed, mouth a tight frown",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "girl.surprised",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, surprised: eyes wide open, brows raised, mouth a small round O.",
+  "refs": [
+   {
+    "from": "girl",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: surprised: eyes wide open, brows raised, mouth a small round O",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "dad.angry",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, angry: brows pulled down hard, eyes narrowed, mouth a tight frown.",
+  "refs": [
+   {
+    "from": "dad",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: angry: brows pulled down hard, eyes narrowed, mouth a tight frown",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "dad.laugh",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, laughing out loud: eyes squeezed shut, mouth wide open.",
+  "refs": [
+   {
+    "from": "dad",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: laughing out loud: eyes squeezed shut, mouth wide open",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "dad.sad",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, sad: brows tilted up, eyes looking down, mouth turned down.",
+  "refs": [
+   {
+    "from": "dad",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: sad: brows tilted up, eyes looking down, mouth turned down",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "drummer.sad",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, sad: brows tilted up, eyes looking down, mouth turned down.",
+  "refs": [
+   {
+    "from": "drummer",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: sad: brows tilted up, eyes looking down, mouth turned down",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "drummer.surprised",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, surprised: eyes wide open, brows raised, mouth a small round O.",
+  "refs": [
+   {
+    "from": "drummer",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: surprised: eyes wide open, brows raised, mouth a small round O",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "drummer.angry",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, angry: brows pulled down hard, eyes narrowed, mouth a tight frown.",
+  "refs": [
+   {
+    "from": "drummer",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: angry: brows pulled down hard, eyes narrowed, mouth a tight frown",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "bassist.laugh",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, laughing out loud: eyes squeezed shut, mouth wide open.",
+  "refs": [
+   {
+    "from": "bassist",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: laughing out loud: eyes squeezed shut, mouth wide open",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "bassist.surprised",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, surprised: eyes wide open, brows raised, mouth a small round O.",
+  "refs": [
+   {
+    "from": "bassist",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: surprised: eyes wide open, brows raised, mouth a small round O",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "madam.laugh",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, laughing out loud: eyes squeezed shut, mouth wide open.",
+  "refs": [
+   {
+    "from": "madam",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: laughing out loud: eyes squeezed shut, mouth wide open",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "madam.angry",
+  "kind": "sprite",
+  "subject": "the same character as ref1.png, angry: brows pulled down hard, eyes narrowed, mouth a tight frown.",
+  "refs": [
+   {
+    "from": "madam",
+    "role": "the sprite to copy",
+    "keep": "the whole sprite line for line: the same person, pose, clothes, size and place on the canvas",
+    "change": "only the face: angry: brows pulled down hard, eyes narrowed, mouth a tight frown",
+    "same": "silhouette"
+   }
+  ]
+ },
+ {
+  "id": "bg.boiler",
+  "kind": "bg",
+  "subject": "the abandoned boiler room of a closed factory, turned into the band's rehearsal room: a huge rusted boiler and pipes, a drum kit and two small amps on a worn rug, a bare bulb hanging on a wire, egg-carton foam on one wall, frost on the high windows.",
+  "refs": [
+   {
+    "from": "bg.street-dusk",
+    "role": "another background of this game"
+   }
+  ]
+ },
+ {
+  "id": "bg.bathhouse",
+  "kind": "bg",
+  "subject": "an old public bathhouse: a steamy changing room with rows of numbered wooden lockers shown without numbers, green tiles, plastic slippers, a thermos and a tin washbasin on a bench, warm yellow light through the steam.",
+  "refs": [
+   {
+    "from": "bg.street-dusk",
+    "role": "another background of this game"
+   }
+  ]
+ },
+ {
+  "id": "bg.bbq",
+  "kind": "bg",
+  "subject": "a roadside barbecue stall at night: a long charcoal grill with skewers and smoke, folding tables and red plastic stools on the snowy pavement, beer crates, a string of bare bulbs, a plastic tarp windbreak, tube apartment blocks behind.",
+  "refs": [
+   {
+    "from": "bg.street-dusk",
+    "role": "another background of this game"
+   }
+  ]
+ },
+ {
+  "id": "bg.netcafe",
+  "kind": "bg",
+  "subject": "a cramped internet cafe at night: rows of bulky old computers with glowing blue screens, cigarette smoke under fluorescent tubes, instant noodle cups and ashtrays, a counter with a dozing attendant shown only as an empty chair.",
+  "refs": [
+   {
+    "from": "bg.street-dusk",
+    "role": "another background of this game"
+   }
+  ]
+ },
+ {
+  "id": "bg.dancehall",
+  "kind": "bg",
+  "subject": "the town's old dance hall at night: a mirror ball, a small stage with a red curtain and a microphone stand, coloured spotlights in purple and red, a sticky dance floor, booths with worn velvet seats.",
+  "refs": [
+   {
+    "from": "bg.street-dusk",
+    "role": "another background of this game"
+   }
+  ]
+ },
+ {
+  "id": "bg.train",
+  "kind": "bg",
+  "subject": "inside an old green-painted long-distance train carriage: hard seats facing each other, a small table with a thermos and sunflower seed shells, frost on the window, snowy plains and power lines outside.",
+  "refs": [
+   {
+    "from": "bg.street-dusk",
+    "role": "another background of this game"
+   }
+  ]
+ },
+ {
+  "id": "bg.gate",
+  "kind": "bg",
+  "subject": "the main gate of a closed steel works: a big rusted iron gate chained shut, a guard booth with a broken window, a tall concrete arch with a blank red star and blank slogan boards, snow drifts, chimneys behind.",
+  "refs": [
+   {
+    "from": "bg.street-dusk",
+    "role": "another background of this game"
+   }
+  ]
+ },
+ {
+  "id": "bg.river",
+  "kind": "bg",
+  "subject": "the frozen river bank at the edge of town: a wide white frozen river, a rusted iron railway bridge, a few people-less ice-fishing holes, bare trees, factory chimneys on the far bank.",
+  "refs": [
+   {
+    "from": "bg.street-dusk",
+    "role": "another background of this game"
+   }
+  ]
+ },
+ {
+  "id": "bg.bbq.day",
+  "kind": "bg",
+  "subject": "the very same place as ref1.png, now a grey overcast winter day: flat pale light, white sky, no lamps lit.",
+  "refs": [
+   {
+    "from": "bg.bbq",
+    "role": "the place",
+    "keep": "the whole composition: every building and object, its shape and place, the camera",
+    "change": "only the time of day and the light: a grey overcast winter day: flat pale light, white sky, no lamps lit"
+   }
+  ]
+ },
+ {
+  "id": "bg.train.night",
+  "kind": "bg",
+  "subject": "the very same place as ref1.png, now late at night: dark blue-black sky, warm lit windows and street lamps, everything else dim.",
+  "refs": [
+   {
+    "from": "bg.train",
+    "role": "the place",
+    "keep": "the whole composition: every building and object, its shape and place, the camera",
+    "change": "only the time of day and the light: late at night: dark blue-black sky, warm lit windows and street lamps, everything else dim"
+   }
+  ]
+ },
+ {
+  "id": "bg.gate.night",
+  "kind": "bg",
+  "subject": "the very same place as ref1.png, now late at night: dark blue-black sky, warm lit windows and street lamps, everything else dim.",
+  "refs": [
+   {
+    "from": "bg.gate",
+    "role": "the place",
+    "keep": "the whole composition: every building and object, its shape and place, the camera",
+    "change": "only the time of day and the light: late at night: dark blue-black sky, warm lit windows and street lamps, everything else dim"
+   }
+  ]
+ },
+ {
+  "id": "bg.river.night",
+  "kind": "bg",
+  "subject": "the very same place as ref1.png, now late at night: dark blue-black sky, warm lit windows and street lamps, everything else dim.",
+  "refs": [
+   {
+    "from": "bg.river",
+    "role": "the place",
+    "keep": "the whole composition: every building and object, its shape and place, the camera",
+    "change": "only the time of day and the light: late at night: dark blue-black sky, warm lit windows and street lamps, everything else dim"
+   }
+  ]
+ },
+ {
+  "id": "bg.street-dusk.night",
+  "kind": "bg",
+  "subject": "the very same place as ref1.png, now late at night: dark blue-black sky, warm lit windows and street lamps, everything else dim.",
+  "refs": [
+   {
+    "from": "bg.street-dusk",
+    "role": "the place",
+    "keep": "the whole composition: every building and object, its shape and place, the camera",
+    "change": "only the time of day and the light: late at night: dark blue-black sky, warm lit windows and street lamps, everything else dim"
+   }
+  ]
+ },
+ {
+  "id": "bg.room-night.day",
+  "kind": "bg",
+  "subject": "the very same place as ref1.png, now a grey overcast winter day: flat pale light, white sky, no lamps lit.",
+  "refs": [
+   {
+    "from": "bg.room-night",
+    "role": "the place",
+    "keep": "the whole composition: every building and object, its shape and place, the camera",
+    "change": "only the time of day and the light: a grey overcast winter day: flat pale light, white sky, no lamps lit"
+   }
+  ]
+ },
+ {
+  "id": "cg.rehearsal",
+  "kind": "cg",
+  "subject": "the band's first rehearsal in the boiler room: the hero (ref1) on electric guitar, the drummer (ref2) behind the drum kit, the bassist (ref3) headbanging, all three mid-song, a bare bulb swinging, dust in the air.",
+  "refs": [
+   {
+    "from": "hero",
+    "role": "identity of the hero",
+    "keep": "his face and look"
+   },
+   {
+    "from": "drummer",
+    "role": "identity of the drummer",
+    "keep": "his face and look"
+   },
+   {
+    "from": "bassist",
+    "role": "identity of the bassist",
+    "keep": "his face and look"
+   },
+   {
+    "from": "bg.boiler",
+    "role": "the place",
+    "keep": "the room and how it is painted",
+    "change": "the camera may move"
+   }
+  ]
+ },
+ {
+  "id": "cg.bbq",
+  "kind": "cg",
+  "subject": "the hero (ref1) and the heroine (ref2) at the roadside barbecue stall at night, sitting on red plastic stools at a folding table with skewers and two bottles of beer, she is laughing at something he said, he looks embarrassed.",
+  "refs": [
+   {
+    "from": "hero",
+    "role": "identity of the hero",
+    "keep": "his face and look"
+   },
+   {
+    "from": "girl",
+    "role": "identity of the heroine",
+    "keep": "her face and look"
+   },
+   {
+    "from": "bg.bbq",
+    "role": "the place",
+    "keep": "the stall and how it is painted",
+    "change": "the camera may move closer"
+   }
+  ]
+ },
+ {
+  "id": "cg.quarrel",
+  "kind": "cg",
+  "subject": "the hero (ref1) and his father (ref2) quarrel in a tiny tube-apartment kitchen: the father slams his thermos cup on the table, the hero stands by the door with his guitar case, steam from a pot, a single bulb.",
+  "refs": [
+   {
+    "from": "hero",
+    "role": "identity of the hero",
+    "keep": "his face and look"
+   },
+   {
+    "from": "dad",
+    "role": "identity of the father",
+    "keep": "his face and look"
+   }
+  ]
+ },
+ {
+  "id": "cg.concert",
+  "kind": "cg",
+  "subject": "the band's first concert in the dance hall: the hero (ref1) screaming into the microphone with his guitar, the drummer (ref2) and the bassist (ref3) behind him, purple and red spotlights, the owner of the dance hall (ref4) watching from the side with her cigarette holder, a few dancers shown as dark silhouettes.",
+  "refs": [
+   {
+    "from": "hero",
+    "role": "identity of the hero",
+    "keep": "his face and look"
+   },
+   {
+    "from": "drummer",
+    "role": "identity of the drummer",
+    "keep": "his face and look"
+   },
+   {
+    "from": "bassist",
+    "role": "identity of the bassist",
+    "keep": "his face and look"
+   },
+   {
+    "from": "madam",
+    "role": "identity of the dance hall owner",
+    "keep": "her face and look"
+   },
+   {
+    "from": "bg.dancehall",
+    "role": "the place",
+    "keep": "the hall and how it is painted",
+    "change": "the camera may move"
+   }
+  ]
+ },
+ {
+  "id": "bg.street-dusk",
+  "kind": "bg",
+  "subject": "a snowy street of the old factory district at winter dusk: rusted factory halls and two tall brick chimneys on the left, a five-storey brick tube apartment block on the right with a few warm lit windows, a small shuttered shop, a bare poplar, dirty snow piled along the kerb, coal smoke in the low orange-grey sky.",
+  "refs": [
+   {
+    "from": "anchors/doomer.png"
+   }
+  ]
+ },
+ {
+  "id": "bg.room-night",
+  "kind": "bg",
+  "subject": "the hero's tiny bedroom in a tube apartment block, late at night: narrow iron bed with a faded quilt, an old electric guitar leaning on a small amplifier, a desk with an old computer monitor glowing blue, posters as dark blank shapes, a frosted window with a street lamp and a factory chimney outside, a radiator under the window.",
+  "refs": [
+   {
+    "from": "anchors/doomer.png"
+   }
+  ]
+ },
+ {
+  "id": "cg.rooftop",
+  "kind": "cg",
+  "subject": "on the snowy roof of a tube apartment block at night, the hero (ref1) on a beer crate plays an old electric guitar into a small battery amp; the heroine (ref2), a dark padded coat over her shoulders, hugs her knees and listens.",
+  "refs": [
+   {
+    "from": "hero",
+    "role": "identity of the hero",
+    "keep": "his face and look"
+   },
+   {
+    "from": "girl",
+    "role": "identity of the heroine",
+    "keep": "her face and look"
+   },
+   {
+    "from": "bg.street-dusk",
+    "role": "the place",
+    "keep": "how the town is painted",
+    "change": "a different place in the same town"
+   }
+  ]
+ }
+]

@@ -1,0 +1,16 @@
+{
+ "id": "onebit.token",
+ "kind": "probe",
+ "style": "1378c5aa",
+ "refs": [],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. A concept art test for this game: ONE square picture of the subject alone, in exactly the art style named in the subject, so that eight such tests in eight styles can be compared side by side. Subject: the item: one old worn subway token, a brass coin with a hole in the middle and a simple engraved train pattern, seen close up, alone. Art style: 1-bit black and white pixel art with heavy ordered dithering, like an early Macintosh game, no grey, no colour. Style: An original game concept: a short exploration horror game set on the last subway train of the night in an unnamed big Asian city. Nothing copied from any existing game, film or brand; no readable text anywhere. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 00:19:19",
+ "seconds": 55,
+ "usage": {
+  "input_tokens": 269528,
+  "cached_input_tokens": 239488,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 778,
+  "reasoning_output_tokens": 51
+ }
+}

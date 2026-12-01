@@ -1,0 +1,19 @@
+{
+ "id": "huan",
+ "kind": "card",
+ "style": "0cb06ad7",
+ "refs": [
+  "jiuweihu",
+  "zhulong"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. A card illustration for a card battle game: portrait format 3:4, ONE subject filling most of the picture, fully visible with a small margin of plain paper, a few stylised clouds, waves or rocks around it only where they help. The silhouette must still read when the card is shown 240 pixels wide. Subject: Huan: a wildcat with one eye and three tails, making a hundred sounds. Style: A Ming-dynasty Chinese woodblock print in the manner of old illustrated editions of the Classic of Mountains and Seas, hand-printed with a few extra colour blocks: bold black carved key lines, simple flat areas of colour from a fixed palette of only vermilion red, indigo blue, ochre yellow and a pale jade green, on warm off-white rice paper with a faint fibre texture. Colour blocks are slightly out of register with the lines, as in real multi-block printing. Shading only with a few carved parallel lines; no gradients, no shine, no 3D rendering, no modern fantasy-art look. Motifs like clouds, waves, flames and rocks drawn in the traditional stylised woodblock way. No text, no seal, no border, no frame. Attached picture ref1.png (another card from the same deck, by the same carver): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Attached picture ref2.png (another card from the same deck, by the same carver): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 00:23:35",
+ "seconds": 67,
+ "usage": {
+  "input_tokens": 106460,
+  "cached_input_tokens": 70144,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 728,
+  "reasoning_output_tokens": 7
+ }
+}

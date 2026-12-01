@@ -1,0 +1,172 @@
+---
+name: praxinoscope
+description: Draw a game's art in bulk with Codex's built-in image tool and keep it consistent — style packs, a manifest of what stays fixed and what changes, overnight batches, contact sheets, in-game previews, a browser page to review and reject, and baking to game size. Use when the user wants game art (characters, expressions, backgrounds, props, tiles, CGs, effects) generated, wants to find a style, wants to fill a game with content in an existing style, or asks how their art should be generated, kept consistent or managed.
+---
+
+# Praxinoscope
+
+Codex as an image generator: a game's art drawn in bulk, in one consistent style. The agent writes the style pack and the manifest, runs the batches and looks at the results; the person decides at a few gates. Talk to the person in their language.
+
+The core in one line: **in a set of assets, what stays fixed and what changes.** Every reference picture means "take these things from that picture, change the rest". The manifest writes both down; prompts, checks and fixes all come from there.
+
+## First, see where the project is
+
+Read the project: the art folders, how many pictures and what sizes, whether there is a `style.md` / `assets.json`, what the design docs say about art. Then confirm with the person in one sentence: "I think you are at this step."
+
+| The project | Start at |
+|---|---|
+| No art, no idea of the style | Explore |
+| A few pictures or references they like | Explore, narrowing from those |
+| A body of art, but the style is not written down | Reverse the style pack, then fill |
+| A style pack already | Fill |
+| Only a pose, expression, frame or one change | Write the variants directly |
+
+## Four gates
+
+The agent cannot tell whether something "belongs to this family" (doomer test: the drummer was drawn correctly, and the person saw at once it was "not this series"). At a gate, stop: start `serve` and let the person decide on the page (or show contact sheets and preview shots).
+
+1. **Entry point**: the table above, confirmed by the person.
+2. **Style**: when exploring, the person picks; when reversing, the person confirms the anchors and the style pack.
+3. **Pilot**: 2–5 of each kind first; the person sees sheets and previews before the bulk run.
+4. **Spot check**: after the bulk run, a sheet per family.
+
+Between gates the agent runs on its own: draw, `check`, compare against the style pack, redraw what is plainly broken. If the person says "it's all yours", gates can be skipped, but note which ones and have them looked at afterwards.
+
+**Every "no" from the person becomes a rule in that project's style pack**: write it into `style.md` with a reason, bump the version, redraw, and show old and new side by side. A rule about one game's taste stays in that game's `style.md`; it does not belong in this skill.
+
+## Three flows
+
+**Explore** (they don't know what they want): ask the genre, games they like, what matters most on screen, the display size. Draw the same 3–4 subjects (hero, a monster, a place, a prop) in 6–8 very different styles; one row per style in a comparison sheet. Once they pick one or two, vary within that direction for another round. Iterate on the chosen picture with "change one thing". Write the result as a style pack, then stress-test it with 5–10 things of different kinds (people, monsters, props, backgrounds, icons) at display size.
+
+**Reverse a style pack** (art exists): pick 3–6 anchors (the agent picks, the person confirms); measure the hard specs (canvas, background, margins, display size); have Codex describe the anchors (`codex exec --sandbox read-only --image=a.png --image=b.png "Do not generate any image. Write a style guide …"`) and cut it down; decide which kind of consistency it is (next section); redraw 2–3 existing pictures with the new pack next to the originals. It is locked when you can't tell them apart.
+
+**Fill** (style is set): write the manifest, `run`, `check`, `sheet`, `scene`, `serve`, record the lessons.
+
+## Two kinds of consistency, opposite use of references
+
+- **Same hand**: one artist, the same line and colour, every subject different (woodcut monsters, card art, props). The reference is a style reference: `{"from": "anchor"}` with no `keep`; the prompt says "draw it the same way, but draw nothing that is in it". Pick references unlike the subject (a four-legged reference for a four-legged beast leaks its content).
+- **Same template**: every character is a variant of one base face or body (the Wojak family, dress-up dolls). The reference is a template: `keep` the construction of the base face, `change` hair, accessories, expression, clothes. Used only as a style reference it draws a new face.
+
+When reversing, decide which one it is and say so at the top of `style.md`.
+
+## What stays, what changes
+
+| Relation | keep | change |
+|---|---|---|
+| Style reference | (nothing: the way it is drawn) | the subject |
+| Face template | the base face's construction | hair, accessories, expression, clothes |
+| Pose | face, clothes, proportions, details | the pose; the silhouette clearly different |
+| Expression | everything but the face, incl. place and size | the face; add `"same": "silhouette"` |
+| Change one thing | everything but X | X; restate the whole subject in the prompt |
+| Time of day | composition, where everything is | light and sky |
+| Frame sequence | the still parts, line for line | the moving parts, one sentence per frame |
+| CG | each character's identity, the place's look | composition, action |
+
+Rules from testing:
+
+- If something meant to stay changed (a pose lost what was behind the figure, an expression moved the body), add it to `keep` and **say again what it is**; "as before" is not enough.
+- With two or more references, give each a `role` saying what it is for ("only for how big the face is").
+- Imagery gets imagery: "a stone of enlightenment" came out as a sun; write "a … stone".
+- Don't write "solid black" for things that must show in a dark game.
+- Wide subjects get a landscape canvas; for bosses, say "the head is 1/N of the height".
+- Blocked by moderation (`BLOCKED` in the log): drop body parts and self-harm wording, rephrase, add a new entry.
+- Ask whether the model must draw it at all: breathing, recolours and symmetric patterns are better done in code.
+- The model does not reliably draw seamless tiles (3 of 6 had seams, 2 still after a rule): `check` finds seams, `bake`'s `seamless` fixes them in code.
+- Fix the viewpoint in words: for a top-down game write "like a floor plan, only the top surface visible", or tall things (arcade cabinets, fridges) come out in 3/4 view and mix with the rest.
+- Give sizes as ratios ("the body is about 1/3 of the picture's width"), not "small and clear"; things of one kind must share a size, which only shows in a scene.
+- A frame sequence needs visible differences: from above the legs are hidden and "steps with the left leg" gives four identical frames; write "the left shoe tip sticks out past the shoulders".
+- To change two things (a face and the framing), do it in two steps: first fix the face, then keep that picture and change only the framing.
+
+## Files
+
+One folder per project (inside the game's repo, e.g. `art/prax/`):
+
+```
+style.md        the style pack
+assets.json     the manifest
+anchors/        anchor pictures, references from the person
+out/<id>.png    the model's picture; out/<id>.json holds its exact prompt, refs, style version, time and tokens
+log.tsv         one line per call: time, id, ok/FAIL/BLOCKED, seconds, tokens, error tail
+review.tsv      the person's verdicts from serve: time, id, keep/reject/accept, reason
+baked/<id>.png  the picture as the game uses it (bake)
+_rejected/      rejected pictures, the reason in the name: <id>.<reason>.png
+```
+
+### style.md
+
+Sections are `## name`. The script reads only these; any other section (notes, version history) is for people:
+
+```markdown
+## style
+The style paragraph every prompt carries (English; concrete: line width, palette, "never").
+
+## setting
+Optional shared paragraph, used as {setting} inside a kind section.
+
+## kind: sprite
+spec: {"ar": "2:3", "alpha": true, "touch": ["bottom"]}
+bake: {"h": 600}
+The frame for this kind: aspect, composition, transparent background … {setting}
+```
+
+Start the file with: version, which kind of consistency, where it is seen (display size, background), and each change with its reason.
+
+`spec` is for `check`: `ar` aspect ratio, `alpha` must have a transparent background, `touch` edges it may touch, `tile` must tile seamlessly.
+
+`bake` is for `bake`, which turns the model's picture into the game's, written to `baked/<id>.png` (`out/` always keeps the original). Pictures with transparency are first cropped to the subject, then scaled keeping their shape:
+- size: `size` long side, `h` height or `w` width, in pixels; `resample`: `"box"` for pixel art, lanczos by default
+- colour: `palette`, a list of hex colours (fixed palette for pixel art), or `colors`, a count
+- `alpha`: a threshold; transparency becomes all or nothing (pixel art)
+- `seamless`: for tiles; blends in a copy shifted by half so it always tiles
+- `glow`: for lights added in-game; the model's "black" becomes pure black and the edges fade out, otherwise it adds a box
+
+### assets.json
+
+```json
+[
+ {"id": "girl", "kind": "sprite", "subject": "the heroine: short black bob, choker, black t-shirt …",
+  "refs": [{"from": "anchors/doomergirl.png", "role": "the character", "keep": "her face, hair, choker", "change": "crop widened to the waist"}]},
+ {"id": "girl.cry", "kind": "sprite", "subject": "the heroine, crying quietly …",
+  "refs": [{"from": "girl", "role": "the sprite to copy", "keep": "the whole sprite line for line: pose, clothes, size and place", "change": "only the face", "same": "silhouette"}]}
+]
+```
+
+`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix. To redraw one: move it to `_rejected/<id>.<reason>.png`, change `subject` or `style.md`, `run`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1` redraws it.
+
+## Commands
+
+The script is this skill's `scripts/prax.py`.
+
+```sh
+python3 prax.py run PROJECT --par 2 --wait 1800      # draw everything not drawn yet; --only a,b for just those
+python3 prax.py run PROJECT --stale 1                  # move stale pictures to _rejected/<id>.stale.png and redraw
+python3 prax.py status PROJECT                         # drawn, blocked, stale, manifest mistakes
+python3 prax.py serve PROJECT                          # the asset library at http://127.0.0.1:8765: keep / reject / accept
+python3 prax.py lint PROJECT                           # manifest only: missing refs, duplicates, cycles, unknown kind, roles
+uv run --with pillow prax.py check PROJECT             # aspect, transparency, edges, tile seams, silhouette drift
+uv run --with pillow prax.py sheet PROJECT out.png anchors/a.png / girl girl.cry girl.smile --h 300
+uv run --with pillow prax.py scene PROJECT shot.png --fill bg.room-night --put girl:640:720:600 --say "Her|…"
+uv run --with pillow prax.py bake PROJECT              # game-size pictures per the bake: lines; --only, --force 1
+```
+
+- `run`: one `codex exec` per picture in an empty temp folder (reasoning effort low), references passed as `--image=refN.png`. Drawn pictures are skipped, so it resumes; entries wait for their references. Three failures in a row almost always mean the 5-hour usage limit: with `--wait` it sleeps that many seconds and goes on, so it can run overnight. Blocked pictures are not retried. It does not start while `lint` reports errors. When Codex is cut off, the picture is often already in `~/.codex/generated_images/<thread>/`; the script picks it up.
+- Stale: the prompt the picture would get now differs from the one it got (style pack, `subject`, or a reference's keep/change changed), or a picture it copies (a reference with `keep`) was redrawn since; whatever copies a stale picture is stale too. A style reference (no `keep`) being redrawn does not count. Times come from `out/<id>.json`, so copies and git checkouts don't matter.
+- `serve`: the asset library and the gates in one page. All pictures grouped by family, filterable (unreviewed, stale, not drawn, blocked); click one for the large picture, the baked game-size picture, its references, earlier rejects and the full prompt. "Reject" needs a reason: the picture moves to `_rejected/<id>.<reason>.png` and the next `run` redraws it. "Accept" makes a stale picture current. Every verdict is a line in `review.tsv`. **After a review, read the new lines in `review.tsv`: for each reject, decide whether it is about that picture (change its `subject`) or the whole kind (a rule in `style.md`, version bumped), then `run`.**
+- `sheet`: everything at one height on grey (grey shows through transparency), `/` starts a row; **put the anchor first**. Judge "is this one batch" only from a sheet.
+- `bake`: redoes a picture only when the original is newer. For pixel games, give `scene` the `baked/<id>.png` paths.
+- `scene`: one frame at game resolution (background covers the frame, sprites or props placed as `id:x:foot-y:height`, optional dialogue box, `--pixel 4` for a nearest-neighbour pixel game). A picture that looks good alone does not count; look at it in the game. The scene is a quick check, not a level to polish.
+
+## After each batch
+
+1. `check`, a `sheet` per family, `scene` for a few typical frames.
+2. Look first yourself; move the plainly broken to `_rejected/` with a reason and redraw.
+3. Write "lessons from this batch" in `style.md` or the project notes: what drifted and how it was fixed.
+4. Start `serve` (or show sheets and previews) and wait for the person.
+
+## Known Codex details
+
+- 1–3 minutes a picture; square is 1254, portrait 2:3 is 1024×1536, landscape 16:9 is 1672×941. A call takes 100–170k input tokens (mostly Codex's own imagegen skill, cached).
+- The built-in tool gives real transparency (RGBA); no magenta-key cutting needed.
+- Pixel art: the model draws enlarged "pixel art" off the grid; `bake` with `"resample": "box"` at display size, a fixed palette and `alpha` makes it real. Margins vary per picture, so it crops before scaling.
+- When `bake` isn't enough (e.g. scaling by the thickness of one part), write a small project script that reads `out/` and writes elsewhere.
+- Parallel: eight streams (four projects × 2) drew 148 pictures in about 30 minutes without hitting the usage limit.

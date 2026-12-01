@@ -1,0 +1,19 @@
+{
+ "id": "prop.sofa",
+ "kind": "prop",
+ "style": "b62f6325",
+ "refs": [
+  "prop.arcade",
+  "tile.checker"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. ONE object seen straight from above (a slight top-down three-quarter view is fine for tall things), centred, with a wide empty margin. Transparent background with a real alpha channel: nothing around the object, no floor, no shadow. Subject: a pink leather sofa Style: Original top-down pixel art for an action game set in a fictional neon-lit Florida beach town in 1987. Seen straight from above, as in a top-down action game. Chunky pixel art drawn on a coarse grid: every art pixel is a crisp square block, about 1/48 of the picture wide, no anti-aliasing, no gradients except hard dithering, dark 1-pixel outlines. Palette: hot magenta, electric cyan, sunset orange, acid yellow, palm green, deep purple shadows and near-black. Strong contrast, simple readable shapes. No text, no letters, no logos, no brands. Attached picture ref1.png (another sprite from the same game): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Attached picture ref2.png (another sprite from the same game): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 00:20:59",
+ "seconds": 67,
+ "usage": {
+  "input_tokens": 272920,
+  "cached_input_tokens": 255360,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 793,
+  "reasoning_output_tokens": 39
+ }
+}

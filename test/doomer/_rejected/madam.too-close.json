@@ -1,0 +1,19 @@
+{
+ "id": "madam",
+ "kind": "sprite",
+ "style": "a3da998d",
+ "refs": [
+  "hero",
+  "girl"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. A visual-novel character sprite: portrait format 2:3, the character seen from the waist up, facing the viewer, a little space above the head, the body cut off by the bottom edge. Transparent background with a real alpha channel: nothing behind the character, no floor, no shadow. Subject: the owner of the town's old dance hall, a tough woman in her forties, drawn as a Wojak meme character: the same crude pale Wojak face as ref1.png (same head shape, same tired half-lowered eyes with eye-bag arcs, same broken-curve nose, same small flat mouth, two or three wrinkle lines), with crude, slightly overdone makeup drawn on top of that face: smudged blue eyeshadow, red lipstick a little outside the lips. Big permed hair dyed dark red as one flat shape, gold hoop earrings, a fake fur collar on a shiny purple blouse, a thin cigarette in her fingers, a shrewd, amused look. She must look like she belongs to the same meme family as ref1.png, not like a pretty cartoon woman. Style: Rough, restrained Wojak / Doomer meme drawing, as if drawn by the same person who drew the reference pictures. Near-black, slightly wobbly hand-traced outlines, about 2-4 px thick at 500 px width, with finer disconnected marks on the face. Irregular pale oval face, almost white and unshaded; subtly mismatched features, heavy half-lowered eyelids, simple dark pupils, uneven brows, a nose drawn with a broken curve and one or two nostril marks, a small subdued mouth. Muted mauve under-eye arcs, dusty pink blush or sparse stippled stubble only where the character needs them. Hair and clothes are broad near-black or charcoal flat shapes with very few inner strokes. Big head, simplified neck and sloping shoulders. Every character, whatever their age, build or mood, has the same paper-white unshaded skin and is drawn with as few lines as the reference pictures: age and mood come from two or three marks (eye-bag arcs, a couple of wrinkle lines, stubble dots, blush), never from rendering, skin tone or muscle definition. Flat fills, slight raster softness, handmade asymmetry. Never: glossy skin, rim light, polished cel shading, rendered hair strands, sparkling anime eyes, perfect symmetry, intricate folds, pores, depth of field, text or logos. Attached picture ref1.png (the face template): keep exactly the same: the construction of the Wojak face: head shape, paper-white unshaded skin, the eyes with heavy lids and eye-bag arcs, the broken-curve nose, the small mouth, the wobbly line work. Change: she is a woman in her forties: hair, makeup, earrings, expression, clothes as the subject says; no stubble, no beanie, no hoodie. Attached picture ref2.png (only for how a woman's sprite is cropped and sized on the canvas; do not copy her face or her clothes): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 10:17:55",
+ "seconds": 57,
+ "usage": {
+  "input_tokens": 111370,
+  "cached_input_tokens": 93440,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 718,
+  "reasoning_output_tokens": 0
+ }
+}

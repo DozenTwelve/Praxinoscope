@@ -1,0 +1,7 @@
+[
+{"id": "cg-rooftop", "kind": "cg", "out": "out/cg/rooftop-guitar.png",
+ "subject": "on the flat snowy roof of a five-storey tube apartment block at night, the hero (exactly the man in ref1.png: same Wojak face, black beanie, stubble, eye bags, black hoodie) sits on an upturned beer crate playing an old electric guitar plugged into a small battery amp; beside him the heroine (exactly the woman in ref2.png: same face, short black bob, choker, black t-shirt, now with a dark padded coat over her shoulders) sits hugging her knees and listening, looking at him sideways. Behind them the old factory district: two tall chimneys, dark factory halls, a few lit windows, light snow falling, the orange glow of street lamps below. Both characters drawn at the same size and with the same simple flat faces as in their reference pictures, not more detailed.",
+ "refs": [["out/sprite/hero/base.png", "identity of the hero: keep his face and look exactly"],
+          ["out/sprite/girl/base.png", "identity of the heroine: keep her face and look exactly"],
+          ["out/bg/street-dusk.png", "the setting and the way backgrounds are painted in this game; draw a different place in the same town"]]}
+]

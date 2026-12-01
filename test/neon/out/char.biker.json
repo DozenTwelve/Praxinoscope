@@ -1,0 +1,19 @@
+{
+ "id": "char.biker",
+ "kind": "char",
+ "style": "fd733868",
+ "refs": [
+  "prop.arcade",
+  "tile.checker"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. ONE character seen straight from above as in a top-down action game: the top of the head and the shoulders, arms and weapon visible from above, facing the top of the picture. The body (head and shoulders) is about one third of the picture wide, centred; arms and weapon may reach further; a wide empty margin. Transparent background with a real alpha channel, no floor, no shadow. Subject: an enemy: a big biker in a leather vest, a chain in one hand Style: Original top-down pixel art for an action game set in a fictional neon-lit Florida beach town in 1987. Seen straight from above, as in a top-down action game. Chunky pixel art drawn on a coarse grid: every art pixel is a crisp square block, about 1/48 of the picture wide, no anti-aliasing, no gradients except hard dithering, dark 1-pixel outlines. Palette: hot magenta, electric cyan, sunset orange, acid yellow, palm green, deep purple shadows and near-black. Strong contrast, simple readable shapes. No text, no letters, no logos, no brands. Attached picture ref1.png (another sprite from the same game): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Attached picture ref2.png (another sprite from the same game): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 00:52:04",
+ "seconds": 86,
+ "usage": {
+  "input_tokens": 112539,
+  "cached_input_tokens": 94208,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 624,
+  "reasoning_output_tokens": 0
+ }
+}

@@ -1,0 +1,18 @@
+{
+ "id": "girl.angry",
+ "kind": "sprite",
+ "style": "af5845ba",
+ "refs": [
+  "girl"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. A visual-novel character sprite: portrait format 2:3, the character seen from the waist up, facing the viewer, a little space above the head, the body cut off by the bottom edge. Transparent background with a real alpha channel: nothing behind the character, no floor, no shadow. Subject: the same character as ref1.png, angry: brows pulled down hard, eyes narrowed, mouth a tight frown. Style: Rough, restrained Wojak / Doomer meme drawing, as if drawn by the same person who drew the reference pictures. Near-black, slightly wobbly hand-traced outlines, about 2-4 px thick at 500 px width, with finer disconnected marks on the face. Irregular pale oval face, almost white and unshaded; subtly mismatched features, heavy half-lowered eyelids, simple dark pupils, uneven brows, a nose drawn with a broken curve and one or two nostril marks, a small subdued mouth. Muted mauve under-eye arcs, dusty pink blush or sparse stippled stubble only where the character needs them. Hair and clothes are broad near-black or charcoal flat shapes with very few inner strokes. Big head, simplified neck and sloping shoulders. Every character, whatever their age, build or mood, has the same paper-white unshaded skin and is drawn with as few lines as the reference pictures: age and mood come from two or three marks (eye-bag arcs, a couple of wrinkle lines, stubble dots, blush), never from rendering, skin tone or muscle definition. Flat fills, slight raster softness, handmade asymmetry. Never: glossy skin, rim light, polished cel shading, rendered hair strands, sparkling anime eyes, perfect symmetry, intricate folds, pores, depth of field, text or logos. Attached picture ref1.png (the sprite to copy): keep exactly the same: the whole sprite line for line: the same person, pose, clothes, size and place on the canvas. Change: only the face: angry: brows pulled down hard, eyes narrowed, mouth a tight frown. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 00:18:42",
+ "seconds": 67,
+ "usage": {
+  "input_tokens": 254707,
+  "cached_input_tokens": 240128,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 770,
+  "reasoning_output_tokens": 38
+ }
+}

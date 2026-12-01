@@ -1,0 +1,16 @@
+{
+ "id": "prop.arcade",
+ "kind": "prop",
+ "style": "fd733868",
+ "refs": [],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. ONE object seen strictly from directly above, like a floor plan: only its top surface is visible, never its front or sides, even for tall things (an arcade cabinet shows its roof and the top of its control panel, a fridge its top, a phone booth its roof). Centred, with a wide empty margin. Transparent background with a real alpha channel: nothing around the object, no floor, no shadow. Subject: an upright arcade cabinet with a glowing cyan screen and a joystick panel, seen from above at a slight angle Style: Original top-down pixel art for an action game set in a fictional neon-lit Florida beach town in 1987. Seen straight from above, as in a top-down action game. Chunky pixel art drawn on a coarse grid: every art pixel is a crisp square block, about 1/48 of the picture wide, no anti-aliasing, no gradients except hard dithering, dark 1-pixel outlines. Palette: hot magenta, electric cyan, sunset orange, acid yellow, palm green, deep purple shadows and near-black. Strong contrast, simple readable shapes. No text, no letters, no logos, no brands. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 00:46:43",
+ "seconds": 80,
+ "usage": {
+  "input_tokens": 289127,
+  "cached_input_tokens": 262784,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 947,
+  "reasoning_output_tokens": 52
+ }
+}

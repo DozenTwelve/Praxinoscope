@@ -1,0 +1,20 @@
+[
+{"id": "girl-base", "kind": "sprite", "out": "out/sprite/girl/base.png",
+ "subject": "the very same young woman as in ref2.png: the same face, the same short black bob with the curl on the left, the same choker with a round pendant, the same black t-shirt with the little stitched X marks. Now seen from the waist up, arms hanging loosely at her sides, a faintly sad, detached look.",
+ "refs": [["anchors/doomer.png", "style reference only: copy its line work, face construction, colours and flat fills, do not draw this man"],
+          ["anchors/doomergirl.png", "this is the character to draw: keep her identity exactly, only widen the crop to the waist"]]},
+{"id": "dad", "kind": "sprite", "out": "out/sprite/dad/base.png",
+ "subject": "the hero's father, a laid-off steelworker in his late fifties: a heavy square face with deep tired lines, a grey flat-top haircut, grey stubble, a faded blue factory work jacket over a grey wool sweater, a thermos cup in one hand, a stubborn, worn-out look.",
+ "refs": [["anchors/doomer.png", "style reference only: copy its line work, face construction, colours and flat fills, do not draw this man"],
+          ["anchors/doomergirl.png", "style reference only: same, do not draw this woman"]]},
+{"id": "drummer", "kind": "sprite", "out": "out/sprite/drummer/base.png",
+ "subject": "the drummer of the hero's small-town heavy-metal band, a cheerful round-faced young man: shaved head, a small earring, a sleeveless black band t-shirt with an unreadable jagged blank logo shape, a pair of drumsticks resting on his shoulder, a big hopeful grin, healthy pink cheeks instead of eye bags.",
+ "refs": [["anchors/doomer.png", "style reference only: copy its line work, face construction, colours and flat fills, do not draw this man"],
+          ["anchors/doomergirl.png", "style reference only: same, do not draw this woman"]]},
+{"id": "bg-street", "kind": "bg", "out": "out/bg/street-dusk.png",
+ "subject": "a snowy street of the old factory district at winter dusk: a row of rusted factory halls and two tall brick chimneys on the left, a five-storey brick tube apartment block on the right with a few warm lit windows, a small shuttered shop and a bare poplar, dirty snow piled along the kerb, coal smoke in the low orange-grey sky.",
+ "refs": [["anchors/doomer.png", "style reference only for line work, colours and the loose dark painting of its background; draw no person"]]},
+{"id": "bg-room", "kind": "bg", "out": "out/bg/room-night.png",
+ "subject": "the hero's tiny bedroom in a tube apartment block, late at night: a narrow iron bed with a faded quilt, an old electric guitar leaning on a small amplifier, a desk with an old computer monitor glowing blue, posters on the wall shown only as dark blank shapes with no text or images, a frosted window with the orange glow of a street lamp and a factory chimney outside, a radiator under the window.",
+ "refs": [["anchors/doomer.png", "style reference only for line work, colours and the loose dark painting of its background; draw no person"]]}
+]

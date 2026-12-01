@@ -1,0 +1,685 @@
+[
+ {
+  "id": "prop.arcade",
+  "kind": "prop",
+  "subject": "an upright arcade cabinet with a glowing cyan screen and a joystick panel, seen from above at a slight angle",
+  "refs": []
+ },
+ {
+  "id": "tile.checker",
+  "kind": "tile",
+  "subject": "a worn diner checkerboard floor, 8 by 8 squares, in two dark colours close in brightness: deep purple and a slightly lighter dusky purple-grey, a few faint scuffs",
+  "refs": []
+ },
+ {
+  "id": "tile.carpet",
+  "kind": "tile",
+  "subject": "a worn motel carpet, dark teal, with a faint small repeating diamond pattern only slightly lighter than the ground",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "tile.wood",
+  "kind": "tile",
+  "subject": "worn wooden floorboards, warm brown, running left to right",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "tile.bathroom",
+  "kind": "tile",
+  "subject": "small square pale-cyan bathroom tiles with dark grout",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "tile.asphalt",
+  "kind": "tile",
+  "subject": "cracked dark asphalt with a faded yellow painted line",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "tile.grass",
+  "kind": "tile",
+  "subject": "short tropical lawn grass with a few weeds",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "tile.pool",
+  "kind": "tile",
+  "subject": "the bottom of a swimming pool: light blue tiles seen through rippling water with caustic light lines",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.pooltable",
+  "kind": "prop",
+  "subject": "a pool table with green felt and a few balls",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.sofa",
+  "kind": "prop",
+  "subject": "a pink leather sofa",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.palm",
+  "kind": "prop",
+  "subject": "a potted palm tree seen from above, fronds spread out",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.jukebox",
+  "kind": "prop",
+  "subject": "a chrome jukebox with neon tubes",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.bed",
+  "kind": "prop",
+  "subject": "a motel bed with a leopard-print cover",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.desk",
+  "kind": "prop",
+  "subject": "a office desk with a typewriter, a phone and papers",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.car",
+  "kind": "prop",
+  "subject": "a white 1980s sports convertible seen from directly above",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.phonebooth",
+  "kind": "prop",
+  "subject": "a phone booth seen from above",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.bar",
+  "kind": "prop",
+  "subject": "a straight bar counter with stools and bottles",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.tv",
+  "kind": "prop",
+  "subject": "a small CRT television on a stand, screen glowing",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.fridge",
+  "kind": "prop",
+  "subject": "a fridge seen from above, door slightly open",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.crate",
+  "kind": "prop",
+  "subject": "a stack of wooden crates",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.neonsign",
+  "kind": "prop",
+  "subject": "a wall-mounted neon sign shaped like a flamingo, no letters",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.toilet",
+  "kind": "prop",
+  "subject": "a toilet seen from above",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.plantbush",
+  "kind": "prop",
+  "subject": "a round tropical hedge bush",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "prop.boombox",
+  "kind": "prop",
+  "subject": "a boombox on the floor",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "decal.blood",
+  "kind": "decal",
+  "subject": "a big splatter of dark red blood with drops around it",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "decal.glass",
+  "kind": "decal",
+  "subject": "shattered glass shards scattered on the floor",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "decal.bullets",
+  "kind": "decal",
+  "subject": "a cluster of bullet holes and a few spent brass casings",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "decal.tire",
+  "kind": "decal",
+  "subject": "black tire skid marks curving",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "decal.drink",
+  "kind": "decal",
+  "subject": "a spilled cocktail: a puddle of pink liquid, an ice cube and a little paper umbrella",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "decal.cash",
+  "kind": "decal",
+  "subject": "scattered dollar bills, no readable text",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "light.neonpink",
+  "kind": "light",
+  "subject": "the soft glow pool a pink neon sign casts on the floor, elongated",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "light.muzzle",
+  "kind": "light",
+  "subject": "a gun muzzle flash star burst, white-yellow core",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "light.flashlight",
+  "kind": "light",
+  "subject": "a flashlight cone spreading towards the top of the picture, pale yellow",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "light.police",
+  "kind": "light",
+  "subject": "a red and blue police light glow, red on the left, blue on the right",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "light.tv",
+  "kind": "light",
+  "subject": "the flickering blue-white glow of a TV screen spilling onto the floor",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "light.explosion",
+  "kind": "light",
+  "subject": "an explosion flash, white core, orange and red rings",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "char.hero",
+  "kind": "char",
+  "subject": "the hero: a woman in a yellow raincoat with the hood up, holding a crowbar",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "char.suit",
+  "kind": "char",
+  "subject": "an enemy: a thug in a white suit with a pink shirt, swinging a baseball bat",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "char.biker",
+  "kind": "char",
+  "subject": "an enemy: a big biker in a leather vest, a chain in one hand",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "char.bouncer",
+  "kind": "char",
+  "subject": "an enemy: a bald bouncer in a black t-shirt, holding a shotgun",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "char.suit.walk1",
+  "kind": "char",
+  "subject": "the same thug as ref1.png, one frame of a walk cycle seen from above: the left shoe sticks out clearly ahead of the shoulders at the top, the right shoe behind at the bottom, the free arm swung back.",
+  "refs": [
+   {
+    "from": "char.suit",
+    "role": "the character",
+    "keep": "everything: the same thug, colours, size, place on the canvas, facing, the bat",
+    "change": "only the shoes and the free arm: the left shoe sticks out clearly ahead of the shoulders at the top, the right shoe behind at the bottom, the free arm swung back"
+   }
+  ]
+ },
+ {
+  "id": "char.suit.walk2",
+  "kind": "char",
+  "subject": "the same thug as ref1.png, one frame of a walk cycle seen from above: both shoes hidden under the body, arms close to the sides.",
+  "refs": [
+   {
+    "from": "char.suit",
+    "role": "the character",
+    "keep": "everything: the same thug, colours, size, place on the canvas, facing, the bat",
+    "change": "only the shoes and the free arm: both shoes hidden under the body, arms close to the sides"
+   }
+  ]
+ },
+ {
+  "id": "char.suit.walk3",
+  "kind": "char",
+  "subject": "the same thug as ref1.png, one frame of a walk cycle seen from above: the right shoe sticks out clearly ahead of the shoulders at the top, the left shoe behind at the bottom, the free arm swung forward.",
+  "refs": [
+   {
+    "from": "char.suit",
+    "role": "the character",
+    "keep": "everything: the same thug, colours, size, place on the canvas, facing, the bat",
+    "change": "only the shoes and the free arm: the right shoe sticks out clearly ahead of the shoulders at the top, the left shoe behind at the bottom, the free arm swung forward"
+   }
+  ]
+ },
+ {
+  "id": "char.suit.walk4",
+  "kind": "char",
+  "subject": "the same thug as ref1.png, one frame of a walk cycle seen from above: both shoes hidden under the body again, arms close to the sides.",
+  "refs": [
+   {
+    "from": "char.suit",
+    "role": "the character",
+    "keep": "everything: the same thug, colours, size, place on the canvas, facing, the bat",
+    "change": "only the shoes and the free arm: both shoes hidden under the body again, arms close to the sides"
+   }
+  ]
+ },
+ {
+  "id": "wall.plain",
+  "kind": "wall",
+  "subject": "a painted plaster wall top, pale pink with a lighter top edge, a few small cracks",
+  "refs": [
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   },
+   {
+    "from": "tile.checker",
+    "role": "the floor this wall stands on: the wall must stand out against it"
+   }
+  ]
+ },
+ {
+  "id": "wall.door",
+  "kind": "wall",
+  "subject": "the same pale pink plaster wall with a doorway in the middle: a gap about 1/3 of the picture wide, with a wooden door swung open, drawn from above as a thin plank hinged at one side of the gap",
+  "refs": [
+   {
+    "from": "wall.plain",
+    "role": "the plain wall to build on",
+    "keep": "the wall band: its thickness, its place in the picture, colour, outline, lighter top edge, the way it runs edge to edge",
+    "change": "only the middle part, as the subject says"
+   },
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   }
+  ]
+ },
+ {
+  "id": "wall.window",
+  "kind": "wall",
+  "subject": "the same pale pink plaster wall with a long window in the middle: a strip of pale cyan glass with a thin frame, about 1/2 of the picture wide, set into the wall top",
+  "refs": [
+   {
+    "from": "wall.plain",
+    "role": "the plain wall to build on",
+    "keep": "the wall band: its thickness, its place in the picture, colour, outline, lighter top edge, the way it runs edge to edge",
+    "change": "only the middle part, as the subject says"
+   },
+   {
+    "from": "prop.arcade",
+    "role": "another sprite from the same game"
+   }
+  ]
+ }
+]

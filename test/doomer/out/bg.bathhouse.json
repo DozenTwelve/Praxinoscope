@@ -1,0 +1,18 @@
+{
+ "id": "bg.bathhouse",
+ "kind": "bg",
+ "style": "af5845ba",
+ "refs": [
+  "bg.street-dusk"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. A visual-novel background: landscape format 16:9, eye-level view, the middle of the picture left open for characters to stand in front of it, no people. A dim, loosely painted scene in the same hand: flat shapes, indistinct lights, low contrast, simplified architecture with wobbly outlines. Setting: a declining old heavy-industry town in north-east China in the 2000s, winter. Typical things: rusted factory halls and chimneys, Soviet-style five-storey brick tube apartment blocks, snow on the ground, coal smoke, bare poplar trees, small shops with blank signboards. Any sign, poster or screen shows no readable text. Subject: an old public bathhouse: a steamy changing room with rows of numbered wooden lockers shown without numbers, green tiles, plastic slippers, a thermos and a tin washbasin on a bench, warm yellow light through the steam. Style: Rough, restrained Wojak / Doomer meme drawing, as if drawn by the same person who drew the reference pictures. Near-black, slightly wobbly hand-traced outlines, about 2-4 px thick at 500 px width, with finer disconnected marks on the face. Irregular pale oval face, almost white and unshaded; subtly mismatched features, heavy half-lowered eyelids, simple dark pupils, uneven brows, a nose drawn with a broken curve and one or two nostril marks, a small subdued mouth. Muted mauve under-eye arcs, dusty pink blush or sparse stippled stubble only where the character needs them. Hair and clothes are broad near-black or charcoal flat shapes with very few inner strokes. Big head, simplified neck and sloping shoulders. Every character, whatever their age, build or mood, has the same paper-white unshaded skin and is drawn with as few lines as the reference pictures: age and mood come from two or three marks (eye-bag arcs, a couple of wrinkle lines, stubble dots, blush), never from rendering, skin tone or muscle definition. Flat fills, slight raster softness, handmade asymmetry. Never: glossy skin, rim light, polished cel shading, rendered hair strands, sparkling anime eyes, perfect symmetry, intricate folds, pores, depth of field, text or logos. Attached picture ref1.png (another background of this game): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 00:26:51",
+ "seconds": 60,
+ "usage": {
+  "input_tokens": 255525,
+  "cached_input_tokens": 219392,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 937,
+  "reasoning_output_tokens": 23
+ }
+}

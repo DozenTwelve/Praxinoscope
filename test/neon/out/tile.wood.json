@@ -1,0 +1,19 @@
+{
+ "id": "tile.wood",
+ "kind": "tile",
+ "style": "92973ddf",
+ "refs": [
+  "prop.arcade",
+  "tile.checker"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. A seamless floor tile seen straight from above: the pattern fills the whole square edge to edge and repeats a whole number of times across it, so the left edge continues exactly into the right edge and the top edge into the bottom edge, and copies laid side by side join without any visible seam. No border, no frame, nothing standing on it. This is the floor under the action, the quietest thing on screen: dark and muted, as if in a dim room at night, all its colours close to each other in brightness (low contrast), the pattern small and calm. Props, characters, blood and lights are drawn on top of it and must stand out clearly; never use bright, saturated or high-contrast colours on a floor. Subject: worn wooden floorboards, warm brown, running left to right Style: Original top-down pixel art for an action game set in a fictional neon-lit Florida beach town in 1987. Seen straight from above, as in a top-down action game. Chunky pixel art drawn on a coarse grid: every art pixel is a crisp square block, about 1/48 of the picture wide, no anti-aliasing, no gradients except hard dithering, dark 1-pixel outlines. Palette: hot magenta, electric cyan, sunset orange, acid yellow, palm green, deep purple shadows and near-black. Strong contrast, simple readable shapes. No text, no letters, no logos, no brands. Attached picture ref1.png (another sprite from the same game): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Attached picture ref2.png (another sprite from the same game): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 10:20:34",
+ "seconds": 54,
+ "usage": {
+  "input_tokens": 115573,
+  "cached_input_tokens": 80000,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 559,
+  "reasoning_output_tokens": 9
+ }
+}

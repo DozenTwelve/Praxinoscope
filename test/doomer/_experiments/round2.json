@@ -1,0 +1,23 @@
+[
+{"id": "drummer-v2", "kind": "sprite", "out": "out/sprite/drummer/base.png",
+ "subject": "the drummer of the hero's small-town heavy-metal band, a cheerful round-faced young man: shaved head, a small earring, a sleeveless black t-shirt with a jagged blank shape where a logo would be, a pair of drumsticks resting on his shoulder, a big hopeful grin and two pink blush patches instead of eye bags. He is the Bloomer of this cast: the same pale Wojak face as ref1, only happier.",
+ "refs": [["anchors/doomer.png", "style reference: the same hand must draw this new man; copy its line work, its paper-white face and its flat fills, but do not draw this man"],
+          ["out/sprite/girl/base.png", "style reference: another sprite of this game; match its line weight, colours and the way the body is cut, do not draw this woman"]]},
+{"id": "dad-v2", "kind": "sprite", "out": "out/sprite/dad/base.png",
+ "subject": "the hero's father, a laid-off steelworker in his late fifties: a heavy square face, a grey flat-top haircut, grey stubble dots, two deep eye-bag arcs and two or three wrinkle lines at most, a faded blue factory work jacket over a grey wool sweater, a thermos cup in one hand, a stubborn, worn-out look.",
+ "refs": [["anchors/doomer.png", "style reference: the same hand must draw this new man; copy its line work, its paper-white face and its flat fills, but do not draw this man"],
+          ["out/sprite/girl/base.png", "style reference: another sprite of this game; match its line weight, colours and the way the body is cut, do not draw this woman"]]},
+{"id": "hero", "kind": "sprite", "out": "out/sprite/hero/base.png",
+ "subject": "the very same man as in ref1.png, the hero: the same face, the same black beanie with the grey band, the same stubble, eye bags and half-closed eyes, the same unlit cigarette in the corner of his mouth. Now seen from the waist up in a black hoodie, hands in the front pocket, slouching.",
+ "refs": [["anchors/doomer.png", "this is the character to draw: keep his identity exactly, only widen the crop to the waist and leave out the background"],
+          ["out/sprite/girl/base.png", "style reference: another sprite of this game; match how the body is cut and its size on the canvas, do not draw this woman"]]},
+{"id": "girl-blush", "kind": "sprite", "out": "out/sprite/girl/blush.png",
+ "subject": "the very same sprite as ref1.png, copied as exactly as you can: the same woman, pose, clothes, size and place on the canvas. Only her face changes: she looks aside, embarrassed, the blush much stronger across her cheeks and nose, lips pressed together.",
+ "refs": [["out/sprite/girl/base.png", "the sprite to copy; only the face changes"]]},
+{"id": "girl-smile", "kind": "sprite", "out": "out/sprite/girl/smile.png",
+ "subject": "the very same sprite as ref1.png, copied as exactly as you can: the same woman, pose, clothes, size and place on the canvas. Only her face changes: a small, rare, tired smile, eyes softened, the eye bags still there.",
+ "refs": [["out/sprite/girl/base.png", "the sprite to copy; only the face changes"]]},
+{"id": "girl-cry", "kind": "sprite", "out": "out/sprite/girl/cry.png",
+ "subject": "the very same sprite as ref1.png, copied as exactly as you can: the same woman, pose, clothes, size and place on the canvas. Only her face changes: she is crying quietly, brows tilted up, tears running down both cheeks as two simple light-blue streaks, mouth trembling.",
+ "refs": [["out/sprite/girl/base.png", "the sprite to copy; only the face changes"]]}
+]

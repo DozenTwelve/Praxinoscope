@@ -1,0 +1,19 @@
+{
+ "id": "wall.door",
+ "kind": "wall",
+ "style": "6f13e875",
+ "refs": [
+  "wall.plain",
+  "prop.arcade"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. ONE straight interior wall seen strictly from directly above, like a floor plan: only the top of the wall is visible, a thick flat band about 1/5 of the picture tall, running horizontally across the whole picture from the left edge to the right edge, centred vertically. Its left end continues exactly into its right end so copies laid end to end join into one long wall. Dark outline along both long sides. Transparent background with a real alpha channel above and below the band: no floor, no shadow. Subject: the same pale pink plaster wall with a doorway in the middle: a gap about 1/3 of the picture wide, with a wooden door swung open, drawn from above as a thin plank hinged at one side of the gap Style: Original top-down pixel art for an action game set in a fictional neon-lit Florida beach town in 1987. Seen straight from above, as in a top-down action game. Chunky pixel art drawn on a coarse grid: every art pixel is a crisp square block, about 1/48 of the picture wide, no anti-aliasing, no gradients except hard dithering, dark 1-pixel outlines. Palette: hot magenta, electric cyan, sunset orange, acid yellow, palm green, deep purple shadows and near-black. Strong contrast, simple readable shapes. No text, no letters, no logos, no brands. Attached picture ref1.png (the plain wall to build on): keep exactly the same: the wall band: its thickness, its place in the picture, colour, outline, lighter top edge, the way it runs edge to edge. Change: only the middle part, as the subject says. Attached picture ref2.png (another sprite from the same game): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 10:37:01",
+ "seconds": 66,
+ "usage": {
+  "input_tokens": 115891,
+  "cached_input_tokens": 96512,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 719,
+  "reasoning_output_tokens": 0
+ }
+}

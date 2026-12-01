@@ -1,0 +1,19 @@
+{
+ "id": "wall.plain",
+ "kind": "wall",
+ "style": "6f13e875",
+ "refs": [
+  "prop.arcade",
+  "tile.checker"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. ONE straight interior wall seen strictly from directly above, like a floor plan: only the top of the wall is visible, a thick flat band about 1/5 of the picture tall, running horizontally across the whole picture from the left edge to the right edge, centred vertically. Its left end continues exactly into its right end so copies laid end to end join into one long wall. Dark outline along both long sides. Transparent background with a real alpha channel above and below the band: no floor, no shadow. Subject: a painted plaster wall top, pale pink with a lighter top edge, a few small cracks Style: Original top-down pixel art for an action game set in a fictional neon-lit Florida beach town in 1987. Seen straight from above, as in a top-down action game. Chunky pixel art drawn on a coarse grid: every art pixel is a crisp square block, about 1/48 of the picture wide, no anti-aliasing, no gradients except hard dithering, dark 1-pixel outlines. Palette: hot magenta, electric cyan, sunset orange, acid yellow, palm green, deep purple shadows and near-black. Strong contrast, simple readable shapes. No text, no letters, no logos, no brands. Attached picture ref1.png (another sprite from the same game): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Attached picture ref2.png (the floor this wall stands on: the wall must stand out against it): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 10:35:54",
+ "seconds": 60,
+ "usage": {
+  "input_tokens": 280058,
+  "cached_input_tokens": 260864,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 796,
+  "reasoning_output_tokens": 53
+ }
+}

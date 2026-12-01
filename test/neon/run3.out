@@ -1,0 +1,18 @@
+prop.arcade	ok	80s
+prop.desk	ok	67s
+prop.phonebooth	ok	77s
+prop.jukebox	ok	93s
+prop.bar	ok	62s
+prop.tv	ok	79s
+prop.fridge	ok	82s
+prop.crate	ok	82s
+prop.boombox	ok	79s
+char.hero	ok	63s
+char.suit	ok	58s
+char.biker	ok	86s
+char.bouncer	ok	94s
+char.suit.walk1	ok	82s
+char.suit.walk2	ok	79s
+char.suit.walk4	ok	83s
+char.suit.walk3	ok	116s
+finished 

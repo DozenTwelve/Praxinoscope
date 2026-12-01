@@ -1,0 +1,10 @@
+[
+{"id": "drummer-v3", "kind": "sprite", "out": "out/v3/drummer.png",
+ "subject": "a variant of the classic Wojak face, as every character in this meme family is: take the exact face of the man in ref1.png (the same long Wojak head shape, the same big chin, the same bumpy nose, the same ears, the same line work) and change only what makes him a different character, the way the Bloomer is made from the Doomer. He is the band's drummer and the Bloomer of this cast: no beanie, a freshly shaved head, a small earring, clean-shaven, no eye bags, eyes open and bright, a calm gentle hopeful smile, a sleeveless black t-shirt, drumsticks resting on his shoulder.",
+ "refs": [["out/sprite/hero/base.png", "the face template: this is the base Wojak face every character is made from; keep its construction, change only hair, accessories, expression and clothes"],
+          ["anchors/doomer.png", "the original drawing of the same face, for line work and how the face is drawn"]]},
+{"id": "dad-v3", "kind": "sprite", "out": "out/v3/dad.png",
+ "subject": "a variant of the classic Wojak face, as every character in this meme family is: take the exact face of the man in ref1.png (the same long Wojak head shape, the same big chin, the same bumpy nose, the same ears, the same line work) and change only what makes him a different character, the way the Boomer is made from the Wojak. He is the hero's father, a laid-off steelworker in his late fifties: no beanie, a grey flat-top haircut, a thick grey moustache, grey stubble, deeper eye bags, a faded blue factory work jacket over a grey wool sweater, a thermos cup in one hand, a stubborn worn-out look.",
+ "refs": [["out/sprite/hero/base.png", "the face template: this is the base Wojak face every character is made from; keep its construction, change only hair, accessories, expression and clothes"],
+          ["anchors/doomer.png", "the original drawing of the same face, for line work and how the face is drawn"]]}
+]

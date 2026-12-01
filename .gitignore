@@ -1,0 +1,8 @@
+# images stay local for now (user: code and docs only)
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+__pycache__/
+.DS_Store

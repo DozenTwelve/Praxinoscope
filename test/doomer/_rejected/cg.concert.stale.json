@@ -1,0 +1,22 @@
+{
+ "id": "cg.concert",
+ "kind": "cg",
+ "style": "af5845ba",
+ "refs": [
+  "hero",
+  "drummer",
+  "bassist",
+  "madam",
+  "bg.dancehall"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. A visual-novel event illustration (CG): landscape format 16:9, a full scene with the characters in their setting, framed like a film still. Every character drawn at the same simple flat level as in their reference pictures, not more detailed. A dim, loosely painted scene in the same hand: flat shapes, indistinct lights, low contrast, simplified architecture with wobbly outlines. Setting: a declining old heavy-industry town in north-east China in the 2000s, winter. Typical things: rusted factory halls and chimneys, Soviet-style five-storey brick tube apartment blocks, snow on the ground, coal smoke, bare poplar trees, small shops with blank signboards. Any sign, poster or screen shows no readable text. Subject: the band's first concert in the dance hall: the hero (ref1) screaming into the microphone with his guitar, the drummer (ref2) and the bassist (ref3) behind him, purple and red spotlights, the owner of the dance hall (ref4) watching from the side with her cigarette holder, a few dancers shown as dark silhouettes. Style: Rough, restrained Wojak / Doomer meme drawing, as if drawn by the same person who drew the reference pictures. Near-black, slightly wobbly hand-traced outlines, about 2-4 px thick at 500 px width, with finer disconnected marks on the face. Irregular pale oval face, almost white and unshaded; subtly mismatched features, heavy half-lowered eyelids, simple dark pupils, uneven brows, a nose drawn with a broken curve and one or two nostril marks, a small subdued mouth. Muted mauve under-eye arcs, dusty pink blush or sparse stippled stubble only where the character needs them. Hair and clothes are broad near-black or charcoal flat shapes with very few inner strokes. Big head, simplified neck and sloping shoulders. Every character, whatever their age, build or mood, has the same paper-white unshaded skin and is drawn with as few lines as the reference pictures: age and mood come from two or three marks (eye-bag arcs, a couple of wrinkle lines, stubble dots, blush), never from rendering, skin tone or muscle definition. Flat fills, slight raster softness, handmade asymmetry. Never: glossy skin, rim light, polished cel shading, rendered hair strands, sparkling anime eyes, perfect symmetry, intricate folds, pores, depth of field, text or logos. Attached picture ref1.png (identity of the hero): keep exactly the same: his face and look. Attached picture ref2.png (identity of the drummer): keep exactly the same: his face and look. Attached picture ref3.png (identity of the bassist): keep exactly the same: his face and look. Attached picture ref4.png (identity of the dance hall owner): keep exactly the same: her face and look. Attached picture ref5.png (the place): keep exactly the same: the hall and how it is painted. Change: the camera may move. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 00:37:46",
+ "seconds": 178,
+ "usage": {
+  "input_tokens": 310457,
+  "cached_input_tokens": 286336,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 1122,
+  "reasoning_output_tokens": 56
+ }
+}

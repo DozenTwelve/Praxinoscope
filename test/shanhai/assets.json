@@ -1,0 +1,560 @@
+[
+ {
+  "id": "jiuweihu",
+  "name": "九尾狐",
+  "kind": "card",
+  "subject": "a nine-tailed fox: a slender white-and-ochre fox with nine long tails fanned out behind it like a crest, a sly human-like smile.",
+  "refs": []
+ },
+ {
+  "id": "zhulong",
+  "name": "烛龙",
+  "kind": "card",
+  "subject": "Zhulong the torch dragon: a vast red serpent with a human face, its single vertical eye shut, a candle flame held in its mouth, coiled around a dark mountain.",
+  "refs": []
+ },
+ {
+  "id": "dijiang",
+  "name": "帝江",
+  "kind": "card",
+  "subject": "Dijiang: a round yellow sack-like body with no face at all, six legs and four wings, dancing, glowing faintly red like fire.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "bifang",
+  "name": "毕方",
+  "kind": "card",
+  "subject": "Bifang: a crane with a single leg, blue body with red spots and a white beak, flames trailing from its wings.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "xingtian",
+  "name": "刑天",
+  "kind": "card",
+  "subject": "Xingtian: a headless giant warrior whose nipples are his eyes and navel is his mouth, holding a shield and an axe, still fighting.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "jingwei",
+  "name": "精卫",
+  "kind": "card",
+  "subject": "Jingwei: a small bird with a patterned head, white beak and red feet, carrying a pebble in its beak over a huge stormy sea.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "baize",
+  "name": "白泽",
+  "kind": "card",
+  "subject": "Baize: a wise white beast like a lion with a goat's horns and many eyes along its flanks, calm and dignified.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "kui",
+  "name": "夔",
+  "kind": "card",
+  "subject": "Kui: a one-legged ox-like beast the colour of storm clouds, no horns, roaring with thunder and lightning around it.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "qiongqi",
+  "name": "穷奇",
+  "kind": "card",
+  "subject": "Qiongqi: a tiger with great feathered wings, snarling, about to pounce.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "taowu",
+  "name": "梼杌",
+  "kind": "card",
+  "subject": "Taowu: a beast with a tiger's body, a man's face with boar tusks, and a very long tail, glaring.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "hundun",
+  "name": "混沌",
+  "kind": "card",
+  "subject": "Hundun: a shapeless bag-like chaos beast with no face, six legs and four wings, wrapped in swirling mist.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "zheng",
+  "name": "狰",
+  "kind": "card",
+  "subject": "Zheng: a red leopard with five tails and a single horn on its forehead, its cry like striking stones.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "dangkang",
+  "name": "当康",
+  "kind": "card",
+  "subject": "Dangkang: a friendly wild pig with long tusks, standing among ripe grain, a sign of good harvests.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "huan",
+  "name": "讙",
+  "kind": "card",
+  "subject": "Huan: a wildcat with one eye and three tails, making a hundred sounds.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "luwu",
+  "name": "陆吾",
+  "kind": "card",
+  "subject": "Luwu: a guardian god with a tiger's body, nine tails and a human face with tiger claws, standing before a mountain gate.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "kaiming",
+  "name": "开明兽",
+  "kind": "card",
+  "subject": "Kaiming: a huge tiger-like beast with nine human heads, facing east, guarding the gates of Mount Kunlun.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "yingzhao",
+  "name": "英招",
+  "kind": "card",
+  "subject": "Yingzhao: a horse with a human face, tiger stripes and bird wings, flying over a garden.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "xiangliu",
+  "name": "相柳",
+  "kind": "card",
+  "subject": "Xiangliu: a giant snake with nine human heads on nine necks, its body coiled in a poisoned swamp.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "jiuying",
+  "name": "九婴",
+  "kind": "card",
+  "subject": "Jiuying: a water-and-fire monster with nine snake-like heads, some spitting water and some spitting fire.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "gudiao",
+  "name": "蛊雕",
+  "kind": "card",
+  "subject": "Gudiao: a horned eagle-like bird whose cry sounds like a crying baby, swooping down.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "kun",
+  "name": "鲲",
+  "kind": "card",
+  "subject": "Kun: a gigantic fish so vast it fills the sea, rising out of the waves, beginning to turn into a great bird.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "xiezhi",
+  "name": "獬豸",
+  "kind": "card",
+  "subject": "Xiezhi: a goat-like beast with a single straight horn on its forehead, the judge of right and wrong, head lowered to butt.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "feiyi",
+  "name": "肥遗",
+  "kind": "card",
+  "subject": "Feiyi: a serpent with one head, two bodies and six legs and four wings, bringing drought, over cracked earth.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "tiangou",
+  "name": "天狗",
+  "kind": "card",
+  "subject": "Tiangou: a black dog-like beast leaping across the night sky with a meteor's tail, about to swallow the moon.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "s-buzhou",
+  "name": "不周山",
+  "kind": "card",
+  "subject": "a spell card: the pillar of heaven, Mount Buzhou, cracking in half, the sky tilting, stars sliding. No people unless the subject names them.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "s-butian",
+  "name": "补天",
+  "kind": "card",
+  "subject": "a spell card: five-coloured stones melting in a cauldron of fire on a mountaintop to mend a hole in the sky. No people unless the subject names them.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "s-houyi",
+  "name": "射日",
+  "kind": "card",
+  "subject": "a spell card: nine suns as three-legged crows falling out of the sky, struck by arrows, one sun left. No people unless the subject names them.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "s-dayu",
+  "name": "大禹治水",
+  "kind": "card",
+  "subject": "a spell card: great floodwaters being channelled through a cut mountain gorge, a giant bronze axe stuck in the rock. No people unless the subject names them.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "s-kunlun",
+  "name": "昆仑",
+  "kind": "card",
+  "subject": "a spell card: the jade palaces of Mount Kunlun floating above the clouds, a long stairway up. No people unless the subject names them.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "s-fusang",
+  "name": "扶桑",
+  "kind": "card",
+  "subject": "a spell card: the giant Fusang tree growing out of the eastern sea, ten suns resting in its branches. No people unless the subject names them.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "s-xiwangmu",
+  "name": "不死药",
+  "kind": "card",
+  "subject": "a spell card: a small jade gourd of the elixir of immortality on a lotus leaf, glowing. No people unless the subject names them.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "s-jianmu",
+  "name": "建木",
+  "kind": "card",
+  "subject": "a spell card: the Jianmu tree, a ladder between heaven and earth, straight trunk with no branches until the top. No people unless the subject names them.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "s-leize",
+  "name": "雷泽",
+  "kind": "card",
+  "subject": "a spell card: the Thunder Marsh, a huge footprint in the mud of a swamp, lightning striking the water. No people unless the subject names them.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "s-guixu",
+  "name": "归墟",
+  "kind": "card",
+  "subject": "a spell card: Guixu, the bottomless abyss in the eastern sea, all the waters of the world pouring into a whirlpool. No people unless the subject names them.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "s-hetu",
+  "name": "河图",
+  "kind": "card",
+  "subject": "a spell card: a dragon-horse rising from the Yellow River carrying a diagram of dots on its back. No people unless the subject names them.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ },
+ {
+  "id": "s-qingniao",
+  "name": "青鸟传书",
+  "kind": "card",
+  "subject": "a spell card: three blue birds carrying a rolled letter across the evening sky. No people unless the subject names them.",
+  "refs": [
+   {
+    "from": "jiuweihu",
+    "role": "another card from the same deck, by the same carver"
+   },
+   {
+    "from": "zhulong",
+    "role": "another card from the same deck, by the same carver"
+   }
+  ]
+ }
+]
