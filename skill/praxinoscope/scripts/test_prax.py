@@ -346,8 +346,13 @@ def test_turn_renders_are_entries_codex_never_draws_and_stale_follows_the_model(
     os.environ["BLENDER"] = fake_blender(d, 3)
     try:
         prax.turn(d, model, "m", "k", views=4, action="Walk")
-        prax.turn(d, model, "m", "k", views=4)
+        prax.turn(d, model, "m", "k", views=4, light="flat")
         prax.turn(d, model, "m", "k", views=4, action="Walk")  # again: replaces its entries, adds none
+        try:
+            prax.turn(d, model, "m", "k", light="dim")
+            assert False, "rendered with a light that does not exist"
+        except SystemExit:
+            pass
     finally:
         del os.environ["BLENDER"]
     blocks, specs, assets, _ = prax.load(d)
@@ -356,14 +361,16 @@ def test_turn_renders_are_entries_codex_never_draws_and_stale_follows_the_model(
     assert set(prax.seqs(assets)) == {"m.walk.s", "m.walk.w", "m.walk.n", "m.walk.e"} and {"m.s", "m.w", "m.n", "m.e"} < set(assets)
     rec = json.load(open(os.path.join(d, "out", "m.walk.e.01.json")))
     assert rec["render"] == assets["m.walk.e.01"]["render"] and rec["render"]["model"] == "models/m.glb" and rec["render"]["frame"] == 1
+    assert rec["render"]["light"] == "soft" and json.load(open(os.path.join(d, "out", "m.s.json")))["render"]["light"] == "flat"
     assert prax.lint(d, blocks, assets, specs)[0] == [] and prax.stale(d, blocks, assets) == {}
     prax.bake(d, {})  # the camera's frame for every view and frame: not cropped to each drawing, so one size for all
     assert {Image.open(os.path.join(d, "baked", a + ".png")).size for a in assets if a != "hero"} == {(32, 32)}
     assert json.load(open(os.path.join(d, "baked", "m.walk.n.sheet.json")))["anchor"] == [16, 26]  # the floor, from Blender
     open(model, "wb").write(b"glb two")
     assets["m.s"]["render"]["angle"] = 45
+    assets["m.w"]["render"]["light"] = "studio"
     why = prax.stale(d, blocks, assets)
-    assert why["m.s"] == "render settings changed" and why["m.walk.e.01"] == "model changed" and "hero" not in why, why
+    assert why["m.s"] == why["m.w"] == "render settings changed" and why["m.walk.e.01"] == "model changed" and "hero" not in why, why
     os.remove(prax.out_png(d, "m.n"))
     json.dump(list(assets.values()), open(os.path.join(d, "assets.json"), "w"))
     prax.run(d, {"stale": "1"})  # renders are neither moved aside nor sent to Codex, missing or stale

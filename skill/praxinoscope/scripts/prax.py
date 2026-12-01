@@ -12,7 +12,8 @@
     uv run --with pillow prax.py motion PROJECT ID|SEQ NAME [--bob 0.05] [--frames 4] [--swap aaaaaa:bbbbbb,...] [--ms 125]
     uv run --with pillow prax.py export PROJECT [--out DIR] [--max 2048] [--pad 2] [--extrude 1] [--godot 1]
     python3 prax.py turn  PROJECT MODEL.glb NAME --kind KIND [--views 8] [--angle 30] [--ortho 1] [--size 512]
-                                       [--action Walk] [--fps 12]          # Blender renders, not Codex drawings
+                                       [--action Walk] [--fps 12] [--light soft|studio|flat] [--exposure 0]
+                                       # Blender renders, not Codex drawings
     uv run --with pillow prax.py lift PROJECT ID [--model fal-ai/trellis-2] [--resolution 1024] [--faces 50000] [--seed 1]
                                        [--resume REQUEST_ID] [--timeout 600] [--force 1]   # out/ID.png -> models/ID.glb (fal.ai, FAL_KEY)
     python3 prax.py take  PROJECT ID [IMAGE]    # drawing in a Codex session: the prompt for ID; then file IMAGE as ID
@@ -865,11 +866,14 @@ def turn_stale(proj, a, rec):
             "model changed" if file_sha1(model) != rec.get("model_sha1") else "")
 
 
-def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, action=None, fps=12):
+def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, action=None, fps=12, light="soft",
+         exposure=0.0):
     """A glTF/glb model -> out/<id>.png + out/<id>.json for every view (and every frame of an action), rendered by
     Blender (scripts/turn.py), and the entries in assets.json. Each entry carries "render": the model and the camera.
-    run never sends one to Codex; stale asks only whether the model or the camera changed (turn_stale). An action
+    run never sends one to Codex; stale asks only whether the model, the camera or the light changed (turn_stale). An action
     gives one sequence per direction. Running it again with the same name and action replaces those entries."""
+    if light not in ("studio", "soft", "flat"):
+        sys.exit(f"turn: --light {light!r}: studio, soft or flat")
     blocks, _, assets, version = load(proj)
     if "kind: " + kind not in blocks:
         sys.exit(f"turn: style.md has no '## kind: {kind}'; add one (its bake: line bakes the renders)")
@@ -879,7 +883,8 @@ def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, act
     mine = lambda a: a.get("render") and a["render"]["action"] == action and a["id"].startswith(name + ".")
     kept = [a for a in json.load(open(path)) if not mine(a)]
     blender = os.environ.get("BLENDER") or shutil.which("blender") or "/Applications/Blender.app/Contents/MacOS/Blender"
-    job = {"model": src, "views": views, "angle": angle, "ortho": ortho, "size": size, "action": action, "fps": fps}
+    job = {"model": src, "views": views, "angle": angle, "ortho": ortho, "size": size, "action": action, "fps": fps,
+           "light": light, "exposure": exposure}
     with tempfile.TemporaryDirectory() as tmp:
         json.dump(job, open(os.path.join(tmp, "job.json"), "w"))
         t = time.time()
@@ -897,7 +902,7 @@ def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, act
         for v, k, aid in renders:
             shutil.copy(os.path.join(tmp, f"v{v}_f{k}.png"), out_png(proj, aid))
             render = {"model": rel, "action": action, "view": v, "views": views, "angle": angle, "ortho": ortho,
-                      "size": size, "fps": fps, "frame": k}
+                      "size": size, "fps": fps, "frame": k, "light": light, "exposure": exposure}
             say = f"rendered by Blender from {rel}, view {v}/{views}, camera {angle} degrees down" + \
                   (f", {action} frame {k}" if action else "")
             a = {"id": aid, "kind": kind, "subject": say, "render": render}
@@ -1347,7 +1352,8 @@ if __name__ == "__main__":
     elif cmd == "turn":
         turn(proj, pos[2], pos[3], opts.get("kind") or sys.exit("turn: --kind KIND (a '## kind:' in style.md)"),
              int(opts.get("views", 8)), float(opts.get("angle", 30)), opts.get("ortho", "1") not in ("0", ""),
-             int(opts.get("size", 512)), opts.get("action"), float(opts.get("fps", 12)))
+             int(opts.get("size", 512)), opts.get("action"), float(opts.get("fps", 12)), opts.get("light", "soft"),
+             float(opts.get("exposure", 0)))
     elif cmd == "lift":
         lift(proj, pos[2], opts.get("model", "fal-ai/trellis-2"), int(opts.get("resolution", 1024)),
              int(opts.get("faces", 50000)), int(opts.get("seed", 1)), opts.get("resume"), int(opts.get("timeout", 600)),

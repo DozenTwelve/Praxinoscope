@@ -3,7 +3,10 @@ transparent background, and the frames of an action. Knows nothing of Praxinosco
 
     blender -b --factory-startup -P turn.py -- JOB.json OUTDIR
 
-JOB: {"model": path, "views": 8, "angle": 30, "ortho": true, "size": 512, "action": "Walk" or null, "fps": 12}.
+JOB: {"model": path, "views": 8, "angle": 30, "ortho": true, "size": 512, "action": "Walk" or null, "fps": 12,
+"light": "soft" | "studio" | "flat", "exposure": 0}. light: studio is a strong key from the upper left and a dim
+ambient; soft is a bright even ambient with a gentle key; flat shows each surface's base colour as it is, unlit.
+exposure is in stops, for textures darker than the picture they came from. The view transform is Standard.
 Writes OUTDIR/v<view>_f<frame>.png and OUTDIR/result.json: {"frames", "ms", "actions", "engine", "ground"}; ground is
 where the floor under the model's middle is in the picture (0-1 from the top left), the same in every view.
 View 0 looks at the model's front (glTF +Z); view i has the camera moved i*360/N anticlockwise seen from above, so
@@ -20,9 +23,11 @@ from mathutils import Euler, Vector
 
 job_path, out = sys.argv[sys.argv.index("--") + 1:][:2]
 job = json.load(open(job_path))
-for o in list(bpy.data.objects):  # the startup scene's cube, camera and light
-    bpy.data.objects.remove(o)
-bpy.ops.import_scene.gltf(filepath=job["model"])
+bpy.ops.wm.read_factory_settings(use_empty=True)  # a clean empty scene, whatever the startup file has
+try:
+    bpy.ops.import_scene.gltf(filepath=job["model"])
+except RuntimeError as e:
+    sys.exit(f"turn: Blender could not import {job['model']}: {e}")
 sc = bpy.context.scene
 for o in [o for o in sc.objects if o.type in ("CAMERA", "LIGHT")]:  # the file's own
     bpy.data.objects.remove(o)
@@ -64,6 +69,8 @@ if job.get("action"):
 
 # fitted to every action, not just this one: stills, Walk and Run of one model come out at one scale and ground
 meshes, corners = [o for o in sc.objects if o.type == "MESH"], []
+if not meshes:
+    sys.exit(f"turn: no mesh in {job['model']}; its objects: {', '.join(o.name for o in sc.objects) or 'none'}")
 for each in [None] + list(bpy.data.actions):
     use(each)
     for f in span(each)[0]:
@@ -96,15 +103,47 @@ else:
 cam.data.clip_start, cam.data.clip_end = dist / 1000, dist * 10
 cam.location = (0, -dist * math.cos(a), dist * math.sin(a))
 cam.rotation_euler = (-cam.location).to_track_quat("-Z", "Y").to_euler()
-for name, energy, rot in (("key", 3.0, (50, 0, -35)), ("fill", 0.8, (60, 0, 140))):  # key from the viewer's upper left
+# sun W/m2 of the key (the viewer's upper left) and the fill (opposite), and the world's even ambient light
+key, fill, ambient = {"studio": (3.0, 0.8, 0.35), "soft": (0.8, 0.3, 1.0), "flat": (0, 0, 0)}[job.get("light", "soft")]
+for name, energy, rot in (("key", key, (50, 0, -35)), ("fill", fill, (60, 0, 140))):
     sun = bpy.data.objects.new(name, bpy.data.lights.new(name, "SUN"))
     sun.data.energy = energy
     sun.rotation_euler = Euler([math.radians(v) for v in rot])
     sun.parent = rig
     sc.collection.objects.link(sun)
-world = bpy.data.worlds.new("ambient")
-world.color = (0.35, 0.35, 0.35)  # ambient light; not seen, the background is transparent
+world = bpy.data.worlds.new("ambient")  # its nodes light the scene (world.color does not, since 5.0); not seen
+world.node_tree.nodes["Background"].inputs["Color"].default_value = (ambient, ambient, ambient, 1)
 sc.world = world
+
+
+def unlit(mat):
+    """The surface becomes an emission of whatever feeds Principled's Base Color (and its alpha): with Standard and
+    exposure 0 the picture's pixels are the texture's."""
+    nt = mat.node_tree
+    bsdf, out = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None), nt.get_output_node("ALL")
+    if not (bsdf and out):
+        return  # not a glTF PBR material (already unlit, or something else): left as it is
+    em, base = nt.nodes.new("ShaderNodeEmission"), bsdf.inputs["Base Color"]
+    if base.links:
+        nt.links.new(base.links[0].from_socket, em.inputs["Color"])
+    else:
+        em.inputs["Color"].default_value = base.default_value
+    alpha, surface = bsdf.inputs["Alpha"], em.outputs[0]
+    if alpha.links or alpha.default_value < 1:
+        mix = nt.nodes.new("ShaderNodeMixShader")
+        nt.links.new(nt.nodes.new("ShaderNodeBsdfTransparent").outputs[0], mix.inputs[1])
+        nt.links.new(surface, mix.inputs[2])
+        if alpha.links:
+            nt.links.new(alpha.links[0].from_socket, mix.inputs[0])
+        else:
+            mix.inputs[0].default_value = alpha.default_value
+        surface = mix.outputs[0]
+    nt.links.new(surface, out.inputs["Surface"])
+
+
+if job.get("light") == "flat":
+    for mat in {s.material for o in meshes for s in o.material_slots if s.material and s.material.node_tree}:
+        unlit(mat)
 
 for engine in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "CYCLES"):
     try:
@@ -117,14 +156,18 @@ sc.render.resolution_x = sc.render.resolution_y = job["size"]
 sc.render.resolution_percentage = 100
 sc.render.image_settings.file_format = "PNG"
 sc.render.image_settings.color_mode = "RGBA"
-sc.view_settings.view_transform = "Standard"  # the material's colours as they are, not filmic
+sc.view_settings.view_transform = "Standard"  # the material's colours as they are; AgX greys and darkens them
+sc.view_settings.exposure = job.get("exposure", 0)
 
 for v in range(job["views"]):
     rig.rotation_euler = (0, 0, 2 * math.pi * v / job["views"])
     for k, f in enumerate(times):
         at(f)
         sc.render.filepath = f"{out}/v{v}_f{k}.png"
-        bpy.ops.render.render(write_still=True)
+        try:
+            bpy.ops.render.render(write_still=True)
+        except RuntimeError as e:
+            sys.exit(f"turn: rendering view {v} frame {k} ({sc.render.engine}) failed: {e}")
 bpy.context.view_layer.update()
 g = world_to_camera_view(sc, cam, Vector((cx, cy, z0)))  # on the axis the rig turns round: every view
 json.dump({"frames": n, "ms": ms, "actions": actions, "engine": sc.render.engine, "ground": [round(g.x, 4), round(1 - g.y, 4)]}, open(f"{out}/result.json", "w"))
