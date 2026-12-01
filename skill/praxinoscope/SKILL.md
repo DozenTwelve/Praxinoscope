@@ -17,9 +17,22 @@ Read the project: the art folders, how many pictures and what sizes, whether the
 |---|---|
 | No art, no idea of the style | Explore |
 | A few pictures or references they like | Explore, narrowing from those |
+| Only a name: "like game X" | Gather references, then reverse a style pack |
 | A body of art, but the style is not written down | Reverse the style pack, then fill |
 | A style pack already | Fill |
 | Only a pose, expression, frame or one change | Write the variants directly |
+
+## Gathering references
+
+When the person names a game, an artist or a look ("like X's portraits") instead of handing over pictures, find the references yourself:
+
+1. Search the web for the look; prefer sources that serve image files directly (a game wiki's file pages and API, museum and public-domain collections, press kits).
+2. `prax ref PROJECT URL NAME --note "what it is"` downloads one picture into `refs/NAME.png` and records the source in `refs/sources.tsv`. It is an honest client: when a site refuses (403, hotlink protection), take no for an answer and use another source, or ask the person for pictures. Never disguise the client to get past a refusal.
+3. Pictures that are grids (a contact sheet, a screenshot of a card grid): `prax cut PROJECT IMAGE --grid 6x4 --box x0,y0,x1,y1 --inset 0.03` cuts them into single references. Crop away interface, labels and numbers; text in a reference leaks into the drawings.
+4. `sheet` the references and let the person confirm which ones are the look (gate 2).
+5. `prax describe PROJECT refs/a.png refs/b.png … --ask "Write a style guide …"` has Codex write the style description (it draws nothing); cut it down into `## style`.
+
+References are for learning a hand, not for copying: new subjects, names and world, nothing lifted from the source's characters or interface. Use them as style references (no `keep`).
 
 ## Four gates
 
@@ -38,7 +51,7 @@ Between gates the agent runs on its own: draw, `check`, compare against the styl
 
 **Explore** (they don't know what they want): ask the genre, games they like, what matters most on screen, the display size. Draw the same 3–4 subjects (hero, a monster, a place, a prop) in 6–8 very different styles; one row per style in a comparison sheet. Once they pick one or two, vary within that direction for another round. Iterate on the chosen picture with "change one thing". Write the result as a style pack, then stress-test it with 5–10 things of different kinds (people, monsters, props, backgrounds, icons) at display size.
 
-**Reverse a style pack** (art exists): pick 3–6 anchors (the agent picks, the person confirms); measure the hard specs (canvas, background, margins, display size); have Codex describe the anchors (`codex exec --sandbox read-only --image=a.png --image=b.png "Do not generate any image. Write a style guide …"`) and cut it down; decide which kind of consistency it is (next section); redraw 2–3 existing pictures with the new pack next to the originals. It is locked when you can't tell them apart.
+**Reverse a style pack** (art exists): pick 3–6 anchors (the agent picks, the person confirms); measure the hard specs (canvas, background, margins, display size); have Codex describe the anchors (`prax describe`) and cut it down; decide which kind of consistency it is (next section); redraw 2–3 existing pictures with the new pack next to the originals. It is locked when you can't tell them apart.
 
 **Fill** (style is set): write the manifest, `run`, `check`, `sheet`, `scene`, `serve`, record the lessons.
 
@@ -75,6 +88,9 @@ Rules from testing:
 - Fix the viewpoint in words: for a top-down game write "like a floor plan, only the top surface visible", or tall things (arcade cabinets, fridges) come out in 3/4 view and mix with the rest.
 - Give sizes as ratios ("the body is about 1/3 of the picture's width"), not "small and clear"; things of one kind must share a size, which only shows in a scene.
 - A frame sequence needs visible differences: from above the legs are hidden and "steps with the left leg" gives four identical frames; write "the left shoe tip sticks out past the shoulders".
+- A reversed description can be wrong in a way you won't notice (cards test: Codex called the portraits' palette "sallow ochre, grey olive"; the references are far bolder, and the person saw it at once). Before locking, draw 2–3 new subjects and show them next to the references.
+- Adjectives swing: "muted" gave flat portraits, "bold, clashing, saturated" gave splashed paint. Give the degree by pointing at a reference ("as bold as ref2, no bolder") instead of piling up adjectives.
+- Exploring treatments inside a locked style pack does not work: four "treatments" of one portrait came out nearly identical, because the style paragraph and the style references outweigh a line in the subject. To explore, change the style itself (a separate kind or project), not the subject.
 - To change two things (a face and the framing), do it in two steps: first fix the face, then keep that picture and change only the framing.
 
 ## Files
@@ -111,9 +127,12 @@ The frame for this kind: aspect, composition, transparent background … {settin
 
 Start the file with: version, which kind of consistency, where it is seen (display size, background), and each change with its reason.
 
-`spec` is for `check`: `ar` aspect ratio, `alpha` must have a transparent background, `touch` edges it may touch, `tile` must tile seamlessly.
+**The model reads only the text.** `spec` is never sent: state the format in the kind's words too ("Portrait format 3:4, taller than wide"); `lint` warns when a kind has `ar` and the text does not say it (cards test: 6 of 30 came out landscape or square).
+
+`spec` is for `check`: `ar` aspect ratio (±5%), `alpha` must have a transparent background, `touch` edges it may touch, `tile` must tile seamlessly.
 
 `bake` is for `bake`, which turns the model's picture into the game's, written to `baked/<id>.png` (`out/` always keeps the original). Pictures with transparency are first cropped to the subject, then scaled keeping their shape:
+- `ar`: crop the middle to a fixed frame first (cards: `"5:7"`); Codex picks its own size near the one asked
 - size: `size` long side, `h` height or `w` width, in pixels; `resample`: `"box"` for pixel art, lanczos by default
 - colour: `palette`, a list of hex colours (fixed palette for pixel art), or `colors`, a count
 - `alpha`: a threshold; transparency becomes all or nothing (pixel art)
@@ -142,6 +161,9 @@ python3 prax.py run PROJECT --par 2 --wait 1800      # draw everything not drawn
 python3 prax.py run PROJECT --stale 1                  # move stale pictures to _rejected/<id>.stale.png and redraw
 python3 prax.py status PROJECT                         # drawn, blocked, stale, manifest mistakes
 python3 prax.py serve PROJECT                          # the asset library at http://127.0.0.1:8765: keep / reject / accept
+python3 prax.py describe PROJECT refs/a.png refs/b.png --ask "…"   # Codex looks and writes, draws nothing
+uv run --with pillow prax.py ref PROJECT URL NAME --note "…"      # one reference from the web, source recorded
+uv run --with pillow prax.py cut PROJECT IMAGE --grid 6x4 --box x0,y0,x1,y1 --inset 0.03
 python3 prax.py lint PROJECT                           # manifest only: missing refs, duplicates, cycles, unknown kind, roles
 uv run --with pillow prax.py check PROJECT             # aspect, transparency, edges, tile seams, silhouette drift
 uv run --with pillow prax.py sheet PROJECT out.png anchors/a.png / girl girl.cry girl.smile --h 300

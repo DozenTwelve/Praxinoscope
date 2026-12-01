@@ -1,0 +1,19 @@
+{
+ "id": "ev.unrated",
+ "kind": "event",
+ "style": "6089e422",
+ "refs": [
+  "refs/user-portraits-r1c4.png",
+  "refs/user-skills-r3c3.png"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. An event or item card painting: a place, an object or a moment, no portrait. Dim, compressed depth, the subject large and cropped, two or three muddy colours with one sharp accent of light. Subject: a film canister wrapped in red warning tape on a desk in a dark office, a desk lamp on it Style: Opaque oil-and-gouache painting: broad loaded strokes, thin dirty scumbles, dry-brush drag, palette-knife scrapes; marks stay visible and the surface looks rubbed, scraped and painted over many times. Forms are built from blunt interlocking planes of uneven colour, never smooth modelling. Only one or two places are sharp (an eye, a crease, fingertips); every other edge dissolves into darkness or into raw brushwork, and the edges of the picture are left unfinished, as underpainting and stray strokes. Push it toward abstraction: proportions stretched, depth compressed, a face or object half broken into flat shards of colour, readable only from its silhouette and one sharp detail. Light is selective and chalky, hitting a forehead, a cheekbone, a hand; broad shadow masses swallow the rest. Tight, asymmetric, tilted composition, the main form large and cropped by the frame. Never: polished gradients, clean vector lines, glossy rendering, tidy symmetry, detail spread evenly, photographic realism, any text, letters, numbers, logos or frames. Attached picture ref1.png (style reference: the painter's hand): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Attached picture ref2.png (style reference: the painter's hand and how one hue sits on black): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 11:39:33",
+ "seconds": 55,
+ "usage": {
+  "input_tokens": 97894,
+  "cached_input_tokens": 68736,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 619,
+  "reasoning_output_tokens": 0
+ }
+}

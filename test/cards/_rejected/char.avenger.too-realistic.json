@@ -1,0 +1,19 @@
+{
+ "id": "char.avenger",
+ "kind": "char",
+ "style": "31d1db48",
+ "refs": [
+  "refs/user-portraits-r1c4.png",
+  "refs/user-portraits-r3c2.png"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. A character card painting: one person, head and shoulders, the face large and cropped by the frame, set against a rough field of rust, mustard or blue-grey broken by vertical drips, scratches and bare gaps. Palette of sallow ochre, dead pink, grey olive, tobacco brown and cold blue fighting each other. The face is a psychologically charged presence, its features partly broken into planes. Subject: a self-appointed avenger in his fifties, ex-army, crew cut, grey raincoat buttoned to the throat, a hard tired stare, a single coin held up between finger and thumb near his face as if offering it Style: Opaque oil-and-gouache painting: broad loaded strokes, thin dirty scumbles, dry-brush drag, palette-knife scrapes; marks stay visible and the surface looks rubbed, scraped and painted over many times. Forms are built from blunt interlocking planes of uneven colour, never smooth modelling. Only one or two places are sharp (an eye, a crease, fingertips); every other edge dissolves into darkness or into raw brushwork, and the edges of the picture are left unfinished, as underpainting and stray strokes. Push it toward abstraction: proportions stretched, depth compressed, a face or object half broken into flat shards of colour, readable only from its silhouette and one sharp detail. Light is selective and chalky, hitting a forehead, a cheekbone, a hand; broad shadow masses swallow the rest. Tight, asymmetric, tilted composition, the main form large and cropped by the frame. Never: polished gradients, clean vector lines, glossy rendering, tidy symmetry, detail spread evenly, photographic realism, any text, letters, numbers, logos or frames. Attached picture ref1.png (style reference: the painter's hand): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Attached picture ref2.png (style reference: the painter's hand): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 11:27:42",
+ "seconds": 63,
+ "usage": {
+  "input_tokens": 91627,
+  "cached_input_tokens": 79488,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 622,
+  "reasoning_output_tokens": 0
+ }
+}

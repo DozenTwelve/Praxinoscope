@@ -9,6 +9,7 @@
     uv run --with pillow prax.py scene PROJECT OUT.png --size 1280x720 [--fill ITEM] [--put ITEM:x:y:h ...]
                                        [--say "NAME|LINE"] [--pixel N]
     uv run --with pillow prax.py bake  PROJECT [--only ID,ID] [--force 1]
+    python3 prax.py describe PROJECT PIC [PIC ...] --ask "Write a style guide …"   # Codex looks, writes, draws nothing
     uv run --with pillow prax.py ref   PROJECT URL NAME [--note "what it is"]     # a reference from the web
     uv run --with pillow prax.py cut   PROJECT IMAGE --grid 6x4 [--box x0,y0,x1,y1] [--inset 0.03] [--name N]
     python3 prax.py serve PROJECT [--port 8765]     # the asset library in a browser; keep / reject / accept
@@ -71,7 +72,7 @@ def prompt(blocks, a):
                                 " ".join(lines)] if x.strip()) + TAIL
 
 
-def lint(proj, blocks, assets):
+def lint(proj, blocks, assets, specs=None):
     """Mistakes in the manifest that would waste a drawing. Returns (errors, warnings)."""
     err, warn = [], []
     for aid, a in assets.items():
@@ -91,6 +92,10 @@ def lint(proj, blocks, assets):
         for r in refs:
             if r.get("same") and not r.get("keep"):
                 warn.append(f"{aid}: ref '{r['from']}' checks 'same' but keeps nothing")
+    fmt = r"\b(portrait|landscape|square) (format|canvas|picture|orientation)\b|\b\d+:\d+\b|taller than|wider than"
+    for kind in sorted({a.get("kind", "") for a in assets.values()}):
+        if "ar" in (specs or {}).get("kind: " + kind, {}) and not re.search(fmt, blocks.get("kind: " + kind, ""), re.I):
+            warn.append(f"kind {kind}: spec has an aspect ratio but the text never states the format (the model only reads the text)")
     seen, path = set(), []
 
     def visit(aid):
@@ -183,8 +188,8 @@ def run(proj, args):
     par, wait_s = int(args.get("par", 3)), int(args.get("wait", 0))
     only = set(args["only"].split(",")) if args.get("only") else None
     lock = threading.Lock()
-    blocks, _, assets, _ = load(proj)
-    err, warn = lint(proj, blocks, assets)
+    blocks, specs, assets, _ = load(proj)
+    err, warn = lint(proj, blocks, assets, specs)
     for w in warn:
         print("lint:", w)
     if err:
@@ -249,14 +254,14 @@ def open_log(proj):
 
 
 def status(proj):
-    blocks, _, assets, _ = load(proj)
+    blocks, specs, assets, _ = load(proj)
     blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
     old = stale(proj, blocks, assets)
     for aid, a in assets.items():
         s = ("BLOCKED" if aid in blocked else "-") if not os.path.exists(out_png(proj, aid)) else \
             f"stale ({old[aid]})" if aid in old else "ok"
         print(f"{aid}\t{a['kind']}\t{s}")
-    err, warn = lint(proj, blocks, assets)
+    err, warn = lint(proj, blocks, assets, specs)
     for e in err + warn:
         print("lint:", e)
 
@@ -273,7 +278,7 @@ def check(proj, ids):
         im, spec, warn = Image.open(path), specs.get("kind: " + a["kind"], {}), []
         if "ar" in spec:
             w, h = map(float, spec["ar"].split(":"))
-            if abs(im.width / im.height - w / h) > 0.03 * w / h:
+            if abs(im.width / im.height - w / h) > 0.05 * w / h:  # Codex picks among a few sizes near the asked one
                 warn.append(f"aspect {im.width}x{im.height}, want {spec['ar']}")
         alpha = im.getchannel("A") if im.mode in ("RGBA", "LA") else None
         if spec.get("alpha"):
@@ -343,7 +348,8 @@ def sheet(proj, out, items, h=300, bg="#808080", maxw=2400, pad=12):
         for im, label in r:
             canvas.paste(Image.new("RGB", im.size, bg), (x, y))  # the grey shows where it is transparent
             canvas.paste(im, (x, y), im)
-            label = os.path.splitext(os.path.basename(label))[0]
+            if "/" in label:  # a path: show the file name; an id stays whole (it has dots of its own)
+                label = os.path.splitext(os.path.basename(label))[0]
             d.text((x, y + h + 3), label[-max(4, im.width // 8):], fill=(225, 225, 225), font=font(14))
             x += im.width + pad
         y += h + pad + 22
@@ -395,6 +401,10 @@ def bake_one(im, b):
         im = Image.composite(rgb, Image.new("RGB", (w, h)), fade).convert("RGBA")
     elif b.get("crop", True) and im.getchannel("A").getextrema()[0] < 255:  # the margin the model leaves varies
         im = im.crop(im.getchannel("A").point(lambda v: 255 if v > b.get("alpha", 128) else 0).getbbox() or (0, 0, *im.size))
+    if "ar" in b:  # a fixed frame (a card): crop the middle to that ratio
+        w, h = map(float, b["ar"].split(":"))
+        cw, ch = min(im.width, im.height * w / h), min(im.height, im.width * h / w)
+        im = im.crop((round((im.width - cw) / 2), round((im.height - ch) / 2), round((im.width + cw) / 2), round((im.height + ch) / 2)))
     rs = {"box": Image.BOX, "nearest": Image.NEAREST}.get(b.get("resample"), Image.LANCZOS)
     if b.get("seamless"):  # the model does not reliably draw tiles that wrap: blend in a copy shifted by half
         n = b.get("size", min(im.size))
@@ -464,7 +474,7 @@ def library(proj):
             "seconds": rec.get("seconds"), "rejected": [f"_rejected/{f}" for f in rej if f.startswith(aid + ".")
                                                         and f.endswith(".png") and f[len(aid) + 1:].count(".") == 1],
             "review": [r for r in review if len(r) > 2 and r[1] == aid]})
-    err, warn = lint(proj, blocks, assets)
+    err, warn = lint(proj, blocks, assets, specs)
     return {"project": os.path.basename(os.path.abspath(proj)), "style": version, "items": items, "lint": err + warn}
 
 
@@ -533,6 +543,24 @@ def serve(proj, port=8765):
     http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 
 
+def describe(proj, pictures, ask, effort="medium"):
+    """Codex looks at pictures and writes (no drawing): the style guide when reversing a style pack, or any question.
+    The answer is printed and saved to describe.txt in the project."""
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd = ["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", f'model_reasoning_effort="{effort}"']
+        for i, pic in enumerate(pictures):
+            shutil.copy(os.path.join(proj, pic), os.path.join(tmp, f"ref{i + 1}.png"))
+            cmd.append(f"--image=ref{i + 1}.png")
+        names = ", ".join(f"ref{i + 1} = {p}" for i, p in enumerate(pictures))
+        text = f"Do not generate any image and do not write any file. Attached: {names}. {ask}"
+        # stdin closed: with it open, codex exec waits for more input forever
+        p = subprocess.run(cmd + [text], cwd=tmp, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=1200)
+    answer = p.stdout.strip() or p.stderr[-500:]
+    with open(os.path.join(proj, "describe.txt"), "a") as f:
+        f.write(f"## {time.strftime('%Y-%m-%d %H:%M:%S')} {names}\n{ask}\n\n{answer}\n\n")
+    print(answer)
+
+
 # ---------- references: fetch from the web, cut grids apart ----------
 
 def ref(proj, url, name, note=""):
@@ -593,8 +621,8 @@ if __name__ == "__main__":
     elif cmd == "status":
         status(proj)
     elif cmd == "lint":
-        blocks, _, assets, _ = load(proj)
-        e, w = lint(proj, blocks, assets)
+        blocks, specs, assets, _ = load(proj)
+        e, w = lint(proj, blocks, assets, specs)
         print("\n".join([f"error: {x}" for x in e] + [f"warn: {x}" for x in w]) or "ok")
         sys.exit(1 if e else 0)
     elif cmd == "check":
@@ -605,6 +633,8 @@ if __name__ == "__main__":
         scene(proj, pos[2], opts.get("size", "1280x720"), opts.get("fill"), puts, opts.get("say"), int(opts.get("pixel", 1)))
     elif cmd == "bake":
         bake(proj, opts)
+    elif cmd == "describe":
+        describe(proj, pos[2:], opts["ask"], opts.get("effort", "medium"))
     elif cmd == "ref":
         ref(proj, pos[2], pos[3], opts.get("note", ""))
     elif cmd == "cut":

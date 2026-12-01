@@ -1,0 +1,19 @@
+{
+ "id": "char.inspector",
+ "kind": "char",
+ "style": "8a1afd40",
+ "refs": [
+  "refs/user-skills-r2c6.png",
+  "refs/user-skills-r2c4.png"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. Portrait format 3:4, taller than wide. A character card painting: one person, head and shoulders, large and cropped by the frame, painted in ONE governing hue plus near-black, like a figure stepping out of the dark: light in that hue falls on only a few planes (brow, cheekbone, nose, a hand), and most of the face and body are swallowed by black. Muddy shadows of the hue, chalky tints, one or two near-white accents (an eye, an object). The features are a few hard planes and one sharp eye, not a realistic portrait; the black cuts into the head as active negative space. No background scenery. Subject: a thin fare inspector in an ill-fitting uniform cap, a ticket punch held up like a badge, suspicious narrow eyes Governing hue: bruised violet. Style: Opaque oil-and-gouache painting: broad loaded strokes, thin dirty scumbles, dry-brush drag, palette-knife scrapes; marks stay visible and the surface looks rubbed, scraped and painted over many times. Forms are built from blunt interlocking planes of uneven colour, never smooth modelling. Only one or two places are sharp (an eye, a crease, fingertips); every other edge dissolves into darkness or into raw brushwork, and the edges of the picture are left unfinished, as underpainting and stray strokes. Push it toward abstraction: proportions stretched, depth compressed, a face or object half broken into flat shards of colour, readable only from its silhouette and one sharp detail. Light is selective and chalky, hitting a forehead, a cheekbone, a hand; broad shadow masses swallow the rest. Tight, asymmetric, tilted composition, the main form large and cropped by the frame. Never: polished gradients, clean vector lines, glossy rendering, tidy symmetry, detail spread evenly, photographic realism, any text, letters, numbers, logos or frames. Attached picture ref1.png (style reference: the painter's hand and how one hue sits on black): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Attached picture ref2.png (style reference: the painter's hand and how one hue sits on black): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 11:47:47",
+ "seconds": 61,
+ "usage": {
+  "input_tokens": 343690,
+  "cached_input_tokens": 328192,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 983,
+  "reasoning_output_tokens": 39
+ }
+}

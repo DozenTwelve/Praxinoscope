@@ -1,0 +1,23 @@
+## 2026-12-01 11:25:59 ref1 = refs/user-skills-r1c3.png, ref2 = refs/user-skills-r2c3.png, ref3 = refs/user-skills-r3c5.png, ref4 = refs/user-skills-r4c4.png, ref5 = refs/user-portraits-r1c4.png, ref6 = refs/user-portraits-r2c2.png, ref7 = refs/user-portraits-r3c2.png, ref8 = refs/user-portraits-r4c1.png
+ref1-ref4 are ability-card paintings from one game, ref5-ref8 character portraits from the same game. Write a style guide that would let an image model paint NEW, original pictures by the same hand, without copying any of these subjects. Cover: medium and brushwork, how forms are built (planes, edges, what is left unfinished), colour (ability paintings: how one hue per group works against black; portraits: palette and backgrounds), light, composition and cropping, level of abstraction, texture, and a short NEVER list. Concrete and visual, no artist or game names. Under 250 words. Then, separately, 3 lines on what differs between the ability paintings and the portraits.
+
+Paint with an opaque gouache/oil-like finish: broad loaded strokes, thin dirty scumbles, dry-brush drag. Marks stay visible; surface feels rubbed, scraped, repeatedly painted over.
+
+Build forms from blunt, interlocking planes. Describe cheek, knuckle, cloth with uneven colour patches rather than smooth modelling. Sharpen selected eyes, creases, fingertips; lose neighbouring edges into darkness. Leave peripheral anatomy and clothing unresolved, sometimes only underpainting or stray strokes.
+
+Ability paintings: give each group one governing hue—cold grey-green, bruised violet, blood red, sulphurous yellow—against near-black. Vary hue through muddy shadows, chalky tints, sparse near-white accents. Black cuts into coloured masses, becoming active negative space.
+
+Portraits: mix sallow ochre, dead pink, grey olive, tobacco brown, cold blue. Set faces against rough fields of rust, mustard, or blue-grey, interrupted by vertical drips, scratches, bare-looking gaps.
+
+Light arrives selectively: forehead, nose ridge, cheekbone, hand. Broad shadow masses swallow detail. Highlights look chalky, occasionally greasy; avoid evenly illuminating everything.
+
+Compose tightly. Enlarge focal form; crop shoulders, limbs, hats at frame edges. Use asymmetry, tilted axes, awkward proximity. Keep silhouettes readable while interior marks fracture.
+
+Abstraction stays anatomical but unstable: stretch proportions, compress depth, let paint suggest structure. Texture follows planes; avoid uniform grain overlays.
+
+NEVER: polished gradients, clean vector contours, glossy rendering, tidy symmetry, decorative detail everywhere, copied subjects or signature arrangements.
+
+Ability paintings: isolated symbolic gesture; portraits: specific, psychologically charged presence.  
+Ability paintings: one hue against black; portraits: competing skin, clothing, background colours.  
+Ability paintings: broader dissolution; portraits: sharper facial anchors. Physical medium unverified from thumbnails.
+

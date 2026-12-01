@@ -1,0 +1,19 @@
+{
+ "id": "char.judge",
+ "kind": "char",
+ "style": "38a1c123",
+ "refs": [
+  "refs/user-portraits-r3c2.png",
+  "refs/user-portraits-r1c2.png"
+ ],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. Portrait format 3:4, taller than wide. A character card painting: one person, head and shoulders, large and cropped by the frame. Bold, clashing, saturated colour: the face built from flat planes of colours that fight each other (vermilion against cobalt, acid green next to hot orange, magenta shadows, cyan light), set against a loud flat field of one strong colour (cobalt blue, cadmium red, mustard yellow, deep violet) chosen to clash with the face, broken by drips, scrapes and bare gaps. Black only in the deepest shadows. The features are a few hard planes and one sharp eye, not a realistic portrait; the head may be stretched or skewed. Subject: an elderly judge with a soft pink face, half-moon glasses pushed up on his forehead, a faint apologetic smile, black robe, hands folded Style: Opaque oil-and-gouache painting: broad loaded strokes, thin dirty scumbles, dry-brush drag, palette-knife scrapes; marks stay visible and the surface looks rubbed, scraped and painted over many times. Forms are built from blunt interlocking planes of uneven colour, never smooth modelling. Only one or two places are sharp (an eye, a crease, fingertips); every other edge dissolves into darkness or into raw brushwork, and the edges of the picture are left unfinished, as underpainting and stray strokes. Push it toward abstraction: proportions stretched, depth compressed, a face or object half broken into flat shards of colour, readable only from its silhouette and one sharp detail. Light is selective and chalky, hitting a forehead, a cheekbone, a hand; broad shadow masses swallow the rest. Tight, asymmetric, tilted composition, the main form large and cropped by the frame. Never: polished gradients, clean vector lines, glossy rendering, tidy symmetry, detail spread evenly, photographic realism, any text, letters, numbers, logos or frames. Attached picture ref1.png (style reference: the painter's hand and how boldly the colours clash): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Attached picture ref2.png (style reference: the painter's hand and how boldly the colours clash): a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 11:50:35",
+ "seconds": 68,
+ "usage": {
+  "input_tokens": 96621,
+  "cached_input_tokens": 82816,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 693,
+  "reasoning_output_tokens": 8
+ }
+}

@@ -1,0 +1,482 @@
+[
+ {
+  "id": "char.avenger",
+  "kind": "char",
+  "name": "Mr. Exact Change",
+  "subject": "a self-appointed avenger in his fifties, ex-army, crew cut, grey raincoat buttoned to the throat, a hard tired stare, a single coin held up between finger and thumb near his face as if offering it",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r1c4.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   },
+   {
+    "from": "refs/user-portraits-r1c5.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   }
+  ]
+ },
+ {
+  "id": "char.chief",
+  "kind": "char",
+  "name": "The Chief",
+  "subject": "a tired international police chief in his sixties, loosened tie, heavy eyelids, a cold cup of coffee, the look of a man who has read the same file too many times",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r1c6.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   },
+   {
+    "from": "refs/user-portraits-r3c3.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   }
+  ]
+ },
+ {
+  "id": "ab.sermon.farelecture",
+  "kind": "ability",
+  "name": "Bus Fare Lecture",
+  "subject": "an open palm full of small coins held out toward the viewer, the fingers stiff and insistent, as if paying and scolding at once Governing hue: cold grey-green.",
+  "refs": [
+   {
+    "from": "refs/user-skills-r1c3.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   },
+   {
+    "from": "refs/user-skills-r4c4.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ab.spectacle.ratings",
+  "kind": "ability",
+  "name": "Ratings Spike",
+  "subject": "a face dissolving into the glow of a screen, the light pouring upward like a fountain, the features breaking apart into bright shards Governing hue: sulphurous yellow.",
+  "refs": [
+   {
+    "from": "refs/user-skills-r4c4.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   },
+   {
+    "from": "refs/user-skills-r3c5.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ev.broadcast",
+  "kind": "event",
+  "name": "The Broadcast",
+  "subject": "an empty television studio at night: a single camera on a tripod pointed at an empty chair under one hard spotlight, cables on the floor",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r1c6.png",
+    "role": "style reference: the painter's hand"
+   },
+   {
+    "from": "refs/user-skills-r1c5.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "char.judge",
+  "kind": "char",
+  "name": "The Lenient Judge",
+  "subject": "an elderly judge with a soft pink face, half-moon glasses pushed up on his forehead, a faint apologetic smile, black robe, hands folded",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r3c2.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   },
+   {
+    "from": "refs/user-portraits-r1c2.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   }
+  ]
+ },
+ {
+  "id": "char.producer",
+  "kind": "char",
+  "name": "The Producer",
+  "subject": "a restless film producer in his fifties, leather jacket, sunglasses pushed into thinning hair, holding his fingers up in a framing rectangle in front of one eye",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r1c5.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   },
+   {
+    "from": "refs/user-portraits-r3c1.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   }
+  ]
+ },
+ {
+  "id": "char.anchor",
+  "kind": "char",
+  "name": "The Anchor",
+  "subject": "a television news anchor with a lacquered helmet of blonde hair and a frozen professional smile, studio light flat on her face",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r3c3.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   },
+   {
+    "from": "refs/user-portraits-r4c6.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   }
+  ]
+ },
+ {
+  "id": "char.driver",
+  "kind": "char",
+  "name": "Night Bus Driver",
+  "subject": "a heavy night-bus driver with a moustache and a grey cardigan, one hand on a huge steering wheel, staring ahead into the dark",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r1c2.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   },
+   {
+    "from": "refs/user-portraits-r1c4.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   }
+  ]
+ },
+ {
+  "id": "char.inspector",
+  "kind": "char",
+  "name": "The Fare Inspector",
+  "subject": "a thin fare inspector in an ill-fitting uniform cap, a ticket punch held up like a badge, suspicious narrow eyes",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r3c1.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   },
+   {
+    "from": "refs/user-portraits-r1c6.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   }
+  ]
+ },
+ {
+  "id": "char.viewer",
+  "kind": "char",
+  "name": "The Viewer",
+  "subject": "a sleepless young man at three in the morning, his face lit from below by a phone screen, hood up, dark circles, mouth slightly open",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r4c6.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   },
+   {
+    "from": "refs/user-portraits-r3c2.png",
+    "role": "style reference: the painter's hand and how boldly the colours clash"
+   }
+  ]
+ },
+ {
+  "id": "x.avenger.shards",
+  "kind": "char",
+  "name": "Avenger: shards",
+  "subject": "the self-appointed avenger: fifties, ex-army crew cut, grey raincoat buttoned to the throat, a single coin held up near his face. Treatment for this card (an exploration of how abstract a portrait can go): the face shattered into large flat angular shards of clashing colour like a broken stained-glass window, only one eye and the coin painted sharply",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r3c5.png",
+    "role": "style reference: the painter's hand"
+   },
+   {
+    "from": "refs/user-portraits-r1c4.png",
+    "role": "style reference: the painter's hand"
+   }
+  ]
+ },
+ {
+  "id": "x.avenger.knife",
+  "kind": "char",
+  "name": "Avenger: knife",
+  "subject": "the self-appointed avenger: fifties, ex-army crew cut, grey raincoat buttoned to the throat, a single coin held up near his face. Treatment for this card (an exploration of how abstract a portrait can go): built only from a few dozen huge palette-knife slabs of paint, no blending at all, the head readable only as a silhouette and the line of the jaw",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r3c5.png",
+    "role": "style reference: the painter's hand"
+   },
+   {
+    "from": "refs/user-portraits-r1c4.png",
+    "role": "style reference: the painter's hand"
+   }
+  ]
+ },
+ {
+  "id": "x.avenger.onehue",
+  "kind": "char",
+  "name": "Avenger: one hue",
+  "subject": "the self-appointed avenger: fifties, ex-army crew cut, grey raincoat buttoned to the throat, a single coin held up near his face. Treatment for this card (an exploration of how abstract a portrait can go): painted like an ability card: the whole figure in one sickly blue-green hue emerging from near-black, most of the face swallowed by darkness",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r3c5.png",
+    "role": "style reference: the painter's hand"
+   },
+   {
+    "from": "refs/user-portraits-r1c4.png",
+    "role": "style reference: the painter's hand"
+   }
+  ]
+ },
+ {
+  "id": "x.avenger.smear",
+  "kind": "char",
+  "name": "Avenger: smear",
+  "subject": "the self-appointed avenger: fifties, ex-army crew cut, grey raincoat buttoned to the throat, a single coin held up near his face. Treatment for this card (an exploration of how abstract a portrait can go): the head dragged and smeared sideways as if the wet paint was wiped with a rag mid-turn, double image of the eyes, the coin still sharp",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r3c5.png",
+    "role": "style reference: the painter's hand"
+   },
+   {
+    "from": "refs/user-portraits-r1c4.png",
+    "role": "style reference: the painter's hand"
+   }
+  ]
+ },
+ {
+  "id": "ab.sermon.monologue",
+  "kind": "ability",
+  "name": "Monologue to Camera",
+  "subject": "a mouth in close-up mid-sentence, lips stretched, a lens reflected in a bead of spit Governing hue: cold grey-green.",
+  "refs": [
+   {
+    "from": "refs/user-skills-r1c3.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   },
+   {
+    "from": "refs/user-skills-r1c5.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ab.sermon.verdict",
+  "kind": "ability",
+  "name": "Moral Arithmetic",
+  "subject": "a hand writing sums on air with one finger, the numbers left only as scratched strokes, nothing legible Governing hue: cold grey-green.",
+  "refs": [
+   {
+    "from": "refs/user-skills-r1c2.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   },
+   {
+    "from": "refs/user-skills-r1c4.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ab.paranoia.theyknow",
+  "kind": "ability",
+  "name": "They Are All In On It",
+  "subject": "many half-seen faces crowding behind one shoulder, eyes only, melting into each other Governing hue: bruised violet.",
+  "refs": [
+   {
+    "from": "refs/user-skills-r2c5.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   },
+   {
+    "from": "refs/user-skills-r2c6.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ab.paranoia.phone",
+  "kind": "ability",
+  "name": "The Second Phone",
+  "subject": "a hand clutching a cheap phone under a pillow, its glow leaking between the fingers Governing hue: bruised violet.",
+  "refs": [
+   {
+    "from": "refs/user-skills-r2c3.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   },
+   {
+    "from": "refs/user-skills-r2c2.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ab.paranoia.sleep",
+  "kind": "ability",
+  "name": "Sleep Debt",
+  "subject": "a head sinking into its own collar, eyelids heavy as stones, the skull dissolving into the dark Governing hue: bruised violet.",
+  "refs": [
+   {
+    "from": "refs/user-skills-r2c1.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   },
+   {
+    "from": "refs/user-skills-r2c4.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ab.retribution.jaw",
+  "kind": "ability",
+  "name": "Clenched Jaw",
+  "subject": "a jaw and neck in extreme close-up, tendons standing out like cables, teeth pressed together Governing hue: blood red.",
+  "refs": [
+   {
+    "from": "refs/user-skills-r3c1.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   },
+   {
+    "from": "refs/user-skills-r3c3.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ab.retribution.walk",
+  "kind": "ability",
+  "name": "The Long Walk Home",
+  "subject": "a lone figure seen from behind walking down a wet street, the raincoat a single red slab, the street dissolving Governing hue: blood red.",
+  "refs": [
+   {
+    "from": "refs/user-skills-r3c2.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   },
+   {
+    "from": "refs/user-skills-r3c4.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ab.retribution.pulse",
+  "kind": "ability",
+  "name": "Adrenaline Tax",
+  "subject": "a fist on a table with veins branching up the arm like a lightning tree Governing hue: blood red.",
+  "refs": [
+   {
+    "from": "refs/user-skills-r3c5.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   },
+   {
+    "from": "refs/user-skills-r3c6.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ab.spectacle.algorithm",
+  "kind": "ability",
+  "name": "The Algorithm's Favour",
+  "subject": "an enormous open eye made of glowing tiles looking down on a tiny figure Governing hue: sulphurous yellow.",
+  "refs": [
+   {
+    "from": "refs/user-skills-r4c3.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   },
+   {
+    "from": "refs/user-skills-r4c5.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ab.spectacle.merch",
+  "kind": "ability",
+  "name": "Tie-in Merchandise",
+  "subject": "a hand holding up a cheap plastic action figure of a man in a raincoat, the toy grinning Governing hue: sulphurous yellow.",
+  "refs": [
+   {
+    "from": "refs/user-skills-r4c1.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   },
+   {
+    "from": "refs/user-skills-r4c2.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ev.nightbus",
+  "kind": "event",
+  "name": "Night Bus No. 13",
+  "subject": "the inside of an empty night bus, rows of seats under flickering tube light, rain on the black windows",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r2c4.png",
+    "role": "style reference: the painter's hand"
+   },
+   {
+    "from": "refs/user-skills-r1c6.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ev.coins",
+  "kind": "event",
+  "name": "Exact Change",
+  "subject": "a pile of small coins on a wet bus-ticket machine tray under a single hard light",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r4c6.png",
+    "role": "style reference: the painter's hand"
+   },
+   {
+    "from": "refs/user-skills-r4c6.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ev.unrated",
+  "kind": "event",
+  "name": "The Unrated Cut",
+  "subject": "a film canister wrapped in red warning tape on a desk in a dark office, a desk lamp on it",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r1c4.png",
+    "role": "style reference: the painter's hand"
+   },
+   {
+    "from": "refs/user-skills-r3c3.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ev.courtroom",
+  "kind": "event",
+  "name": "Suspended Sentence",
+  "subject": "an empty courtroom with a gavel hanging in mid-air on a thin string above the bench",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r2c2.png",
+    "role": "style reference: the painter's hand"
+   },
+   {
+    "from": "refs/user-skills-r1c1.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ },
+ {
+  "id": "ev.premiere",
+  "kind": "event",
+  "name": "The Premiere",
+  "subject": "a red carpet outside a small cinema in the rain, flashbulbs bursting, nobody on the carpet",
+  "refs": [
+   {
+    "from": "refs/user-portraits-r1c5.png",
+    "role": "style reference: the painter's hand"
+   },
+   {
+    "from": "refs/user-skills-r4c4.png",
+    "role": "style reference: the painter's hand and how one hue sits on black"
+   }
+  ]
+ }
+]

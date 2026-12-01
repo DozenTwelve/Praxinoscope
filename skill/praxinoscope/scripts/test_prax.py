@@ -48,14 +48,14 @@ def test_bake_glow_has_black_corners():
 
 
 def test_lint_catches_manifest_mistakes():
-    d = project("## kind: s\nx\n", [
+    d = project("## kind: s\nspec: {\"ar\": \"2:3\"}\nA card, no portrait of anyone.\n", [
         {"id": "a", "kind": "s", "subject": "x", "refs": [{"from": "b"}, {"from": "b"}]},
         {"id": "b", "kind": "s", "subject": "x", "refs": [{"from": "a", "keep": "all"}]},
         {"id": "c", "kind": "nope", "subject": "x", "refs": [{"from": "anchors/missing.png"}]}])
-    blocks, _, assets, _ = prax.load(d)
-    err, warn = prax.lint(d, blocks, assets)
+    blocks, specs, assets, _ = prax.load(d)
+    err, warn = prax.lint(d, blocks, assets, specs)
     text = " | ".join(err + warn)
-    for want in ("a: the same ref twice", "circle", "no '## kind: nope'", "neither an id nor a file", "not every one says its role"):
+    for want in ("kind s: spec has an aspect ratio", "a: the same ref twice", "circle", "no '## kind: nope'", "neither an id nor a file", "not every one says its role"):
         assert want in text, (want, text)
 
 
