@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Praxinoscope</title>
+<style>
+  :root { --bg:#17171a; --panel:#202024; --line:#34343a; --text:#e6e6e6; --dim:#9a9aa2; --ok:#5fbf7a; --stale:#e0a84a;
+          --todo:#6b6b74; --blocked:#d9534f; --accent:#8fb4ff; --well:#808080; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system, "PingFang SC", "Hiragino Sans GB", sans-serif; }
+  header { position:sticky; top:0; z-index:2; display:flex; gap:12px; align-items:center; flex-wrap:wrap;
+           padding:10px 16px; background:rgba(23,23,26,.95); border-bottom:1px solid var(--line); }
+  header h1 { font-size:15px; margin:0 8px 0 0; font-weight:600; }
+  button, input { font:inherit; color:inherit; }
+  .seg button { background:none; border:1px solid var(--line); padding:3px 10px; cursor:pointer; margin-right:-1px; }
+  .seg button:first-child { border-radius:6px 0 0 6px; } .seg button:last-child { border-radius:0 6px 6px 0; }
+  .seg button[aria-pressed=true] { background:var(--line); }
+  input[type=search] { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:4px 8px; width:180px; }
+  #lint { color:var(--stale); font-size:12px; width:100%; }
+  main { display:flex; }
+  #grid { flex:1; padding:8px 16px 40px; min-width:0; }
+  h2 { font-size:13px; color:var(--dim); font-weight:500; margin:18px 0 8px; }
+  .fam { display:flex; flex-wrap:wrap; gap:10px; }
+  .card { width:150px; cursor:pointer; border:2px solid transparent; border-radius:6px; padding:3px; background:none; text-align:left; }
+  .card:focus-visible, .card.sel { border-color:var(--accent); outline:none; }
+  .well { background:var(--well); border-radius:4px; display:flex; align-items:center; justify-content:center; height:150px; overflow:hidden; }
+  .well img { max-width:100%; max-height:100%; image-rendering:auto; }
+  .pix .well img, .pix #big img { image-rendering:pixelated; }
+  .well .none { color:#3a3a40; font-size:12px; }
+  .lab { display:flex; gap:6px; align-items:center; font-size:12px; margin-top:3px; overflow:hidden; white-space:nowrap; }
+  .dot { width:8px; height:8px; border-radius:50%; flex:none; }
+  .ok .dot { background:var(--ok); } .stale .dot { background:var(--stale); } .todo .dot { background:var(--todo); }
+  .blocked .dot { background:var(--blocked); } .seen .dot { box-shadow:0 0 0 2px var(--bg), 0 0 0 3px var(--ok); }
+  aside { width:min(520px, 42vw); flex:none; border-left:1px solid var(--line); background:var(--panel);
+          position:sticky; top:52px; height:calc(100vh - 52px); overflow:auto; padding:16px; }
+  aside[hidden] { display:none; }
+  #big { background:var(--well); border-radius:6px; display:flex; justify-content:center; align-items:center; min-height:240px; }
+  #big img { max-width:100%; max-height:60vh; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; align-items:center; }
+  .act { border:1px solid var(--line); border-radius:6px; padding:5px 14px; background:#2a2a30; cursor:pointer; }
+  .act.yes { border-color:var(--ok); } .act.no { border-color:var(--blocked); } .act.acc { border-color:var(--stale); }
+  #reason { flex:1; min-width:160px; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:5px 8px; }
+  .meta { color:var(--dim); font-size:12px; }
+  .refs, .hist { display:flex; gap:8px; flex-wrap:wrap; }
+  .refs figure, .hist figure { margin:0; width:96px; font-size:11px; color:var(--dim); cursor:pointer; }
+  .refs .well, .hist .well { height:96px; }
+  details { margin-top:10px; } summary { cursor:pointer; color:var(--dim); }
+  pre { white-space:pre-wrap; font-size:12px; color:#c8c8cc; background:var(--bg); padding:8px; border-radius:6px; }
+  .why { color:var(--stale); }
+  .mx { border-collapse:collapse; } .mx th { font-size:12px; color:var(--dim); font-weight:500; padding:4px 8px; text-align:left; }
+  .mx td { padding:0 4px 4px 0; vertical-align:top; }
+  kbd { border:1px solid var(--line); border-radius:3px; padding:0 4px; font-size:11px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Praxinoscope</h1>
+  <div class="seg" id="filter"></div>
+  <div class="seg" id="view" hidden></div>
+  <input type="search" id="q" placeholder="find id or subject">
+  <div class="seg" id="bgs"></div>
+  <label class="meta"><input type="checkbox" id="pix"> pixels</label>
+  <span class="meta"><kbd>←</kbd><kbd>→</kbd> move · <kbd>y</kbd> keep · <kbd>n</kbd> reject</span>
+  <div id="lint"></div>
+</header>
+<main>
+  <div id="grid"></div>
+  <aside id="panel" hidden></aside>
+</main>
+<script>
+const F = [["all","all"],["unseen","unreviewed"],["stale","stale"],["todo","not drawn"],["blocked","blocked"]];
+const BG = [["#808080","grey"],["#000","black"],["#fff","white"]];
+let lib = {items:[]}, filter = "all", sel = null, view = "matrix";
+const $ = s => document.querySelector(s), esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const seen = it => it.drawn && it.review.some(r => r[0] >= it.drawn.slice(5));
+const fam = id => id.split(".")[0];
+
+function seg(el, opts, get, set) {
+  el.innerHTML = opts.map(([v, t]) => `<button data-v="${v}" aria-pressed="${get() === v}">${t}</button>`).join("");
+  el.onclick = e => { const v = e.target.dataset.v; if (v) { set(v); seg(el, opts, get, set); } };
+}
+let bg = localStorage.praxBg || "#808080";
+seg($("#filter"), F, () => filter, v => { filter = v; draw(); });
+seg($("#bgs"), BG, () => bg, v => { bg = v; localStorage.praxBg = v; document.documentElement.style.setProperty("--well", v); });
+document.documentElement.style.setProperty("--well", bg);
+$("#pix").checked = localStorage.praxPix === "1"; document.body.classList.toggle("pix", $("#pix").checked);
+$("#pix").onchange = e => { localStorage.praxPix = e.target.checked ? "1" : ""; document.body.classList.toggle("pix", e.target.checked); };
+seg($("#view"), [["matrix","looks × subjects"],["fam","by family"]], () => view, v => { view = v; draw(); });
+$("#q").oninput = draw;
+
+function shown() {
+  const q = $("#q").value.trim().toLowerCase();
+  return lib.items.filter(it =>
+    (filter === "all" || (filter === "unseen" ? it.png && !seen(it) : it.state === filter)) &&
+    (!q || (it.id + " " + it.subject + " " + (it.name || "")).toLowerCase().includes(q)));
+}
+
+function thumb(src, label) {
+  return `<div class="well">${src ? `<img loading="lazy" src="/${esc(src)}?${lib.t}" alt="${esc(label)}">` : `<span class="none">not drawn</span>`}</div>`;
+}
+
+const card = it => `<button class="card ${it.state} ${seen(it) ? "seen" : ""} ${it.id === sel ? "sel" : ""}" data-id="${esc(it.id)}">
+      ${thumb(it.png, it.id)}<div class="lab"><span class="dot"></span>${esc(it.name ? it.name + " · " + it.id : it.id)}</div></button>`;
+
+function matrix(items) {  // exploration: a row per look, a column per subject; an empty cell keeps the grid in place
+  const rows = [...new Set(items.map(it => it.look))], cols = [...new Set(items.map(it => it.id.slice(it.look.length + 1)))];
+  return `<h2>looks × subjects · ${items.length}</h2><table class="mx"><tr><th></th>${cols.map(c => `<th>${esc(c)}</th>`).join("")}</tr>` +
+    rows.map(r => `<tr><th>${esc(r)}</th>` + cols.map(c => { const it = items.find(x => x.id === r + "." + c);
+      return `<td>${it ? card(it) : ""}</td>`; }).join("") + `</tr>`).join("") + `</table>`;
+}
+
+function draw() {
+  let items = shown(), groups = {}, q = $("#q").value.trim().toLowerCase();
+  const mx = view === "matrix" && lib.items.some(it => it.look) ? matrix(items.filter(it => it.look)) : "";
+  if (mx) items = items.filter(it => !it.look);
+  items.forEach(it => (groups[fam(it.id)] ??= []).push(it));
+  const seqs = (lib.seqs || []).filter(s => filter === "all" && (!q || s.name.toLowerCase().includes(q)));
+  $("#grid").innerHTML = (seqs.length ? `<h2>sequences · ${seqs.length}</h2><div class="fam">` + seqs.map(s =>
+    `<button class="card ${s.gif ? "ok" : "todo"} ${s.name === sel ? "sel" : ""}" data-seq="${esc(s.name)}">${thumb(s.gif, s.name)}
+      <div class="lab"><span class="dot"></span>${esc(s.name)}${s.frames.length ? " · " + s.frames.length : ""}</div></button>`).join("") + `</div>` : "") +
+    mx + Object.entries(groups).map(([g, its]) => `<h2>${esc(g)} · ${its.length}</h2><div class="fam">` +
+    its.map(card).join("") + `</div>`).join("") || `<p class="meta">Nothing matches.</p>`;
+  const counts = s => lib.items.filter(it => it.state === s).length;
+  $("#title").textContent = `${lib.project} · ${lib.items.length} assets · ${counts("stale")} stale · ${counts("todo")} not drawn`;
+}
+
+$("#grid").onclick = e => { const c = e.target.closest(".card"); if (c) c.dataset.seq ? openSeq(c.dataset.seq) : open(c.dataset.id); };
+
+function openSeq(name) {
+  sel = name; const s = lib.seqs.find(x => x.name === name); if (!s) return;
+  document.querySelectorAll(".card").forEach(c => c.classList.toggle("sel", c.dataset.seq === name));
+  const p = $("#panel"); p.hidden = false;
+  const frames = s.frames.map(id => { const it = lib.items.find(x => x.id === id);
+    return `<figure data-go="${esc(id)}">${thumb(it && (it.baked || it.png), id)}<figcaption>${esc(id)}</figcaption></figure>`; }).join("");
+  p.innerHTML = `
+    <div id="big">${s.gif ? `<img src="/${esc(s.gif)}?${lib.t}" alt="${esc(name)} playing" style="image-rendering:pixelated">` : `<span class="meta">not baked yet: run bake</span>`}</div>
+    <div class="row"><b>${esc(name)}</b><span class="meta">${s.frames.length ? s.frames.length + " frames from the manifest" : "made in code (motion)"}</span></div>
+    ${s.onion ? `<h2>what changes against frame 0 (pink)</h2><img src="/${esc(s.onion)}?${lib.t}" alt="frames and their differences" style="max-width:100%;image-rendering:pixelated">` : ""}
+    ${frames ? `<h2>frames</h2><div class="refs">${frames}</div>` : ""}
+    ${s.sheet ? `<p class="meta">sheet: ${esc(s.sheet)} · ${esc(s.sheet.replace(/png$/, "json"))}</p>` : ""}`;
+  p.querySelectorAll("[data-go]").forEach(f => f.onclick = () => open(f.dataset.go));
+}
+
+function open(id) {
+  sel = id; const it = lib.items.find(x => x.id === id); if (!it) return;
+  document.querySelectorAll(".card").forEach(c => c.classList.toggle("sel", c.dataset.id === id));
+  const p = $("#panel"); p.hidden = false;
+  const refs = it.refs.map(r => {
+    const ref = lib.items.find(x => x.id === r.from);
+    return `<figure data-go="${ref ? esc(r.from) : ""}">${thumb(ref ? ref.png : r.from, r.from)}<figcaption>${esc(r.from)}<br>${esc(r.role || (r.keep ? "" : "style reference"))}</figcaption></figure>`;
+  }).join("");
+  const hist = it.rejected.map(f => `<figure>${thumb(f, f)}<figcaption>${esc(f.split("/").pop().slice(it.id.length + 1, -4))}</figcaption></figure>`).join("");
+  p.innerHTML = `
+    <div id="big">${it.png ? `<img src="/${esc(it.png)}?${lib.t}" alt="${esc(it.id)}">` : `<span class="meta">not drawn yet</span>`}</div>
+    ${it.baked ? `<div class="row"><span class="meta">in game:</span><div class="well" style="height:auto;padding:8px"><img src="/${esc(it.baked)}?${lib.t}" style="width:auto;height:auto;image-rendering:pixelated;transform:scale(2)"></div></div>` : ""}
+    <div class="row"><b>${esc(it.id)}</b><span class="meta">${esc(it.kind)}${it.drawn ? " · " + esc(it.drawn) : ""}${it.seconds ? " · " + it.seconds + " s" : ""}</span></div>
+    ${it.why ? `<div class="why">stale: ${esc(it.why)}</div>` : ""}
+    ${it.png ? `<div class="row">
+      <button class="act yes" data-what="keep">keep <kbd>y</kbd></button>
+      ${it.state === "stale" ? `<button class="act acc" data-what="accept">accept as is</button>` : ""}
+      <input id="reason" placeholder="why not (it may become a style rule)">
+      <button class="act no" data-what="reject">reject <kbd>n</kbd></button></div>` : ""}
+    <p>${esc(it.subject)}</p>
+    ${refs ? `<h2>references</h2><div class="refs">${refs}</div>` : ""}
+    ${hist ? `<h2>rejected</h2><div class="hist">${hist}</div>` : ""}
+    ${it.review.length ? `<h2>verdicts</h2><pre>${it.review.map(r => r.map(esc).join("  ")).join("\n")}</pre>` : ""}
+    <details><summary>full prompt</summary><pre>${esc(it.prompt)}</pre></details>`;
+  p.querySelectorAll("[data-go]").forEach(f => f.dataset.go && (f.onclick = () => open(f.dataset.go)));
+  p.querySelectorAll(".act").forEach(b => b.onclick = () => act(b.dataset.what));
+}
+
+async function act(what) {
+  if (!lib.items.some(x => x.id === sel)) return;  // a sequence takes no verdict
+  const reason = ($("#reason") || {}).value || "";
+  if (what === "reject" && !reason.trim()) { $("#reason").focus(); $("#reason").placeholder = "say why first"; return; }
+  const r = await fetch("/api/verdict", {method:"POST", body:JSON.stringify({id:sel, what, reason})});
+  if (!r.ok) { alert((await r.json()).error); return; }
+  const ids = shown().map(x => x.id), i = ids.indexOf(sel);
+  await load();
+  const next = shown().map(x => x.id);
+  if (next.length) open(next.includes(sel) && what !== "reject" ? ids[Math.min(i + 1, ids.length - 1)] : next[Math.min(i, next.length - 1)]);
+}
+
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") { if (e.key === "Enter" && e.target.id === "reason") act("reject"); return; }
+  const ids = shown().map(x => x.id), i = ids.indexOf(sel);
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const j = i + (e.key === "ArrowRight" ? 1 : -1); if (ids[j]) { open(ids[j]); document.querySelector(`.card[data-id="${CSS.escape(ids[j])}"]`)?.scrollIntoView({block:"nearest"}); } }
+  else if (e.key === "y" && sel) act("keep");
+  else if (e.key === "n" && sel) { e.preventDefault(); $("#reason")?.focus(); }
+  else if (e.key === "Escape") { $("#panel").hidden = true; sel = null; draw(); }
+});
+
+async function load() {
+  lib = await (await fetch("/api/library")).json(); lib.t = Date.now();
+  $("#view").hidden = !lib.items.some(it => it.look);
+  $("#lint").textContent = lib.lint.length ? "manifest: " + lib.lint.join("; ") : "";
+  draw();
+}
+load();
+</script>
+</body>
+</html>

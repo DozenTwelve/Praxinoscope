@@ -1,0 +1,80 @@
+# The project folder, the style pack and the manifest
+
+## Files
+
+One folder per project (inside the game's repo, e.g. `art/prax/`):
+
+```
+style.md        the style pack
+assets.json     the manifest
+anchors/        anchor pictures, references from the person
+out/<id>.png    the model's picture; out/<id>.json holds its exact prompt, refs, style version, time and tokens
+log.tsv         one line per call: time, id, ok/FAIL/BLOCKED, seconds, tokens, error tail
+review.tsv      the person's verdicts from serve: time, id, keep/reject/accept, reason
+baked/<id>.png  the picture as the game uses it (bake)
+baked/<seq>.*   a sequence: .sheet.png + .sheet.json (for the engine), .gif and .onion.png (for people)
+export/atlas*   everything baked, packed for the engine (export)
+models/<id>.glb a 3D model lifted from out/<id>.png (lift); models/<id>.json says how and from which picture
+_rejected/      rejected pictures, the reason in the name: <id>.<reason>.png
+```
+
+## style.md
+
+Sections are `## name`. The script reads only these; any other section (notes, version history) is for people:
+
+```markdown
+## style
+The style paragraph every prompt carries (English; concrete: line width, palette, "never").
+
+## setting
+Optional shared paragraph, used as {setting} inside a kind section.
+
+## kind: sprite
+spec: {"ar": "2:3", "alpha": true, "touch": ["bottom"]}
+bake: {"h": 600}
+The frame for this kind: aspect, composition, transparent background … {setting}
+
+## look: woodblock
+Only while exploring: one look's paragraph, added as "Art style: …" after the subject of entries with "look": "woodblock".
+```
+
+Start the file with: version, which kind of consistency, where it is seen (display size, background), and each change with its reason.
+
+**The model reads only the text.** `spec` is never sent: state the format in the kind's words too ("Portrait format 3:4, taller than wide"); `lint` warns when a kind has `ar` and the text does not say it (cards test: 6 of 30 came out landscape or square).
+
+`spec` is for `check`: `ar` aspect ratio (±5%), `alpha` must have a transparent background, `touch` edges it may touch, `tile` must tile seamlessly.
+
+`bake` is for `bake`, which turns the model's picture into the game's, written to `baked/<id>.png` (`out/` always keeps the original). Pictures with transparency are first cropped to the subject, then scaled keeping their shape:
+- `ar`: crop the middle to a fixed frame first (cards: `"5:7"`); Codex picks its own size near the one asked
+- size: `size` long side, `h` height or `w` width, in pixels; `resample`: `"box"` for pixel art, lanczos by default
+- colour: `palette`, a list of hex colours (fixed palette for pixel art), or `colors`, a count
+- `alpha`: a threshold; transparency becomes all or nothing (pixel art)
+- `seamless`: for tiles; blends in a copy shifted by half so it always tiles
+- transparent pixels always get the colour of their opaque neighbours (the model leaves coloured halos under alpha 0, which engines bleed into the edge when they filter); visible pixels are unchanged
+- `glow`: for lights added in-game; the model's "black" becomes pure black and the edges fade out, otherwise it adds a box
+- `align`: `false` for a sequence that is meant to change size or place (an explosion, growing); its frames are then neither aligned nor pinned, only cropped to one box and scaled alike
+
+How `bake` treats a sequence: [bake-sequences-motion.md](bake-sequences-motion.md).
+
+## assets.json
+
+```json
+[
+ {"id": "girl", "kind": "sprite", "subject": "the heroine: short black bob, choker, black t-shirt …",
+  "refs": [{"from": "anchors/doomergirl.png", "role": "the character", "keep": "her face, hair, choker", "change": "crop widened to the waist"}]},
+ {"id": "girl.cry", "kind": "sprite", "subject": "the heroine, crying quietly …",
+  "refs": [{"from": "girl", "role": "the sprite to copy", "keep": "the whole sprite line for line: pose, clothes, size and place", "change": "only the face", "same": "silhouette"}]}
+]
+```
+
+Frames of one animation share `"seq": "girl.walk"` (frame order is manifest order, frame 0 first; optional `"ms"` per frame, default 125) and one kind. Every frame keeps the same picture (the still, or frame 0).
+
+Exploration entries carry `"look": "NAME"` (a `## look: NAME` in `style.md`) and are written by `explore`, not by hand; `lint` reports a look that is not there.
+
+`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix. To redraw one: move it to `_rejected/<id>.<reason>.png`, change `subject` or `style.md`, `run`. When the old picture should guide its redraw ("same key, older shape"), copy it into `anchors/` and point `from` there, not into `_rejected/`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1` redraws it.
+
+Entries made by `turn` carry `"render"` instead of being drawn: [3d.md](3d.md).
+
+## Stale
+
+Stale: the prompt the picture would get now differs from the one it got (style pack, `subject`, or a reference's keep/change changed), or a picture it copies (a reference with `keep`) was redrawn since; whatever copies a stale picture is stale too. A style reference (no `keep`) being redrawn does not count. Times come from `out/<id>.json`, so copies and git checkouts don't matter.

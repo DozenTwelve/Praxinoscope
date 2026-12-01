@@ -1,0 +1,27 @@
+# Rules from testing
+
+Codex's habits and prompt-writing tricks that hold for any game. A rule about one game's taste belongs in that game's `style.md`, not here. The keep/change rules (restate what must stay; a `role` per reference) are in SKILL.md; frame-sequence and pixel-art rules in [bake-sequences-motion.md](bake-sequences-motion.md); a reversed description that is wrong in [flows.md](flows.md); lift pictures in [3d.md](3d.md).
+
+## Words
+
+- Imagery gets imagery: "a stone of enlightenment" came out as a sun; write "a … stone".
+- Don't write "solid black" for things that must show in a dark game.
+- Adjectives swing: "muted" gave flat portraits, "bold, clashing, saturated" gave splashed paint. Give the degree by pointing at a reference ("as bold as ref2, no bolder") instead of piling up adjectives.
+- Blocked by moderation (`BLOCKED` in the log): drop body parts and self-harm wording, rephrase, add a new entry.
+
+## Framing, size, viewpoint
+
+- Wide subjects get a landscape canvas; for bosses, say "the head is 1/N of the height".
+- Fix the viewpoint in words: for a top-down game write "like a floor plan, only the top surface visible", or tall things (arcade cabinets, fridges) come out in 3/4 view and mix with the rest.
+- A background that other things stand on (a map, a board, a room) must say where the empty space is and how much ("wide open grass on both sides of the path for towers"); otherwise the model fills every corner (cold-start test: towers had nowhere to stand).
+- Give sizes as ratios ("the body is about 1/3 of the picture's width"), not "small and clear"; things of one kind must share a size, which only shows in a scene. Bake a kind of tall and wide things by `size` (the long side): by `h` a low, wide one comes out far bigger.
+
+## What the model should not do
+
+- Ask whether the model must draw it at all: breathing, recolours and symmetric patterns are better done in code (`motion`).
+- The model does not reliably draw seamless tiles (3 of 6 had seams, 2 still after a rule): `check` finds seams, `bake`'s `seamless` fixes them in code.
+
+## Changing things
+
+- Exploring treatments inside a locked style pack does not work: four "treatments" of one portrait came out nearly identical, because the style paragraph and the style references outweigh a line in the subject. To explore, change the look itself (`## look:` sections and `explore`, or a separate project), not the subject.
+- To change two things (a face and the framing), do it in two steps: first fix the face, then keep that picture and change only the framing.

@@ -1,0 +1,1385 @@
+#!/usr/bin/env python3
+"""Praxinoscope: draw a game's art with Codex's built-in image tool, keeping fixed what must stay fixed.
+
+    python3 prax.py run   PROJECT [--par 3] [--only ID,ID] [--wait 1800] [--stale 1]
+    python3 prax.py status PROJECT
+    python3 prax.py lint  PROJECT
+    uv run --with pillow prax.py check PROJECT [ID ...]
+    uv run --with pillow prax.py sheet PROJECT OUT.png ITEM [ITEM ...] [--h 300] [--bg #808080]
+    uv run --with pillow prax.py scene PROJECT OUT.png --size 1280x720 [--fill ITEM [--tile 1]] [--put ITEM:x:y:h ...]
+                                       [--say "NAME|LINE"] [--pixel N]
+    uv run --with pillow prax.py bake  PROJECT [--only ID,ID] [--force 1]   # sequences ("seq" in the manifest) as one
+    uv run --with pillow prax.py motion PROJECT ID|SEQ NAME [--bob 0.05] [--frames 4] [--swap aaaaaa:bbbbbb,...] [--ms 125]
+    uv run --with pillow prax.py export PROJECT [--out DIR] [--max 2048] [--pad 2] [--extrude 1] [--godot 1]
+    python3 prax.py turn  PROJECT MODEL.glb NAME --kind KIND [--views 8] [--angle 30] [--ortho 1] [--size 512]
+                                       [--action Walk] [--fps 12] [--light soft|studio|flat] [--exposure 0]
+                                       # Blender renders, not Codex drawings
+    uv run --with pillow prax.py lift PROJECT ID [--model fal-ai/trellis-2] [--resolution 1024] [--faces 50000] [--seed 1]
+                                       [--resume REQUEST_ID] [--timeout 600] [--force 1]   # out/ID.png -> models/ID.glb (fal.ai, FAL_KEY)
+    python3 prax.py take  PROJECT ID [IMAGE]    # drawing in a Codex session: the prompt for ID; then file IMAGE as ID
+    python3 prax.py describe PROJECT PIC [PIC ...] --ask "Write a style guide …"   # Codex looks, writes, draws nothing
+    uv run --with pillow prax.py ref   PROJECT URL NAME [--note "what it is"]     # a reference from the web
+    uv run --with pillow prax.py cut   PROJECT IMAGE --grid 6x4 [--box x0,y0,x1,y1] [--inset 0.03] [--name N]
+    python3 prax.py serve PROJECT [--port 8765] [--minutes N]   # the asset library in a browser; keep / reject / accept; --minutes: stops by itself
+    python3 prax.py explore PROJECT [--kind K] [--subject NAME="what it is" ...]   # every "## look: X" x subject
+    uv run --with pillow prax.py matrix PROJECT OUT.png [--h 240]   # rows: looks, columns: subjects, gaps shown
+    python3 prax.py narrow PROJECT LOOK[,LOOK] NEWDIR               # a chosen look -> a new style pack's start
+
+PROJECT is a folder with style.md (the style pack), assets.json (the manifest) and anchors/; run writes out/<id>.png,
+out/<id>.json (the exact prompt, refs and style version behind the picture) and log.tsv; bake writes baked/<id>.png
+(the picture at the size and palette the game uses, per the kind's bake: line); a sequence also gets
+baked/<seq>.sheet.png, .sheet.json, .gif and .onion.png. An ITEM is an asset id, a
+path inside PROJECT, or "/" to start a new row of a sheet. The skill's SKILL.md says how to write the two files.
+"""
+import glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
+GEN = ("Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save "
+       "it as out.png in the current directory. ")
+TAIL = " Reply with the saved file path and nothing else."
+STYLE_REF = "a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it"
+GENERATED = os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "generated_images")
+
+
+# ---------- the project ----------
+
+def load(proj):
+    text = open(os.path.join(proj, "style.md")).read()
+    blocks, specs = {}, {}
+    for name, body in re.findall(r"^## (.+?)\n(.*?)(?=^## |\Z)", text, re.S | re.M):
+        lines = body.strip().splitlines()
+        blocks[name.strip()] = "\n".join(l for l in lines if not l.startswith(("spec:", "bake:"))).strip()
+        for l in lines:
+            if l.startswith("spec:"):
+                specs.setdefault(name.strip(), {}).update(json.loads(l[5:]))
+            elif l.startswith("bake:"):
+                specs.setdefault(name.strip(), {})["bake"] = json.loads(l[5:])
+    assets = json.load(open(os.path.join(proj, "assets.json")))
+    ids = [a["id"] for a in assets]
+    assert len(ids) == len(set(ids)), "duplicate ids in assets.json"
+    return blocks, specs, {a["id"]: a for a in assets}, hashlib.sha1(text.encode()).hexdigest()[:8]
+
+
+def out_png(proj, aid):
+    return os.path.join(proj, "out", aid + ".png")
+
+
+def resolve(proj, assets, item):
+    """An asset id -> its picture; anything else is a path inside the project."""
+    return out_png(proj, item) if item in assets else os.path.join(proj, item)
+
+
+def prompt(blocks, a):
+    kind = blocks.get("kind: " + a["kind"], "")
+    kind = re.sub(r"\{(\w[\w ]*)\}", lambda m: blocks.get(m.group(1), m.group(0)), kind)
+    lines = []
+    for i, r in enumerate(a.get("refs", [])):
+        what = f"Attached picture ref{i + 1}.png" + (f" ({r['role']})" if r.get("role") else "")
+        if r.get("keep"):
+            what += f": keep exactly the same: {r['keep']}." + (f" Change: {r['change']}." if r.get("change") else "")
+        else:
+            what += ": " + STYLE_REF + "."
+        lines.append(what)
+    subject = a["subject"] + (" Art style: " + blocks.get("look: " + a["look"], "") if a.get("look") else "")
+    return " ".join(x for x in [GEN + kind, "Subject: " + subject, "Style: " + blocks.get("style", ""),
+                                " ".join(lines)] if x.strip()) + TAIL
+
+
+def lint(proj, blocks, assets, specs=None):
+    """Mistakes in the manifest that would waste a drawing. Returns (errors, warnings)."""
+    err, warn = [], []
+    for aid, a in assets.items():
+        if not a.get("subject"):
+            err.append(f"{aid}: no subject")
+        if "kind: " + a.get("kind", "") not in blocks:
+            err.append(f"{aid}: style.md has no '## kind: {a.get('kind')}'")
+        if a.get("look") and "look: " + a["look"] not in blocks:
+            err.append(f"{aid}: style.md has no '## look: {a['look']}'")
+        refs = a.get("refs", [])
+        froms = [r.get("from") for r in refs]
+        for f in froms:
+            if f not in assets and not os.path.exists(os.path.join(proj, f or "")):
+                err.append(f"{aid}: ref '{f}' is neither an id nor a file in the project")
+        if len(froms) != len(set(froms)):
+            err.append(f"{aid}: the same ref twice")
+        if a.get("seq") and a.get("kind") != assets[seqs(assets)[a["seq"]][0]].get("kind"):
+            err.append(f"{aid}: not the same kind as frame 0 of sequence {a['seq']} (one bake for all its frames)")
+        if len(refs) > 1 and not all(r.get("role") for r in refs):
+            warn.append(f"{aid}: {len(refs)} refs, not every one says its role")
+        for r in refs:
+            if r.get("same") and not r.get("keep"):
+                warn.append(f"{aid}: ref '{r['from']}' checks 'same' but keeps nothing")
+    fmt = r"\b(portrait|landscape|square) (format|canvas|picture|orientation)\b|\b\d+:\d+\b|taller than|wider than"
+    for kind in sorted({a.get("kind", "") for a in assets.values()}):
+        if "ar" in (specs or {}).get("kind: " + kind, {}) and not re.search(fmt, blocks.get("kind: " + kind, ""), re.I):
+            warn.append(f"kind {kind}: spec has an aspect ratio but the text never states the format (the model only reads the text)")
+    seen, path = set(), []
+
+    def visit(aid):
+        if aid in path:
+            err.append("refs go round in a circle: " + " -> ".join(path[path.index(aid):] + [aid]))
+        elif aid not in seen:
+            seen.add(aid); path.append(aid)
+            for r in assets[aid].get("refs", []):
+                if r.get("from") in assets:
+                    visit(r["from"])
+            path.pop()
+    for aid in assets:
+        visit(aid)
+    return err, warn
+
+
+def drawn_at(proj, aid):
+    """When a picture was drawn, from its json (file times do not survive a copy or a git checkout)."""
+    side = os.path.join(proj, "out", aid + ".json")
+    return json.load(open(side)).get("drawn", "") if os.path.exists(side) else ""
+
+
+def stale(proj, blocks, assets):
+    """Drawn pictures that no longer match the manifest: the prompt it would get now differs from the one it got, or
+    a picture it copies from (a ref with keep) has been redrawn since. Whatever copies a stale picture is stale too.
+    A style ref (no keep) being redrawn does not count: the drawing only borrowed its hand. A person can accept a stale
+    picture as it is (serve's "accept"): its json then holds the prompt and time it was accepted at."""
+    why = {}
+    for aid, a in assets.items():
+        side = os.path.join(proj, "out", aid + ".json")
+        if not os.path.exists(out_png(proj, aid)) or not os.path.exists(side):
+            continue
+        rec = json.load(open(side))
+        if a.get("render"):  # rendered by turn, not drawn: no prompt to compare
+            if turn_stale(proj, a, rec):
+                why[aid] = turn_stale(proj, a, rec)
+            continue
+        ok = rec.get("accepted", {})
+        since = max(str(rec.get("drawn", "")), str(ok.get("at", "")))
+        if prompt(blocks, a) not in (rec.get("prompt"), ok.get("prompt")):
+            why[aid] = "prompt changed"
+        else:
+            newer = [r["from"] for r in a.get("refs", []) if r.get("keep") and r["from"] in assets
+                     and os.path.exists(out_png(proj, r["from"])) and drawn_at(proj, r["from"]) > since]
+            if newer:
+                why[aid] = "redrawn since: " + ", ".join(newer)
+    grew = True
+    while grew:
+        grew = False
+        for aid, a in assets.items():
+            up = [r["from"] for r in a.get("refs", []) if r.get("keep") and r["from"] in why]
+            if aid not in why and up and os.path.exists(out_png(proj, aid)):
+                why[aid], grew = "drawn from stale " + ", ".join(up), True
+    return why
+
+
+# ---------- run ----------
+
+def record(proj, a, version, src, text, secs=0, usage=None, **extra):
+    """File a picture as out/<id>.png with the json that status, stale, bake and serve read."""
+    os.makedirs(os.path.join(proj, "out"), exist_ok=True)
+    shutil.copy(src, out_png(proj, a["id"]))
+    json.dump({"id": a["id"], "kind": a["kind"], "style": version, "refs": [r["from"] for r in a.get("refs", [])],
+               "prompt": text, "drawn": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": secs, "usage": usage or {},
+               **extra}, open(os.path.join(proj, "out", a["id"] + ".json"), "w"), ensure_ascii=False, indent=1)
+
+
+def take(proj, aid, image=None):
+    """Form B, Codex drawing in its own session. Without IMAGE: the prompt and reference pictures for ID, exactly as
+    run would send them. With IMAGE: file that picture as out/ID.png, as run would, so the rest treats it alike."""
+    blocks, _, assets, version = load(proj)
+    if aid not in assets or assets[aid].get("render"):
+        sys.exit(f"{aid}: not a drawn entry in assets.json")
+    a = assets[aid]
+    if image is None:
+        print(prompt(blocks, a))
+        refs = [resolve(proj, assets, r["from"]) for r in a.get("refs", [])]
+        for i, path in enumerate(refs):
+            print(f"ref{i + 1}.png = {os.path.abspath(path)}" + ("" if os.path.exists(path) else "  (NOT DRAWN YET)"))
+        return
+    if open(image, "rb").read(8) != b"\x89PNG\r\n\x1a\n":
+        sys.exit(f"{image}: not a PNG")
+    record(proj, a, version, image, prompt(blocks, a), by="session")
+    with open(os.path.join(proj, "log.tsv"), "a") as f:
+        f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\tok\t0s\t{{}}\ttaken from {image}\n")
+    print(out_png(proj, aid))
+
+
+def draw(proj, blocks, assets, version, a, args):
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd = ["codex", "exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "--json",
+               "-c", f'model_reasoning_effort="{args.get("effort", "low")}"']
+        refs = [resolve(proj, assets, r["from"]) for r in a.get("refs", [])]
+        for i, path in enumerate(refs):
+            shutil.copy(path, os.path.join(tmp, f"ref{i + 1}.png"))
+            cmd.append(f"--image=ref{i + 1}.png")  # not -i: it swallows the prompt as another image
+        text, t = prompt(blocks, a), time.time()
+        try:
+            p = subprocess.run(cmd + [text], cwd=tmp, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                               timeout=1200)
+            stdout, stderr = p.stdout, p.stderr
+        except subprocess.TimeoutExpired as e:
+            stdout, stderr = (e.stdout or b"").decode(errors="replace"), "timeout"
+        events = [json.loads(l) for l in stdout.splitlines() if l.startswith("{")]
+        usage = next((e.get("usage") for e in events if e.get("type") == "turn.completed"), {})
+        thread = next((e.get("thread_id") for e in events if e.get("type") == "thread.started"), None)
+        got = os.path.join(tmp, "out.png")
+        if not os.path.exists(got) and thread:  # cut off before it copied: the picture is still in Codex's store
+            drawn = sorted(glob.glob(os.path.join(GENERATED, thread, "*.png")), key=os.path.getmtime)
+            got = drawn[-1] if drawn else got
+        ok = os.path.exists(got)
+        if ok:
+            record(proj, a, version, got, text, round(time.time() - t), usage)
+    blob = (stderr + stdout)[-2000:]
+    state = "ok" if ok else "BLOCKED" if re.search(r"moderation|safety_violations", blob) else "FAIL"
+    return state, round(time.time() - t), usage, "" if ok else blob[-300:].replace("\n", " ").replace("\t", " ")
+
+
+def run(proj, args):
+    par, wait_s = int(args.get("par", 3)), int(args.get("wait", 0))
+    only = set(args["only"].split(",")) if args.get("only") else None
+    lock = threading.Lock()
+    blocks, specs, assets, _ = load(proj)
+    err, warn = lint(proj, blocks, assets, specs)
+    for w in warn:
+        print("lint:", w)
+    if err:
+        sys.exit("\n".join("lint: " + e for e in err) + "\nfix assets.json / style.md first")
+    if args.get("stale"):  # move the stale ones aside (kept for comparison), then they are simply not drawn yet
+        old = {k: v for k, v in stale(proj, blocks, assets).items() if only is None or k in only}
+        for k in [k for k in old if assets[k].get("render")]:  # Codex does not draw these
+            print(f"{k}\tstale ({old.pop(k)}), rendered: run turn again")
+        os.makedirs(os.path.join(proj, "_rejected"), exist_ok=True)
+        for aid, why in old.items():
+            for ext in (".png", ".json"):
+                os.replace(os.path.join(proj, "out", aid + ext), os.path.join(proj, "_rejected", f"{aid}.stale{ext}"))
+            print(f"{aid}\tstale ({why}), redrawing")
+    while True:
+        blocks, _, assets, version = load(proj)
+        blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
+        todo = [a for a in assets.values() if not os.path.exists(out_png(proj, a["id"])) and a["id"] not in blocked
+                and (only is None or a["id"] in only) and not a.get("render")]  # renders come from turn
+        tries, fails, quota = {}, [0], threading.Event()
+
+        def ready(a):
+            return all(os.path.exists(resolve(proj, assets, r["from"])) for r in a.get("refs", []))
+
+        def one(a):
+            state, secs, usage, err = draw(proj, blocks, assets, version, a, args)
+            with lock:
+                fails[0] = 0 if state != "FAIL" else fails[0] + 1
+                if fails[0] >= 3:
+                    quota.set()  # three plain failures in a row: almost always the usage limit
+                with open(os.path.join(proj, "log.tsv"), "a") as f:
+                    f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{a['id']}\t{state}\t{secs}s\t{json.dumps(usage)}\t{err}\n")
+            print(f"{a['id']}\t{state}\t{secs}s", flush=True)
+            return a["id"], state
+
+        running = {}
+        with ThreadPoolExecutor(par) as ex:
+            while not quota.is_set():
+                for a in [a for a in todo if a["id"] not in running.values() and ready(a) and tries.get(a["id"], 0) < 2]:
+                    if len(running) >= par:
+                        break
+                    tries[a["id"]] = tries.get(a["id"], 0) + 1
+                    running[ex.submit(one, a)] = a["id"]
+                if not running:
+                    break
+                done, _ = wait(running, return_when=FIRST_COMPLETED)
+                for fut in done:
+                    aid, state = fut.result()
+                    del running[fut]
+                    if state != "FAIL":
+                        todo = [a for a in todo if a["id"] != aid]
+        left = [a["id"] for a in todo]
+        if quota.is_set() and wait_s:
+            print(f"usage limit? waiting {wait_s}s, {len(left)} left", flush=True)
+            time.sleep(wait_s)
+            continue
+        print(("STOPPED (3 failures in a row: usage limit?) " if quota.is_set() else "finished ") +
+              (f"- not drawn: {', '.join(left)}" if left else ""), flush=True)
+        return
+
+
+def open_log(proj):
+    path = os.path.join(proj, "log.tsv")
+    return open(path).read().splitlines() if os.path.exists(path) else []
+
+
+def status(proj):
+    blocks, specs, assets, _ = load(proj)
+    blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
+    old = stale(proj, blocks, assets)
+    for aid, a in assets.items():
+        s = ("BLOCKED" if aid in blocked else "-") if not os.path.exists(out_png(proj, aid)) else \
+            f"stale ({old[aid]})" if aid in old else "ok"
+        print(f"{aid}\t{a['kind']}\t{s}" + (f"\tseq {a['seq']}" if a.get("seq") else ""))
+    for glb, s in lift_stale(proj).items():
+        print(f"{glb}\tmodel\t{s}")
+    err, warn = lint(proj, blocks, assets, specs)
+    for e in err + warn:
+        print("lint:", e)
+
+
+# ---------- look ----------
+
+def check(proj, ids):
+    from PIL import Image, ImageChops
+    _, specs, assets, _ = load(proj)
+    for aid in ids or assets:
+        path, a = out_png(proj, aid), assets[aid]
+        if not os.path.exists(path):
+            continue
+        im, spec, warn = Image.open(path), specs.get("kind: " + a["kind"], {}), []
+        if "ar" in spec:
+            w, h = map(float, spec["ar"].split(":"))
+            if abs(im.width / im.height - w / h) > 0.05 * w / h:  # Codex picks among a few sizes near the asked one
+                warn.append(f"aspect {im.width}x{im.height}, want {spec['ar']}")
+        alpha = im.getchannel("A") if im.mode in ("RGBA", "LA") else None
+        if spec.get("alpha"):
+            if alpha is None or alpha.histogram()[0] < 0.05 * im.width * im.height:
+                warn.append("no transparent background")
+            else:
+                box = alpha.point(lambda v: 255 if v > 128 else 0).getbbox() or (0, 0, 0, 0)
+                hit = [e for e, v, lim in (("left", box[0], 2), ("top", box[1], 2), ("right", im.width - box[2], 2),
+                                           ("bottom", im.height - box[3], 2)) if v < lim]
+                bad = [e for e in hit if e not in spec.get("touch", [])]
+                if bad:
+                    warn.append("touches the " + "/".join(bad) + " edge")
+        if spec.get("tile"):
+            px, mean = im.convert("L"), lambda d: sum(i * n for i, n in enumerate(d.histogram())) / (d.width * d.height)
+            l, r = px.crop((0, 0, 1, im.height)), px.crop((im.width - 1, 0, im.width, im.height))
+            t, bo = px.crop((0, 0, im.width, 1)), px.crop((0, im.height - 1, im.width, im.height))
+            # the last column against the first: as different as two neighbouring columns inside the tile is fine
+            inner = mean(ImageChops.difference(px.crop((im.width // 2, 0, im.width // 2 + 1, im.height)),
+                                               px.crop((im.width // 2 + 1, 0, im.width // 2 + 2, im.height))))
+            seam = max(mean(ImageChops.difference(l, r)), mean(ImageChops.difference(t, bo)))
+            if seam > max(3 * inner, 12):
+                warn.append(f"edges do not meet when tiled (seam {seam:.0f}, inside {inner:.0f})")
+        for r in a.get("refs", []):
+            if r.get("same") == "silhouette" and alpha is not None:
+                ref = Image.open(resolve(proj, assets, r["from"])).convert("RGBA").getchannel("A").resize(im.size)
+                diff = ImageChops.difference(alpha.point(lambda v: 255 if v > 128 else 0),
+                                             ref.point(lambda v: 255 if v > 128 else 0))
+                share = diff.histogram()[255] / (im.width * im.height)
+                if share > 0.02:
+                    warn.append(f"silhouette moved {share:.1%} against {r['from']}")
+        print(f"{aid}\t{'OK' if not warn else 'WARN ' + '; '.join(warn)}")
+
+
+def font(size):
+    from PIL import ImageFont
+    for f in ("/System/Library/Fonts/Hiragino Sans GB.ttc", "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"):
+        if os.path.exists(f):
+            return ImageFont.truetype(f, size)
+    return ImageFont.load_default()
+
+
+def sheet(proj, out, items, h=300, bg="#808080", maxw=2400, pad=12):
+    from PIL import Image, ImageDraw
+    # before there is a style pack (gathering references) items are just paths
+    assets = load(proj)[2] if os.path.exists(os.path.join(proj, "style.md")) else {}
+    rows, row = [], []
+    for it in items:
+        if it == "/":
+            rows.append(row); row = []
+            continue
+        path = resolve(proj, assets, it)
+        if not os.path.exists(path):
+            continue
+        im = Image.open(path).convert("RGBA")
+        im = im.resize((max(1, round(im.width * h / im.height)), h), Image.NEAREST if im.height <= h else Image.LANCZOS)
+        if row and sum(x.width + pad for x, _ in row) + im.width > maxw:
+            rows.append(row); row = []
+        row.append((im, it))
+    rows = [r for r in rows + [row] if r]
+    if not rows:
+        sys.exit("sheet: none of those items has a picture yet")
+    W =max(sum(im.width + pad for im, _ in r) + pad for r in rows)
+    canvas = Image.new("RGB", (W, len(rows) * (h + pad + 22) + pad), (36, 36, 40))
+    d, y = ImageDraw.Draw(canvas), pad
+    for r in rows:
+        x = pad
+        for im, label in r:
+            canvas.paste(Image.new("RGB", im.size, bg), (x, y))  # the grey shows where it is transparent
+            canvas.paste(im, (x, y), im)
+            if "/" in label:  # a path: show the file name; an id stays whole (it has dots of its own)
+                label = os.path.splitext(os.path.basename(label))[0]
+            d.text((x, y + h + 3), label[-max(4, im.width // 8):], fill=(225, 225, 225), font=font(14))
+            x += im.width + pad
+        y += h + pad + 22
+    canvas.save(out)
+
+
+def scene(proj, out, size="1280x720", fill=None, puts=(), say=None, pixel=1, tile=False):
+    from PIL import Image, ImageDraw
+    _, _, assets, _ = load(proj)
+    W, H = map(int, size.split("x"))
+    frame = Image.new("RGB", (W, H), (0, 0, 0))
+    rs = Image.NEAREST if pixel > 1 else Image.LANCZOS
+    if fill:  # cover the frame, centred; or, with tile, repeat it unscaled (a baked floor tile)
+        im = Image.open(resolve(proj, assets, fill)).convert("RGB")
+        if tile:
+            for x in range(0, W, im.width):
+                for y in range(0, H, im.height):
+                    frame.paste(im, (x, y))
+        else:
+            s = max(W / im.width, H / im.height)
+            im = im.resize((round(im.width * s), round(im.height * s)), rs)
+            frame.paste(im, ((W - im.width) // 2, (H - im.height) // 2))
+    for p in puts:  # ITEM:x:y:h, x the centre, y the foot, h the height, all in frame pixels
+        item, x, y, h = p.rsplit(":", 3)
+        im = Image.open(resolve(proj, assets, item)).convert("RGBA")
+        im = im.resize((max(1, round(im.width * int(h) / im.height)), int(h)), rs)
+        frame.paste(im, (int(x) - im.width // 2, int(y) - im.height), im)
+    if pixel > 1:
+        frame = frame.resize((W * pixel, H * pixel), Image.NEAREST)
+    if say:
+        F = frame.size
+        name, line = say.split("|", 1)
+        box = Image.new("RGBA", (F[0] - 80, F[1] // 4), (10, 10, 14, 200))
+        frame.paste(box, (40, F[1] - box.height - 20), box)
+        d = ImageDraw.Draw(frame)
+        d.text((70, F[1] - box.height - 5), name, fill=(240, 200, 120), font=font(F[1] // 26))
+        d.text((70, F[1] - box.height + F[1] // 16), line, fill=(235, 235, 235), font=font(F[1] // 28))
+    frame.save(out)
+
+
+# ---------- bake ----------
+
+def bake_one(im, b):
+    """The model's picture -> the game's: crop to the thing, scale keeping its shape, palette, hard alpha, wrap, glow.
+    b is the kind's bake: line, e.g. {"size": 56, "resample": "box", "palette": ["0b0710", ...], "alpha": 110}."""
+    from PIL import Image, ImageChops
+    im = im.convert("RGBA")
+    if b.get("glow"):  # added in-game: the model's "black" is dark grey and its glow runs to the edge; both show as a box
+        w, h = im.size
+        rgb = Image.eval(im.convert("RGB"), lambda v: max(0, v - 24) * 255 // 231)
+        fade = Image.new("L", (w, h))
+        fade.putdata([int(255 * max(0.0, min(1.0, (0.5 - ((x / w - .5) ** 2 + (y / h - .5) ** 2) ** .5) / .2)))
+                      for y in range(h) for x in range(w)])
+        im = Image.composite(rgb, Image.new("RGB", (w, h)), fade).convert("RGBA")
+    elif b.get("crop", True) and im.getchannel("A").getextrema()[0] < 255:  # the margin the model leaves varies
+        im = im.crop(im.getchannel("A").point(lambda v: 255 if v > b.get("alpha", 128) else 0).getbbox() or (0, 0, *im.size))
+    if "ar" in b:  # a fixed frame (a card): crop the middle to that ratio
+        w, h = map(float, b["ar"].split(":"))
+        cw, ch = min(im.width, im.height * w / h), min(im.height, im.width * h / w)
+        im = im.crop((round((im.width - cw) / 2), round((im.height - ch) / 2), round((im.width + cw) / 2), round((im.height + ch) / 2)))
+    rs = {"box": Image.BOX, "nearest": Image.NEAREST}.get(b.get("resample"), Image.LANCZOS)
+    if b.get("seamless"):  # the model does not reliably draw tiles that wrap: blend in a copy shifted by half
+        n = b.get("size", min(im.size))
+        im = im.resize((n * 4, n * 4), rs)
+        w, h = im.size
+        mask = Image.new("L", (w, h))
+        mask.putdata([int(255 * min(1, 2.5 * min(x, w - 1 - x) / w) * min(1, 2.5 * min(y, h - 1 - y) / h))
+                      for y in range(h) for x in range(w)])
+        im = Image.composite(im, ImageChops.offset(im, w // 2, h // 2), mask)
+    s = b["w"] / im.width if "w" in b else b["h"] / im.height if "h" in b else b["size"] / max(im.size) if "size" in b else 1
+    im = im.resize((max(1, round(im.width * s)), max(1, round(im.height * s))), rs)
+    a = im.getchannel("A")
+    if "palette" in b or "colors" in b:
+        if "palette" in b:
+            hexes = (["000000"] if b.get("glow") else []) + b["palette"]
+            pal = Image.new("P", (1, 1))
+            flat = [int(h[i:i + 2], 16) for h in hexes for i in (0, 2, 4)]
+            pal.putpalette(flat + flat[-3:] * (256 - len(hexes)))
+            rgb = im.convert("RGB").quantize(palette=pal, dither=Image.Dither.NONE)
+        else:
+            rgb = im.convert("RGB").quantize(b["colors"], dither=Image.Dither.NONE)
+        im = rgb.convert("RGB").convert("RGBA")
+        im.putalpha(a)
+    if "alpha" in b:  # pixel art: every pixel is there or not
+        im.putalpha(a.point(lambda v: 255 if v > b["alpha"] else 0))
+    return bleed(im) if im.getchannel("A").getextrema()[0] < 255 else im
+
+
+def bleed(im):
+    """Fully transparent pixels still carry a colour (the model often leaves a coloured halo there). Engines that
+    filter or scale the texture mix it into the edge, so give those pixels the colour of the nearby opaque ones."""
+    from PIL import Image, ImageFilter, ImageMath
+    a = im.getchannel("A")
+    trust = a.point(lambda v: v if v >= 32 else 0)  # Codex's halo also sits in alpha 1..31 as (255,0,0,1): not a real colour
+    prem = Image.composite(im.convert("RGB"), Image.new("RGB", im.size), trust)  # colour weighted by coverage
+    r = max(2, max(im.size) // 64)
+    ab = trust.filter(ImageFilter.GaussianBlur(r)).convert("F")
+    # blurs are 8-bit: where blurred alpha is tiny, c/a is rounding noise that blows up to 255, so leave those black
+    chans = [ImageMath.lambda_eval(lambda v: v["c"] * 255 / (v["a"] + 0.01) * (v["a"] >= 16), c=c.filter(ImageFilter.GaussianBlur(r)).convert("F"),
+                                   a=ab).convert("L") for c in prem.split()]
+    out = Image.composite(im.convert("RGB"), Image.merge("RGB", chans), trust.point(lambda v: 255 if v else 0))
+    out.putalpha(a)
+    return out
+
+
+def bake(proj, args):
+    from PIL import Image
+    _, specs, assets, _ = load(proj)
+    only = set(args["only"].split(",")) if args.get("only") else None
+    os.makedirs(os.path.join(proj, "baked"), exist_ok=True)
+    n, groups = 0, seqs(assets)
+    # a render's frame is the camera's, the same for every view and frame: keep it whole, nothing to align
+    fixed = lambda a, b: {**b, "align": False, "crop": False} if a.get("render") and b is not None else b
+    fresh = lambda aid: os.path.exists(os.path.join(proj, "baked", aid + ".png")) and \
+        os.path.getmtime(os.path.join(proj, "baked", aid + ".png")) >= os.path.getmtime(out_png(proj, aid))
+    for aid, a in assets.items():
+        b, src, dst = fixed(a, specs.get("kind: " + a["kind"], {}).get("bake")), out_png(proj, aid), os.path.join(proj, "baked", aid + ".png")
+        if a.get("seq") or b is None or not os.path.exists(src) or (only and aid not in only):
+            continue
+        if not args.get("force") and fresh(aid):
+            continue
+        bake_one(Image.open(src), b).save(dst)
+        n += 1
+    for name, ids in groups.items():  # a sequence is baked as one: one crop box, one scale, aligned to frame 0
+        if only and name not in only and not only & set(ids):
+            continue
+        if not all(os.path.exists(out_png(proj, i)) for i in ids):
+            print(f"{name}\tnot every frame is drawn yet")
+            continue
+        if not args.get("force") and all(map(fresh, ids)) and os.path.exists(os.path.join(proj, "baked", name + ".sheet.json")):
+            continue
+        bake_seq(proj, name, ids, assets, fixed(assets[ids[0]], specs.get("kind: " + assets[ids[0]]["kind"], {}).get("bake") or {}))
+        n += len(ids)
+    print(f"baked {n}")
+
+
+# ---------- frame sequences ----------
+
+def seqs(assets):
+    """Sequence name -> its frame ids in manifest order: the assets that carry "seq": NAME."""
+    out = {}
+    for aid, a in assets.items():
+        if a.get("seq"):
+            out.setdefault(a["seq"], []).append(aid)
+    return out
+
+
+def warp(im, s, dx, dy):
+    """Scale by s about the centre, then shift by (dx, dy) pixels."""
+    from PIL import Image
+    cx, cy = im.width / 2, im.height / 2
+    return im.transform(im.size, Image.AFFINE, (1 / s, 0, cx - (cx + dx) / s, 0, 1 / s, cy - (cy + dy) / s), Image.BICUBIC)
+
+
+def ink(im):
+    """Where the drawing is: alpha, or for an opaque picture how far each pixel is from the corner colour."""
+    from PIL import Image, ImageChops
+    im = im.convert("RGBA")
+    if im.getchannel("A").getextrema()[0] < 255:
+        return im.getchannel("A")
+    rgb = im.convert("RGB")
+    return ImageChops.difference(rgb, Image.new("RGB", im.size, rgb.getpixel((0, 0)))).convert("L")
+
+
+def overlap(a, b):
+    from PIL import ImageChops, ImageStat
+    return ImageStat.Stat(ImageChops.darker(a, b)).sum[0] / (ImageStat.Stat(ImageChops.lighter(a, b)).sum[0] or 1)
+
+
+def align(a, b):
+    """The scale and shift (s, dx, dy) that lay ink b most over ink a (soft intersection over union), searched coarse
+    to fine: scale within ±10%, shift within about 1/8 of the picture. Not by the outer box: a foot that steps out
+    moves the box, not the body."""
+    from PIL import Image
+    s, dx, dy = 1.0, 0, 0
+    for k, step, n, r in ((16, 0.01, 10, 8), (4, 0.004, 3, 4), (2, 0.002, 2, 2)):  # (shrink, scale step, steps, shift)
+        A = a.resize((max(1, a.width // k), max(1, a.height // k)), Image.BOX)
+        B = b.resize(A.size, Image.BOX)
+        _, s, dx, dy = max((overlap(A, warp(B, s + i * step, x, y)), s + i * step, x * k, y * k)
+                           for i in range(-n, n + 1) for x in range(round(dx / k) - r, round(dx / k) + r + 1)
+                           for y in range(round(dy / k) - r, round(dy / k) + r + 1))
+    return round(s, 4), dx, dy
+
+
+def pin(base, im, cells=64, still=32):
+    """Where frame im differs little from frame 0 (base), use frame 0's pixels: Codex redraws every line of every
+    frame, and that jitters in play. Blocks are 1/cells of the long side (finer than one art pixel of pixel art drawn
+    on a 1/48 grid). A block is still when its mean difference is under `still` of 255: after aligning, a redrawn but
+    unmoved part differs by under ~10 (same colours, edges off by part of a pixel), a part that moved by 100 or more.
+    Its 8 neighbours must be still too, so the seam never runs through a moving part. Returns (frame, share pinned)."""
+    from PIL import Image, ImageChops, ImageFilter
+    flat = lambda x: Image.composite(x.convert("RGB"), Image.new("RGB", x.size), x.getchannel("A"))
+    d = ImageChops.lighter(ImageChops.difference(flat(base), flat(im)).convert("L"),
+                           ImageChops.difference(base.getchannel("A"), im.getchannel("A")))
+    c = max(1, max(im.size) // cells)
+    grid = d.resize((max(1, im.width // c), max(1, im.height // c)), Image.BOX)
+    keep = grid.point(lambda v: 255 if v < still else 0).filter(ImageFilter.MinFilter(3))
+    inked = ImageChops.lighter(ink(base), ink(im)).resize(grid.size, Image.BOX).point(lambda v: 255 if v else 0)
+    share = ImageChops.multiply(keep, inked).histogram()[255] / (inked.histogram()[255] or 1)
+    return Image.composite(base, im, keep.resize(im.size, Image.NEAREST)), share
+
+
+def bake_seq(proj, name, ids, assets, b):
+    """Frames -> aligned to frame 0, pinned (unless the bake says "align": false), cropped to the box of all of them,
+    all scaled alike, then the sheet."""
+    from PIL import Image
+    ims = [Image.open(out_png(proj, i)).convert("RGBA") for i in ids]
+    ims = [im if im.size == ims[0].size else im.resize(ims[0].size, Image.LANCZOS) for im in ims]
+    frames, a0 = [ims[0]], ink(ims[0])
+    for aid, im in zip(ids[1:], ims[1:]):
+        if b.get("align") is False:  # meant to change size (an explosion, growing): aligning would undo it
+            frames.append(im)
+            continue
+        p = align(a0, ink(im))
+        f, share = pin(ims[0], warp(im, *p))
+        frames.append(f)
+        print(f"{aid}\tscale {p[0]} shift {p[1]},{p[2]}\tpinned {share:.0%} of the drawing" +
+              ("\tWARN little stays as in frame 0: redrawn, not moved? see the onion picture" if share < 0.2 else ""))
+    boxes = [ink(f).point(lambda v: 255 if v > b.get("alpha", 128) else 0).getbbox() for f in frames] if b.get("crop", True) else []
+    boxes = [x for x in boxes if x] or [(0, 0, *ims[0].size)]
+    box = (min(x[0] for x in boxes), min(x[1] for x in boxes), max(x[2] for x in boxes), max(x[3] for x in boxes))
+    out = [bake_one(f.crop(box), {**b, "crop": False}) for f in frames]
+    for aid, f in zip(ids, out):
+        f.save(os.path.join(proj, "baked", aid + ".png"))
+    side = os.path.join(proj, "out", ids[0] + ".json")  # a render knows where the floor is, the same in every view
+    g = json.load(open(side)).get("ground") if assets[ids[0]].get("render") and os.path.exists(side) else None
+    write_seq(proj, name, out, [assets[i].get("ms", 125) for i in ids], ids,
+              g and [round(g[0] * out[0].width), round(g[1] * out[0].height)])
+
+
+def write_seq(proj, name, frames, ms, labels, anchor=None):
+    """Frames of one size -> baked/<name>.sheet.png and .sheet.json (one row; each frame's rectangle, order and ms; the
+    anchor, unless given: bottom centre of frame 0's drawing, the same point in every frame), .gif to watch, .onion.png to see what
+    changes: the frames, and under each one in pink where it differs from frame 0."""
+    from PIL import Image, ImageChops
+    W, H = frames[0].size
+    base = os.path.join(proj, "baked", name)
+    os.makedirs(os.path.dirname(base), exist_ok=True)
+    sheet = Image.new("RGBA", (W * len(frames), H))
+    for i, f in enumerate(frames):
+        sheet.paste(f, (i * W, 0))
+    sheet.save(base + ".sheet.png")
+    a = ink(frames[0]).getbbox() or (0, 0, W, H)
+    json.dump({"image": os.path.basename(base) + ".sheet.png", "size": [sheet.width, H], "anchor": anchor or [(a[0] + a[2]) // 2, a[3]],
+               "frames": [{"id": l, "x": i * W, "y": 0, "w": W, "h": H, "ms": m} for i, (l, m) in enumerate(zip(labels, ms))]},
+              open(base + ".sheet.json", "w"), indent=1)
+    k = max(1, 256 // H)  # watch small sprites enlarged, pixel for pixel
+    big = lambda im: im.resize((W * k, H * k), Image.NEAREST if k > 1 else Image.LANCZOS)
+    on_grey = lambda im: Image.alpha_composite(Image.new("RGBA", im.size, (128, 128, 128, 255)), im).convert("RGB")
+    views = [on_grey(big(f)) for f in frames]
+    views[0].save(base + ".gif", save_all=True, append_images=views[1:], duration=ms, loop=0)
+    onion = Image.new("RGB", (W * k * len(frames), H * k * 2), (36, 36, 40))
+    for i, f in enumerate(frames):
+        d = ImageChops.lighter(ImageChops.difference(f.convert("RGB"), frames[0].convert("RGB")).convert("L"),
+                               ImageChops.difference(f.getchannel("A"), frames[0].getchannel("A")))
+        moved = big(d.point(lambda v: 255 if v > 32 else 0))
+        dim = Image.blend(views[i], Image.new("RGB", views[i].size, (128, 128, 128)), 0.6)
+        onion.paste(views[i], (i * W * k, 0))
+        onion.paste(Image.composite(Image.new("RGB", dim.size, (255, 45, 149)), dim, moved), (i * W * k, H * k))
+    onion.save(base + ".onion.png")
+
+
+def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=125):
+    """Frames made in code, no Codex, from a still (an asset id) or a sequence (its name), its baked pictures where
+    there are any: bob squashes the drawing by that share of its height and back over `frames` frames, feet fixed;
+    swap recolours exactly, "ff2d95:00e5ff,ffffff:202020" (for baked, palette pictures). Written as baked/<name>.*"""
+    import math
+    from PIL import Image, ImageChops
+    _, _, assets, _ = load(proj)
+    ids = seqs(assets).get(src, [src])
+    pick = lambda i: os.path.join(proj, "baked", i + ".png") if os.path.exists(os.path.join(proj, "baked", i + ".png")) \
+        else resolve(proj, assets, i)
+    ims = [Image.open(pick(i)).convert("RGBA") for i in ids]
+    if bob:
+        im, W, H = ims[0], ims[0].width, ims[0].height
+        hard = not any(im.getchannel("A").histogram()[1:255])  # pixel art: keep the pixels square
+        pad = math.ceil(W * bob / 4) + 1
+        x0, _, x1, foot = ink(im).getbbox() or (0, 0, W, H)
+        ims = []
+        for f in range(frames):
+            t = (1 - math.cos(2 * math.pi * f / frames)) / 2
+            sx, sy = 1 + bob * t / 2, 1 - bob * t
+            s = im.resize((max(1, round(W * sx)), max(1, round(H * sy))), Image.NEAREST if hard else Image.LANCZOS)
+            c = Image.new("RGBA", (W + 2 * pad, H))
+            c.paste(s, (round(pad + (x0 + x1) / 2 * (1 - sx)), round(foot * (1 - sy))))  # bottom centre stays put
+            ims.append(c)
+    if swap:
+        pairs = [p.split(":") for p in swap.lower().replace("#", "").split(",")]
+        rgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+        for n, im in enumerate(ims):
+            far = lambda d: ImageChops.lighter(ImageChops.lighter(*d.split()[:2]), d.split()[2])  # largest channel difference
+            masks = [far(ImageChops.difference(im.convert("RGB"), Image.new("RGB", im.size, rgb(a))))
+                     .point(lambda v: 255 if v == 0 else 0) for a, _ in pairs]  # all masks first, so a<->b swaps work
+            masks = [ImageChops.multiply(m, im.getchannel("A").point(lambda v: 255 if v else 0)) for m in masks]
+            out = im.copy()
+            for m, (_, b) in zip(masks, pairs):
+                out.paste(rgb(b) + (255,), mask=m)
+            out.putalpha(im.getchannel("A"))
+            ims[n] = out
+    write_seq(proj, name, ims, [ms] * len(ims), [f"{name}.{i}" for i in range(len(ims))])
+    print(f"baked/{name}.sheet.png\t{len(ims)} frames")
+
+
+# ---------- export: atlases for engines ----------
+
+def extruded(im, e):
+    """The picture with its edge pixels repeated e times around it, so a filtering engine never samples a neighbour."""
+    from PIL import Image
+    if not e:
+        return im
+    w, h = im.size
+    wide = Image.new("RGBA", (w + 2 * e, h))  # first the side columns stretched out, then the top and bottom rows
+    wide.paste(im.crop((0, 0, 1, h)).resize((e, h), Image.NEAREST), (0, 0))
+    wide.paste(im.crop((w - 1, 0, w, h)).resize((e, h), Image.NEAREST), (w + e, 0))
+    wide.paste(im, (e, 0))
+    out = Image.new("RGBA", (w + 2 * e, h + 2 * e))
+    out.paste(wide.crop((0, 0, w + 2 * e, 1)).resize((w + 2 * e, e), Image.NEAREST), (0, 0))
+    out.paste(wide.crop((0, h - 1, w + 2 * e, h)).resize((w + 2 * e, e), Image.NEAREST), (0, h + e))
+    out.paste(wide, (0, e))
+    return out
+
+
+def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
+    """baked/ -> atlas pages + TexturePacker JSON (hash), which PixiJS and Phaser load: each frame's rectangle, a pivot
+    (also as "anchor", the key Pixi reads) and duration in ms for sequence frames; sequences under "animations";
+    several pages linked by meta.related_multi_packs. Packing is shelves, tallest first; a sequence stays on one page.
+    Every picture is extruded (its edge repeated) and padded. godot: also a Godot 4 SpriteFrames .tres per page."""
+    from PIL import Image
+    _, specs, assets, _ = load(proj)
+    baked, out = os.path.join(proj, "baked"), out or os.path.join(proj, "export")
+    groups = []  # ([(frame name, picture, extra json)], sequence name or None)
+    for aid, a in assets.items():
+        src, dst = out_png(proj, aid), os.path.join(baked, aid + ".png")
+        if not os.path.exists(src):
+            print(f"{aid}\tnot drawn")
+        elif not os.path.exists(dst):
+            print(f"{aid}\tNOT BAKED" + ("" if specs.get("kind: " + a["kind"], {}).get("bake") else
+                                         f" (kind {a['kind']} has no bake: line)") + ", left out")
+        else:
+            if os.path.getmtime(dst) < os.path.getmtime(src):
+                print(f"{aid}\tSTALE BAKE: out/ is newer than baked/, run bake")
+            if not a.get("seq"):
+                groups.append(([(aid, Image.open(dst).convert("RGBA"), {})], None))
+    for f in sorted(glob.glob(os.path.join(baked, "*.sheet.json"))):  # sequences: the manifest's and motion's
+        meta, name = json.load(open(f)), os.path.basename(f)[:-len(".sheet.json")]
+        ids = seqs(assets).get(name)  # None: made by motion
+        if ids and ([fr["id"] for fr in meta["frames"]] != ids or not all(os.path.exists(out_png(proj, i)) for i in ids)):
+            print(f"{name}\tNOT BAKED: its sheet does not match the drawn frames (one rejected or added?), left out; run bake")
+            continue
+        sheet = Image.open(os.path.join(baked, meta["image"])).convert("RGBA")
+        groups.append(([(fr["id"], sheet.crop((fr["x"], fr["y"], fr["x"] + fr["w"], fr["y"] + fr["h"])),
+                         {"pivot": {"x": round(meta["anchor"][0] / fr["w"], 4), "y": round(meta["anchor"][1] / fr["h"], 4)},
+                          "duration": fr["ms"]}) for fr in meta["frames"]], name))
+
+    names = [n for frames, _ in groups for n, _, _ in frames]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:  # e.g. an asset "x.0" and frame 0 of motion's "x"
+        sys.exit("export: two pictures would share the name " + ", ".join(twice) + "; rename one")
+
+    def fit(shelves, im):  # shelves: [y, height, x used]; returns where im goes, or None
+        w, h = im.width + 2 * extrude + pad, im.height + 2 * extrude + pad
+        for s in shelves:
+            if h <= s[1] and s[2] + w - pad <= maxside:
+                s[2] += w
+                return s[2] - w, s[0]
+        y = sum(s[1] for s in shelves)
+        if y + h - pad <= maxside and w - pad <= maxside:
+            shelves.append([y, h, w])
+            return 0, y
+
+    pages = []  # [shelves, [(name, picture, extra, x, y)], {sequence: [frame names]}]
+    for frames, name in sorted(groups, key=lambda g: -max(im.height for _, im, _ in g[0])):
+        fresh = [[], [], {}]
+        for page in pages + [fresh]:
+            shelves = [s[:] for s in page[0]]
+            spots = [fit(shelves, im) for _, im, _ in frames]
+            if None not in spots:
+                break
+        else:
+            sys.exit(f"export: {name or frames[0][0]} does not fit in {maxside}x{maxside}; raise --max")
+        if page is fresh:
+            pages.append(page)
+        page[0][:] = shelves
+        page[1] += [(n, im, x, xy[0], xy[1]) for (n, im, x), xy in zip(frames, spots)]
+        if name:
+            page[2][name] = [n for n, _, _ in frames]
+    if not pages:
+        sys.exit("export: nothing baked yet; run bake first")
+    os.makedirs(out, exist_ok=True)
+    for old in os.listdir(out):  # an earlier export may have had more pages; only our own names
+        if re.fullmatch(r"atlas(-\d+)?\.(png|json|tres)", old):
+            os.remove(os.path.join(out, old))
+    stems = ["atlas"] if len(pages) == 1 else [f"atlas-{i}" for i in range(len(pages))]
+    for stem, (_, items, anims) in zip(stems, pages):
+        W = max(x + im.width + 2 * extrude for _, im, _, x, _ in items)
+        H = max(y + im.height + 2 * extrude for _, im, _, _, y in items)
+        atlas, frames = Image.new("RGBA", (W, H)), {}
+        for n, im, extra, x, y in items:
+            atlas.paste(extruded(im, extrude), (x, y))
+            pivot = {"anchor": extra["pivot"]} if "pivot" in extra else {}
+            frames[n] = {"frame": {"x": x + extrude, "y": y + extrude, "w": im.width, "h": im.height}, "rotated": False,
+                         "trimmed": False, "spriteSourceSize": {"x": 0, "y": 0, "w": im.width, "h": im.height},
+                         "sourceSize": {"w": im.width, "h": im.height}, **extra, **pivot}
+        atlas.save(os.path.join(out, stem + ".png"))
+        meta = {"app": "praxinoscope", "version": "1.0", "image": stem + ".png", "format": "RGBA8888",
+                "size": {"w": W, "h": H}, "scale": "1"}
+        if len(pages) > 1:
+            meta["related_multi_packs"] = [s + ".json" for s in stems if s != stem]
+        json.dump({"frames": frames, "animations": anims, "meta": meta}, open(os.path.join(out, stem + ".json"), "w"), indent=1)
+        if godot and anims:
+            godot_frames(os.path.join(out, stem + ".tres"), stem + ".png", anims, frames)
+        print(f"{os.path.join(out, stem)}.png\t{W}x{H}\t{len(frames)} frames\t{len(anims)} sequences")
+
+
+def godot_frames(path, image, anims, frames):
+    """A Godot 4 SpriteFrames resource: one animation per sequence, each frame an AtlasTexture region of the page.
+    The texture path is relative to the .tres, so keep the two side by side in the Godot project."""
+    subs, out = [], []
+    for name, ids in anims.items():
+        base = frames[ids[0]]["duration"]
+        cells = []
+        for fid in ids:
+            r = frames[fid]["frame"]
+            subs.append(f'[sub_resource type="AtlasTexture" id="f{len(subs)}"]\natlas = ExtResource("1")\n'
+                        f'region = Rect2({r["x"]}, {r["y"]}, {r["w"]}, {r["h"]})\n')
+            cells.append(f'{{\n"duration": {frames[fid]["duration"] / base!r},\n"texture": SubResource("f{len(subs) - 1}")\n}}')
+        out.append(f'{{\n"frames": [{", ".join(cells)}],\n"loop": true,\n"name": &{json.dumps(name)},\n"speed": {1000 / base!r}\n}}')
+    with open(path, "w") as f:
+        f.write(f'[gd_resource type="SpriteFrames" load_steps={len(subs) + 2} format=3]\n\n'
+                f'[ext_resource type="Texture2D" path="{image}" id="1"]\n\n' + "\n".join(subs) +
+                f'\n[resource]\nanimations = [{", ".join(out)}]\n')
+
+
+# ---------- turn: sprites rendered from a 3D model with Blender, not drawn ----------
+
+COMPASS = ["s", "sw", "w", "nw", "n", "ne", "e", "se"]  # the way the model faces on screen; s is towards the viewer
+
+
+def turn_ids(name, views, action=None, frames=1):
+    """(view, frame, id) for every render: name.<dir>, or name.<action>.<dir>.<frame> (its sequence: the id without
+    the frame). dir is a compass point for 1, 2, 4 or 8 views, otherwise the camera's angle in degrees."""
+    dirs = [COMPASS[v * 8 // views] if 8 % views == 0 else f"{v * 360 // views:03d}" for v in range(views)]
+    act = re.sub(r"\W+", "-", action.lower()) if action else None
+    return [(v, k, f"{name}.{act}.{d}.{k:02d}" if act else f"{name}.{d}") for v, d in enumerate(dirs) for k in range(frames)]
+
+
+_sha = {}
+
+
+def file_sha1(path):
+    key = (path, os.path.getmtime(path), os.path.getsize(path))
+    if key not in _sha:
+        _sha[key] = hashlib.sha1(open(path, "rb").read()).hexdigest()[:12]
+    return _sha[key]
+
+
+def turn_stale(proj, a, rec):
+    """Why a rendered picture is stale, or "": the manifest's camera is not the one it was rendered with, or the
+    model file is not the same any more. No prompt: Codex never drew it."""
+    model = os.path.join(proj, a["render"]["model"])
+    return ("render settings changed" if rec.get("render") != a["render"] else
+            f"model missing: {a['render']['model']}" if not os.path.exists(model) else
+            "model changed" if file_sha1(model) != rec.get("model_sha1") else "")
+
+
+def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, action=None, fps=12, light="soft",
+         exposure=0.0):
+    """A glTF/glb model -> out/<id>.png + out/<id>.json for every view (and every frame of an action), rendered by
+    Blender (scripts/turn.py), and the entries in assets.json. Each entry carries "render": the model and the camera.
+    run never sends one to Codex; stale asks only whether the model, the camera or the light changed (turn_stale). An action
+    gives one sequence per direction. Running it again with the same name and action replaces those entries."""
+    if light not in ("studio", "soft", "flat"):
+        sys.exit(f"turn: --light {light!r}: studio, soft or flat")
+    blocks, _, assets, version = load(proj)
+    if "kind: " + kind not in blocks:
+        sys.exit(f"turn: style.md has no '## kind: {kind}'; add one (its bake: line bakes the renders)")
+    src = os.path.abspath(model)
+    rel = os.path.relpath(src, os.path.abspath(proj)) if src.startswith(os.path.abspath(proj) + os.sep) else src
+    path = os.path.join(proj, "assets.json")
+    mine = lambda a: a.get("render") and a["render"]["action"] == action and a["id"].startswith(name + ".")
+    kept = [a for a in json.load(open(path)) if not mine(a)]
+    blender = os.environ.get("BLENDER") or shutil.which("blender") or "/Applications/Blender.app/Contents/MacOS/Blender"
+    job = {"model": src, "views": views, "angle": angle, "ortho": ortho, "size": size, "action": action, "fps": fps,
+           "light": light, "exposure": exposure}
+    with tempfile.TemporaryDirectory() as tmp:
+        json.dump(job, open(os.path.join(tmp, "job.json"), "w"))
+        t = time.time()
+        p = subprocess.run([blender, "-b", "--factory-startup", "-P", os.path.join(os.path.dirname(os.path.abspath(__file__)), "turn.py"),
+                            "--", os.path.join(tmp, "job.json"), tmp], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if not os.path.exists(os.path.join(tmp, "result.json")):
+            sys.exit("turn: Blender did not finish\n" + "\n".join((p.stdout + p.stderr).strip().splitlines()[-8:]))
+        res = json.load(open(os.path.join(tmp, "result.json")))
+        renders = turn_ids(name, views, action, res["frames"])
+        clash = {aid for _, _, aid in renders} & {a["id"] for a in kept}
+        if clash:
+            sys.exit("turn: these ids are already in assets.json and not from this turn: " + ", ".join(sorted(clash)))
+        os.makedirs(os.path.join(proj, "out"), exist_ok=True)
+        sha, now, secs, new = file_sha1(src), time.strftime("%Y-%m-%d %H:%M:%S"), round((time.time() - t) / len(renders), 1), []
+        for v, k, aid in renders:
+            shutil.copy(os.path.join(tmp, f"v{v}_f{k}.png"), out_png(proj, aid))
+            render = {"model": rel, "action": action, "view": v, "views": views, "angle": angle, "ortho": ortho,
+                      "size": size, "fps": fps, "frame": k, "light": light, "exposure": exposure}
+            say = f"rendered by Blender from {rel}, view {v}/{views}, camera {angle} degrees down" + \
+                  (f", {action} frame {k}" if action else "")
+            a = {"id": aid, "kind": kind, "subject": say, "render": render}
+            if action:
+                a.update(seq=aid.rsplit(".", 1)[0], ms=res["ms"])
+            new.append(a)
+            json.dump({"id": aid, "kind": kind, "style": version, "refs": [], "render": render, "model_sha1": sha,
+                       "prompt": say, "drawn": now, "seconds": secs, "ground": res["ground"]},
+                      open(os.path.join(proj, "out", aid + ".json"), "w"), ensure_ascii=False, indent=1)
+    json.dump(kept + new, open(path, "w"), ensure_ascii=False, indent=1)
+    print(f"{len(renders)} renders ({views} views" + (f" x {res['frames']} frames of {action}, {res['ms']} ms each" if action else "")
+          + f") in out/, {res['engine']}; the model's actions: {', '.join(res['actions']) or 'none'}")
+
+
+# ---------- lift: a picture -> a 3D model (fal.ai), the other way from turn ----------
+
+FAL_PRICE = {"fal-ai/trellis-2": {512: 0.25, 1024: 0.30, 1536: 0.35}}  # USD a call, fal's model page, 2026-12-01
+FAL_POLL = 5
+FAL_BILLING = "https://fal.ai/dashboard/billing"
+
+
+def fal_http(url, key=None, body=None, out=None):
+    """One request with curl (Python's urllib has failed SSL checks under uv's Python): (http code, body text).
+    The key goes in through curl's config on stdin, never on the command line, so ps and errors never show it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd = ["curl", "-sS", "--max-time", "300", "-w", "\n%{http_code}", "-K", "-"]
+        if body is not None:
+            json.dump(body, open(os.path.join(tmp, "body.json"), "w"))
+            cmd += ["-H", "Content-Type: application/json", "--data-binary", "@" + os.path.join(tmp, "body.json")]
+        if out:
+            cmd += ["-L", "-o", out]
+        conf = f'header = "Authorization: Key {key}"\n' if key else ""
+        p = subprocess.run(cmd + [url], input=conf, capture_output=True, text=True)
+    text, _, code = p.stdout.rpartition("\n")
+    if p.returncode or not code.isdigit():
+        return 0, (p.stderr.strip()[-200:] or "curl failed").replace(key or "\0", "***")
+    return int(code), text
+
+
+def fal_fail(what, code, text, rid=None, model=None, aid=None):
+    try:
+        detail = json.loads(text).get("detail", text)
+    except (ValueError, AttributeError):
+        detail = text
+    msg = f"lift: {what} failed (HTTP {code}): {str(detail)[:400]}"
+    if code in (401, 402, 403) or re.search(r"locked|balance", str(detail), re.I):
+        msg += f"\nNot retried. Check the account at {FAL_BILLING}, or ask fal support (a new account can stay locked for a while after a top-up)."
+    if rid:
+        msg += f"\nNothing more is charged by fetching it later: lift PROJECT {aid} --model {model} --resume {rid}"
+    sys.exit(msg)
+
+
+def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed=1, resume=None, timeout=600, force=False):
+    """out/<id>.png -> models/<id>.glb via a fal.ai queue endpoint, and models/<id>.json: endpoint, parameters,
+    request id, the picture's sha1, time and estimated price. One submit per call and never a retry, so a failure
+    never charges twice; a timeout prints the request id for --resume, which only fetches. FAL_KEY is read from the
+    environment and never written anywhere."""
+    import base64, io
+    from PIL import Image
+    key = os.environ.get("FAL_KEY") or sys.exit("lift: FAL_KEY is not set. Make a key at https://fal.ai/dashboard/keys and "
+                                                "export it in your shell profile (e.g. ~/.zshrc); it is never written to the project.")
+    src, glb, side = out_png(proj, aid), os.path.join(proj, "models", aid + ".glb"), os.path.join(proj, "models", aid + ".json")
+    if not os.path.exists(src):
+        sys.exit(f"lift: no out/{aid}.png; draw it first")
+    sha = file_sha1(src)
+    if not resume and not force and os.path.exists(glb) and os.path.exists(side) and json.load(open(side)).get("source_sha1") == sha:
+        sys.exit(f"lift: models/{aid}.glb is already from this picture; --force 1 pays for it again")
+    params = {"resolution": resolution, "decimation_target": faces, "texture_size": 2048, "seed": seed}
+    base, t = "https://queue.fal.run/" + "/".join(model.split("/")[:2]), time.time()
+    if resume:
+        rid = resume
+        status_url, response_url = f"{base}/requests/{rid}/status", f"{base}/requests/{rid}"
+    else:
+        im = Image.open(src)
+        im.thumbnail((1024, 1024))
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        body = {"image_url": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(), **params}
+        code, text = fal_http("https://queue.fal.run/" + model, key, body)  # the one call that costs money
+        if code != 200:
+            fal_fail("submit", code, text)
+        sub = json.loads(text)
+        rid, status_url, response_url = sub["request_id"], sub["status_url"], sub["response_url"]
+        print(f"lift: submitted {aid} to {model}, request {rid}", flush=True)
+    while True:
+        code, text = fal_http(status_url, key)
+        if code not in (200, 202):
+            fal_fail("status", code, text, rid, model, aid)
+        state = json.loads(text).get("status")
+        if state == "COMPLETED":
+            break
+        if time.time() - t > timeout:
+            sys.exit(f"lift: still {state} after {timeout} s; fetch it later without paying again:\n"
+                     f"  lift PROJECT {aid} --model {model} --resume {rid}")
+        time.sleep(FAL_POLL)
+    code, text = fal_http(response_url, key)
+    if code != 200 or "model_glb" not in text:
+        fal_fail("result", code, text, rid, model, aid)
+    os.makedirs(os.path.join(proj, "models"), exist_ok=True)
+    code, err = fal_http(json.loads(text)["model_glb"]["url"], out=glb + ".part")  # a public file: no key
+    if code != 200:
+        fal_fail("download", code, err, rid, model, aid)
+    os.replace(glb + ".part", glb)
+    price = FAL_PRICE.get(model, {}).get(resolution)
+    json.dump({"id": aid, "endpoint": model, "params": params, "request_id": rid, "source": f"out/{aid}.png",
+               "source_sha1": sha, "lifted": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(time.time() - t),
+               "price_usd": price}, open(side, "w"), indent=1)
+    print(f"models/{aid}.glb\t{os.path.getsize(glb) // 1024} KB\t{round(time.time() - t)} s\t~${price}\t"
+          f"next: turn PROJECT models/{aid}.glb NAME --kind K")
+
+
+def lift_stale(proj):
+    """models/<id>.glb -> "ok" or why it is stale: its picture was redrawn (or is gone) since it was lifted. Renders
+    made from it go stale on their own once it is lifted again (turn_stale follows the model's sha1)."""
+    res = {}
+    for side in sorted(glob.glob(os.path.join(proj, "models", "*.json"))):
+        rec, rel = json.load(open(side)), "models/" + os.path.basename(side)[:-5] + ".glb"
+        if "source_sha1" in rec:
+            src = os.path.join(proj, rec["source"])
+            res[rel] = (f"stale ({rec['source']} missing)" if not os.path.exists(src) else
+                        f"stale ({rec['source']} redrawn; lift again)" if file_sha1(src) != rec["source_sha1"] else "ok")
+    return res
+
+
+# ---------- serve: the asset library, and where a person says yes / no ----------
+
+def library(proj):
+    """Everything the page shows, per asset."""
+    blocks, specs, assets, version = load(proj)
+    blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
+    old = stale(proj, blocks, assets)
+    rej = sorted(os.listdir(os.path.join(proj, "_rejected"))) if os.path.isdir(os.path.join(proj, "_rejected")) else []
+    review = [l.split("\t") for l in (open(os.path.join(proj, "review.tsv")).read().splitlines()
+                                       if os.path.exists(os.path.join(proj, "review.tsv")) else [])]
+    items = []
+    for aid, a in assets.items():
+        side = os.path.join(proj, "out", aid + ".json")
+        rec = json.load(open(side)) if os.path.exists(side) else {}
+        drawn = os.path.exists(out_png(proj, aid))
+        items.append({
+            "id": aid, "kind": a["kind"], "subject": a.get("subject", ""), "name": a.get("name"), "look": a.get("look"),
+            "refs": a.get("refs", []), "png": f"out/{aid}.png" if drawn else None,
+            "baked": f"baked/{aid}.png" if os.path.exists(os.path.join(proj, "baked", aid + ".png")) else None,
+            "state": "blocked" if aid in blocked and not drawn else "stale" if aid in old else "ok" if drawn else "todo",
+            "why": old.get(aid, ""), "prompt": rec.get("prompt", prompt(blocks, a)), "drawn": rec.get("drawn"),
+            "seconds": rec.get("seconds"), "rejected": [f"_rejected/{f}" for f in rej if f.startswith(aid + ".")
+                                                        and f.endswith(".png") and f[len(aid) + 1:].count(".") == 1],
+            "review": [r for r in review if len(r) > 2 and r[1] == aid]})
+    err, warn = lint(proj, blocks, assets, specs)
+    made = {f[:-11] for f in os.listdir(os.path.join(proj, "baked")) if f.endswith(".sheet.json")} \
+        if os.path.isdir(os.path.join(proj, "baked")) else set()
+    groups = seqs(assets)
+    sq = [{"name": n, "frames": groups.get(n, []), **({k: f"baked/{n}.{k}{e}" for k, e in (("gif", ""), ("onion", ".png"), ("sheet", ".png"))} if n in made else {})}
+          for n in list(groups) + sorted(made - set(groups))]  # sequences from the manifest, then those made by motion
+    return {"project": os.path.basename(os.path.abspath(proj)), "style": version, "items": items, "seqs": sq, "lint": err + warn}
+
+
+def verdict(proj, aid, what, reason=""):
+    """keep: noted. reject: the picture goes to _rejected/<id>.<reason>.png and will be drawn again by run.
+    accept: a stale picture is fine as it is. Every verdict is a line in review.tsv for the agent to act on."""
+    blocks, _, assets, _ = load(proj)
+    assert aid in assets and what in ("keep", "reject", "accept"), (aid, what)
+    reason = reason.replace("\t", " ").replace("\n", " ").strip()
+    if what == "reject":
+        slug = re.sub(r"[^\w-]+", "-", reason)[:40].strip("-") or "no"
+        os.makedirs(os.path.join(proj, "_rejected"), exist_ok=True)
+        dst, n = os.path.join(proj, "_rejected", f"{aid}.{slug}"), 2
+        while os.path.exists(dst + ".png"):
+            dst, n = os.path.join(proj, "_rejected", f"{aid}.{slug}{n}"), n + 1
+        for ext in (".png", ".json"):
+            if os.path.exists(os.path.join(proj, "out", aid + ext)):
+                os.replace(os.path.join(proj, "out", aid + ext), dst + ext)
+    elif what == "accept":
+        side = os.path.join(proj, "out", aid + ".json")
+        rec = json.load(open(side))
+        rec["accepted"] = {"prompt": prompt(blocks, assets[aid]), "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        json.dump(rec, open(side, "w"), ensure_ascii=False, indent=1)
+    with open(os.path.join(proj, "review.tsv"), "a") as f:
+        f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\t{what}\t{reason}\n")
+
+
+def serve(proj, port=8765, minutes=0):
+    import http.server, mimetypes, urllib.parse
+    root = os.path.realpath(proj)
+    page = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.html"), "rb").read()
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def send(self, code, body, ctype="application/json; charset=utf-8"):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path = urllib.parse.unquote(urllib.parse.urlparse(self.path).path)
+            if path == "/":
+                return self.send(200, page, "text/html; charset=utf-8")
+            if path == "/api/library":
+                return self.send(200, json.dumps(library(proj), ensure_ascii=False).encode())
+            f = os.path.realpath(os.path.join(root, path.lstrip("/")))
+            if not f.startswith(root + os.sep) or not os.path.isfile(f):  # only files inside the project
+                return self.send(404, b"{}")
+            self.send(200, open(f, "rb").read(), mimetypes.guess_type(f)[0] or "application/octet-stream")
+
+        def do_POST(self):
+            if self.path != "/api/verdict":
+                return self.send(404, b"{}")
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            try:
+                verdict(proj, body.get("id"), body.get("what"), body.get("reason", ""))
+            except (AssertionError, OSError, KeyError) as e:
+                return self.send(400, json.dumps({"error": str(e)}).encode())
+            self.send(200, b"{}")
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
+    if minutes:  # a session that waits for its background jobs before its turn ends (coldstart 3) needs serve to end
+        t = threading.Timer(minutes * 60, srv.shutdown)
+        t.daemon = True  # Ctrl-C before then still ends the process
+        t.start()
+    print(f"http://127.0.0.1:{port}/  ({proj}; " + (f"stops after {minutes:g} min" if minutes else "Ctrl-C to stop") + ")", flush=True)
+    srv.serve_forever()
+
+
+def describe(proj, pictures, ask, effort="medium"):
+    """Codex looks at pictures and writes (no drawing): the style guide when reversing a style pack, or any question.
+    The answer is printed and saved to describe.txt in the project."""
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd = ["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", f'model_reasoning_effort="{effort}"']
+        for i, pic in enumerate(pictures):
+            shutil.copy(os.path.join(proj, pic), os.path.join(tmp, f"ref{i + 1}.png"))
+            cmd.append(f"--image=ref{i + 1}.png")
+        names = ", ".join(f"ref{i + 1} = {p}" for i, p in enumerate(pictures))
+        text = f"Do not generate any image and do not write any file. Attached: {names}. {ask}"
+        # stdin closed: with it open, codex exec waits for more input forever
+        p = subprocess.run(cmd + [text], cwd=tmp, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=1200)
+    answer = p.stdout.strip() or p.stderr[-500:]
+    with open(os.path.join(proj, "describe.txt"), "a") as f:
+        f.write(f"## {time.strftime('%Y-%m-%d %H:%M:%S')} {names}\n{ask}\n\n{answer}\n\n")
+    print(answer)
+
+
+# ---------- references: fetch from the web, cut grids apart ----------
+
+def ref(proj, url, name, note=""):
+    """Download one reference picture into refs/<name>.png and record where it came from in refs/sources.tsv.
+    The bytes are only ever opened by Pillow as an image; anything that is not one is refused."""
+    import io
+    from PIL import Image
+    assert re.fullmatch(r"[\w.-]+", name), "name: letters, digits, . _ - only"
+    # an honest client: if a site refuses (403, hotlink protection), take that answer and look elsewhere
+    p = subprocess.run(["curl", "-fsSL", "--max-time", "60", "--max-filesize", "30000000", "-A", "praxinoscope-ref/1", url],
+                       capture_output=True)
+    if p.returncode:
+        sys.exit(f"ref: {url} refused or failed ({p.stderr.decode(errors='replace').strip()[-120:]}); use another source")
+    data = p.stdout
+    try:
+        Image.open(io.BytesIO(data)).verify()
+    except Exception:
+        sys.exit(f"ref: {url} is not a picture (a page? find the image file's own address)")
+    im = Image.open(io.BytesIO(data))
+    os.makedirs(os.path.join(proj, "refs"), exist_ok=True)
+    im.convert("RGBA" if "A" in im.getbands() or "transparency" in im.info else "RGB").save(os.path.join(proj, "refs", name + ".png"))
+    with open(os.path.join(proj, "refs", "sources.tsv"), "a") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{name}\t{url}\t{note}\n")
+    print(f"refs/{name}.png\t{im.width}x{im.height}")
+
+
+def cut(proj, src, grid, box=None, name=None, inset=0.0):
+    """Cut a grid of pictures (a contact sheet, a screenshot of a card grid) into refs/<name>-r<row>c<col>.png.
+    box = x0,y0,x1,y1 of the grid inside the picture; inset trims that share of each cell (gutters, frames)."""
+    from PIL import Image
+    im = Image.open(os.path.join(proj, src)).convert("RGB")
+    cols, rows = map(int, grid.lower().split("x"))
+    x0, y0, x1, y1 = map(int, box.split(",")) if box else (0, 0, im.width, im.height)
+    name = name or os.path.splitext(os.path.basename(src))[0]
+    os.makedirs(os.path.join(proj, "refs"), exist_ok=True)
+    cw, ch = (x1 - x0) / cols, (y1 - y0) / rows
+    for r in range(rows):
+        for c in range(cols):
+            l, t = x0 + c * cw, y0 + r * ch
+            cell = im.crop((round(l + inset * cw), round(t + inset * ch), round(l + (1 - inset) * cw), round(t + (1 - inset) * ch)))
+            cell.save(os.path.join(proj, "refs", f"{name}-r{r + 1}c{c + 1}.png"))
+    print(f"{rows * cols} pictures in refs/{name}-r*c*.png ({round(cw)}x{round(ch)} each)")
+
+
+# ---------- explore: one set of subjects in many looks, the matrix, narrowing to a style pack ----------
+
+def looks(blocks):
+    """The "## look: NAME" sections of style.md, in file order."""
+    return [n[len("look: "):] for n in blocks if n.startswith("look: ")]
+
+
+def explore(proj, subjects=(), kind=None):
+    """Write the exploration into the manifest: an entry <look>.<subject> with "look": <look> for every "## look:" in
+    style.md and every subject. The look's paragraph is not copied into the entry: prompt() adds it after the subject,
+    so editing one look makes only its row stale. subjects are NAME=text; with none, the subjects already in the
+    matrix (a new look gets its row), each in the kind it already has (a wide scene stays wide). An existing entry
+    only has its subject text and look brought up to date."""
+    blocks, _, assets, _ = load(proj)
+    lks, old = looks(blocks), [a for a in assets.values() if a.get("look")]
+    if not lks:
+        sys.exit("explore: style.md has no '## look: NAME' sections")
+    kind = kind or next((a["kind"] for a in old), None)
+    subs = ({n: (t, kind) for n, t in (s.split("=", 1) for s in subjects)} or
+            {a["id"][len(a["look"]) + 1:]: (a["subject"], a["kind"]) for a in old})
+    if not subs or not all(k and "kind: " + k in blocks for _, k in subs.values()):
+        sys.exit("explore: give --kind K (a '## kind: K' in style.md) and --subject NAME=\"text\" for each subject")
+    bad = [n for n in lks + list(subs) if not re.fullmatch(r"[\w-]+", n)]
+    assert not bad, f"look and subject names: letters, digits, _ and - only (they make the ids): {bad}"
+    path = os.path.join(proj, "assets.json")
+    entries = json.load(open(path))
+    byid, added, changed = {a["id"]: a for a in entries}, 0, 0
+    for lk in lks:
+        for name, (text, k) in subs.items():
+            a = byid.get(f"{lk}.{name}")
+            if a is None:
+                entries.append({"id": f"{lk}.{name}", "kind": k, "look": lk, "subject": text})
+                added += 1
+            elif (a.get("subject"), a.get("look")) != (text, lk):
+                a.update(subject=text, look=lk)
+                changed += 1
+    json.dump(entries, open(path, "w"), ensure_ascii=False, indent=1)
+    print(f"{len(lks)} looks x {len(subs)} subjects: {added} added, {changed} changed")
+
+
+def matrix(proj, out, h=240, pad=10):
+    """The exploration as one picture: a row per look (style.md order), a column per subject, look names on the left,
+    subject names on top. A cell with no picture says why (not drawn, BLOCKED, no entry) so nothing after it shifts.
+    Not sheet: sheet skips missing pictures and wraps long rows, and a grid must do neither."""
+    from PIL import Image, ImageDraw
+    blocks, _, assets, _ = load(proj)
+    rows = [lk for lk in looks(blocks) if any(a.get("look") == lk for a in assets.values())]
+    cols = list(dict.fromkeys(aid[len(a["look"]) + 1:] for aid, a in assets.items() if a.get("look") in rows))
+    if not rows:
+        sys.exit("matrix: no entries with a look in the manifest; run explore first")
+    blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
+    pics = {}
+    for lk in rows:
+        for c in cols:
+            if os.path.exists(out_png(proj, f"{lk}.{c}")):
+                im = Image.open(out_png(proj, f"{lk}.{c}")).convert("RGBA")
+                pics[lk, c] = im.resize((max(1, round(im.width * h / im.height)), h), Image.NEAREST if im.height <= h else Image.LANCZOS)
+    widths = [max([pics[lk, c].width for lk in rows if (lk, c) in pics] or [h]) for c in cols]
+    fs = max(14, h // 12)
+    f, measure = font(fs), ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    left, top = 2 * pad + max(measure.textlength(lk, font=f) for lk in rows), fs + 2 * pad
+    canvas = Image.new("RGB", (round(left) + sum(w + pad for w in widths), top + len(rows) * (h + pad)), (36, 36, 40))
+    d, x = ImageDraw.Draw(canvas), round(left)
+    for c, w in zip(cols, widths):
+        d.text((x, pad), c, fill=(225, 225, 225), font=f)
+        x += w + pad
+    for r, lk in enumerate(rows):
+        y, x = top + r * (h + pad), round(left)
+        d.text((pad, y + (h - fs) // 2), lk, fill=(225, 225, 225), font=f)
+        for c, w in zip(cols, widths):
+            aid = f"{lk}.{c}"
+            if (lk, c) in pics:
+                im = pics[lk, c]
+                at = (x + (w - im.width) // 2, y)
+                canvas.paste(Image.new("RGB", im.size, "#808080"), at)  # the grey shows where it is transparent
+                canvas.paste(im, at, im)
+            else:
+                d.rectangle((x, y, x + w - 1, y + h - 1), fill=(52, 52, 58))
+                why = "no entry" if aid not in assets else "BLOCKED" if aid in blocked else "not drawn"
+                d.text((x + pad, y + (h - fs) // 2), why, fill=(217, 83, 79) if why == "BLOCKED" else (150, 150, 158), font=f)
+            x += w + pad
+    canvas.save(out)
+    print(f"{out}\t{len(rows)} looks x {len(cols)} subjects, {len(rows) * len(cols) - len(pics)} without a picture")
+
+
+def narrow(proj, picks, dest):
+    """The look(s) the person picked -> the start of a style pack in a new folder; the exploration stays as it is.
+    dest/style.md: "## style" is the exploration's style paragraph plus each picked look's paragraph, the other
+    sections (kinds, setting) are copied. The picked rows' pictures go to dest/anchors/<look>.<subject>.png. The
+    manifest redraws the row's subjects with the new pack, each with another subject's anchor as a style reference
+    (unlike its subject, so no content leaks), to set beside the anchors at the style gate."""
+    blocks, _, assets, version = load(proj)
+    missing = [lk for lk in picks if "look: " + lk not in blocks]
+    if missing:
+        sys.exit(f"narrow: style.md has no look {', '.join(missing)}; looks: {', '.join(looks(blocks))}")
+    if os.path.exists(os.path.join(dest, "style.md")):
+        sys.exit(f"narrow: {dest}/style.md exists; give a new folder")
+    os.makedirs(os.path.join(dest, "anchors"), exist_ok=True)
+    row = {lk: [aid for aid, a in assets.items() if a.get("look") == lk and os.path.exists(out_png(proj, aid))] for lk in picks}
+    for aid in sum(row.values(), []):
+        shutil.copy(out_png(proj, aid), os.path.join(dest, "anchors", aid + ".png"))
+    raw = open(os.path.join(proj, "style.md")).read()
+    rest = [f"## {n.strip()}\n{b.strip()}\n" for n, b in re.findall(r"^## (.+?)\n(.*?)(?=^## |\Z)", raw, re.S | re.M)
+            if n.strip() != "style" and not n.startswith("look: ")]
+    style = " ".join([blocks.get("style", "")] + [blocks["look: " + lk] for lk in picks]).strip()
+    with open(os.path.join(dest, "style.md"), "w") as f:
+        f.write(f"# Style pack (narrowed from an exploration)\n\nVersion 1. From {os.path.abspath(proj)}, look "
+                f"{' + '.join(picks)} (exploration style.md {version}). Same hand: anchors/ are style references.\n"
+                "To do before the style gate: " + ("cut the looks' paragraphs in ## style into one (what to take from "
+                "each); " if len(picks) > 1 else "") + "write the display size; turn the copied exploration kind(s) "
+                "into the game's kinds.\n\n## style\n" + style + "\n\n" + "\n".join(rest))
+    subs = {}  # subject -> (kind, text), from the picked rows
+    for lk in picks:
+        for aid in row[lk]:
+            subs.setdefault(aid[len(lk) + 1:], (assets[aid]["kind"], assets[aid]["subject"]))
+    entries = []
+    for name, (kind, text) in subs.items():
+        refs = []
+        for lk in picks:
+            me = f"{lk}.{name}"
+            nxt = row[lk][(row[lk].index(me) + 1) % len(row[lk])] if me in row[lk] else (row[lk] or [me])[0]
+            if nxt != me:  # the next subject's picture in this row
+                refs.append({"from": f"anchors/{nxt}.png", "role": f"style anchor, look {lk}"})
+        entries.append({"id": name, "kind": kind, "subject": text, **({"refs": refs} if refs else {})})
+    json.dump(entries, open(os.path.join(dest, "assets.json"), "w"), ensure_ascii=False, indent=1)
+    print(f"{dest}/style.md, {len(entries)} check entries in assets.json, {len(sum(row.values(), []))} anchors")
+
+
+if __name__ == "__main__":
+    argv, opts, pos, puts = sys.argv[1:], {}, [], []
+    if len(argv) < 2 or argv[0] in ("-h", "--help"):
+        sys.exit(__doc__)
+    i = 0
+    while i < len(argv):
+        if argv[i].startswith("--"):
+            key, val = argv[i][2:], argv[i + 1]
+            puts.append(val) if key in ("put", "subject") else opts.__setitem__(key, val)
+            i += 2
+        else:
+            pos.append(argv[i]); i += 1
+    cmd, proj = pos[0], pos[1]
+    if cmd == "run":
+        run(proj, opts)
+    elif cmd == "status":
+        status(proj)
+    elif cmd == "lint":
+        blocks, specs, assets, _ = load(proj)
+        e, w = lint(proj, blocks, assets, specs)
+        print("\n".join([f"error: {x}" for x in e] + [f"warn: {x}" for x in w]) or "ok")
+        sys.exit(1 if e else 0)
+    elif cmd == "check":
+        check(proj, pos[2:])
+    elif cmd == "sheet":
+        sheet(proj, pos[2], pos[3:], int(opts.get("h", 300)), opts.get("bg", "#808080"))
+    elif cmd == "scene":
+        scene(proj, pos[2], opts.get("size", "1280x720"), opts.get("fill"), puts, opts.get("say"), int(opts.get("pixel", 1)), opts.get("tile") == "1")
+    elif cmd == "bake":
+        bake(proj, opts)
+    elif cmd == "motion":
+        motion(proj, pos[2], pos[3], float(opts.get("bob", 0)), int(opts.get("frames", 4)), opts.get("swap", ""),
+               int(opts.get("ms", 125)))
+    elif cmd == "export":
+        export(proj, opts.get("out"), int(opts.get("max", 2048)), int(opts.get("pad", 2)), int(opts.get("extrude", 1)),
+               opts.get("godot", "0") not in ("0", ""))
+    elif cmd == "turn":
+        turn(proj, pos[2], pos[3], opts.get("kind") or sys.exit("turn: --kind KIND (a '## kind:' in style.md)"),
+             int(opts.get("views", 8)), float(opts.get("angle", 30)), opts.get("ortho", "1") not in ("0", ""),
+             int(opts.get("size", 512)), opts.get("action"), float(opts.get("fps", 12)), opts.get("light", "soft"),
+             float(opts.get("exposure", 0)))
+    elif cmd == "lift":
+        lift(proj, pos[2], opts.get("model", "fal-ai/trellis-2"), int(opts.get("resolution", 1024)),
+             int(opts.get("faces", 50000)), int(opts.get("seed", 1)), opts.get("resume"), int(opts.get("timeout", 600)),
+             opts.get("force", "0") not in ("0", ""))
+    elif cmd == "take":
+        take(proj, pos[2], pos[3] if len(pos) > 3 else None)
+    elif cmd == "describe":
+        describe(proj, pos[2:], opts["ask"], opts.get("effort", "medium"))
+    elif cmd == "ref":
+        ref(proj, pos[2], pos[3], opts.get("note", ""))
+    elif cmd == "cut":
+        cut(proj, pos[2], opts["grid"], opts.get("box"), opts.get("name"), float(opts.get("inset", 0)))
+    elif cmd == "explore":
+        explore(proj, puts, opts.get("kind"))
+    elif cmd == "matrix":
+        matrix(proj, pos[2], int(opts.get("h", 240)))
+    elif cmd == "narrow":
+        narrow(proj, pos[2].split(","), pos[3])
+    elif cmd == "serve":
+        serve(proj, int(opts.get("port", 8765)), float(opts.get("minutes", 0)))
+    else:
+        sys.exit(__doc__)
