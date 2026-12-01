@@ -208,8 +208,8 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
    - 7c（用户 2026-12-01 定）：后面做 3D 要参考 Blender 官方的做法。官方的是 Blender Lab 的 MCP 服务（`projects.blender.org/lab/blender_mcp`，GPL3+，要 Blender 5.1+，本机是 5.3）：插件跑在开着的 Blender 里，MCP 服务经 TCP 转发；工具有查 API 文档、看场景、`render_thumbnail_to_path`/`render_viewport_to_path`、`execute_blender_code`（官方说是最后手段）。它的 `mcp/blmcp/data/prompts.yml` 是给模型的规矩（先看场景再改、不要猜缺的值、先设好 mode 和选中对象、bmesh 改完要写回），`data/api`、`data/manual` 是随包的 bpy 文档。照这些改 `turn.py` 的写法和 SKILL.md 的 3D 段落；GPL 代码只参考，不抄进来。没有官方 SKILL.md。
 8. ~~探索~~（2026-12-01 做了，见下面"第 8 项的决定"）：画风 × 主体自动写清单、拼对比矩阵、收窄成风格包。
 9. ~~形态 B~~（2026-12-01 做了，见下面"第 9 项的决定"）：Codex 自己读 SKILL.md 跑。
-10. 冷启动验收：装进 `~/.claude/skills`，新会话、新的小项目，只靠 SKILL.md 走一遍。
-11. 公开：README。
+10. ~~冷启动验收~~（2026-12-01 两轮，记录在 `review/coldstart.md`；形态 B 一轮在 `review/formb.md`）：装进 `~/.claude/skills`，新会话、新的小项目，只靠 SKILL.md 走一遍。
+11. ~~README~~（2026-12-01，`README.md`，英文）。仓库仍是私有，公开与否用户定。
 
 ### 第 5 项的决定：帧序列（2026-12-01）
 

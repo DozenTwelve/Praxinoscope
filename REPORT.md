@@ -69,9 +69,9 @@
 
 ## 没做的、要注意的
 
-- `test/` 下四个项目的原图共约 300 MB，没有进任何仓库（Praxinoscope 现在还不是 git 仓库）。
+- `test/` 下各项目的原图没有进仓库（用户定：代码和文档进，图片不进）。
 - 地铁那组只是撒图，没有做收窄，要你先挑。
-- `prax.py` 没写单元测试；`check` 的阈值（轮廓偏移 2%、接缝）是按这一夜的图调的。
+- 自检在 `scripts/test_prax.py`（2026-12-01 晚 20 项）；`check` 的阈值（轮廓偏移 2%、接缝）是按这一夜的图调的。
 
 ## 用户早上拍板（2026-12-01）
 
@@ -84,3 +84,24 @@
 - 地铁：用户觉得 8×4 对比矩阵本身是很好的"做概念图"演示，先不收窄。
 - skill 新增（2026-12-01 白天）：`bake`（后处理，霓虹 44 张和手写 post.py 逐像素一致）、`lint`（抓到贝斯手重复参考）、过时判断 + `run --stale`（老板娘重画后自动重画了演出 CG）、`serve`（素材库 + 挑图网页，拍板记进 review.tsv）。自检 6 项在 `scripts/test_prax.py`。
 - 卡牌实验（Exact Change，学极乐迪斯科的画法，原创设定）：38 张。技能卡一组一色最成功；人物从写实 → 单色 → 撞色过头（"水彩撒过去了"），停在这里，不再打磨。skill 新增 `cut`、`describe`、`ref`、bake 的 `ar`、lint 的画幅提醒；教训：反推出的描述会错、形容词会摆过头。
+
+## 用户出门，全权交给我（2026-12-01 下午）
+
+路线图第 5–11 项都做完了，每项都是 Orca worker 在子 worktree 里做，我审 diff、跑 20 项自检、拿 neon 44 张 bake 逐像素对比、四个夹具的 `status` 对比，然后合并推送。
+
+- 5 帧序列 `f9aa05e`：清单 `seq`/`ms`；bake 整组对齐（墨迹重合，不按外框）、pin、共享外框和缩放；sheet、gif、洋葱图；`motion`（晃、换色）。
+- 6 导出 `9758c93`：`export` 出 TexturePacker JSON 图集（Pixi/Phaser 实测能读），`--godot 1` 出 .tres（没在 Godot 里打开过）；bake 行 `"align": false` 给本该变大的序列。
+- 8 探索 `77e06ab`：`## look:`、`explore`、`matrix`、`narrow`；地铁 32 条转新格式后 prompt 逐字一致。
+- 7 3D `9149508`：`turn` 用 Blender 把 glb 渲成 8 方向 + 动作帧，接 bake/export；Fox 184 张实测。调研在 `review/3d.md`：本机跑不了开源 2D 转 3D，建议接 fal.ai。
+- 7b/7c（你定的）：fal.ai，密钥只走 `FAL_KEY`；3D 照 Blender Lab 官方 MCP 的规矩来，写在 DESIGN.md。
+- 10 冷启动第二轮 `78d4f2f`：新会话 4 轮 18 张。最大的收获是"在 kind 里写目标像素格"（pin 从 2–42% 到 85%）；色板从试产图取；假定要在第一次出图前说。我顺手把 worker 的 scene 自动平铺改成 `--tile 1`（`71ffed1`），不然按游戏尺寸烘的背景会被铺成格子。
+- 9 形态 B `ecf5811`：Codex 自己当 agent，在会话里画、`prax take` 登记；嵌套 `run` 在沙箱里跑不了。冷启动 3 轮：自己用上 skill，把两次"不要"写成规矩，没改 prax.py。
+- 11 README。
+
+**等你定**
+- fal 密钥：在提示符里 `! echo 'export FAL_KEY=…' >> ~/.zshrc`，别贴进聊天。然后做 2D 转 3D 客户端，同时按 Blender 官方规矩整理 `turn.py`。
+- 仓库要不要公开。
+
+**机器上留下的**
+- `~/.agents/skills/praxinoscope` 符号链接（给 Codex），`~/.codex` 没动。
+- `/Users/a1212/Projects/prax-coldstart2`、`/Users/a1212/Projects/prax-formb` 两个冷启动文件夹；Orca 里多了一个 `prax-formb` 仓库条目；`/private/tmp/prax-review-test-*`。形态 B 留下的 serve 终端我关了。
