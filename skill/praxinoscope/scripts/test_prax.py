@@ -77,6 +77,70 @@ def test_stale_follows_prompt_and_copied_refs_only():
     assert prax.stale(d, blocks, assets)["styled"] == "prompt changed"
 
 
+
+def test_stale_sees_a_ref_swapped_for_another():
+    # review: swapping base1 for an older, already drawn base2 (same role, keep and change) gives the same prompt,
+    # and the refs a picture was drawn with were never compared: it stayed current
+    d = project("## kind: s\nx\n", [{"id": "base1", "kind": "s", "subject": "x"}, {"id": "base2", "kind": "s", "subject": "x"},
+                                     {"id": "copy", "kind": "s", "subject": "x", "refs": [{"from": "base1", "role": "r", "keep": "all"}]}])
+    blocks, _, assets, version = prax.load(d)
+    pic = os.path.join(d, "p.png")
+    Image.new("RGB", (4, 4)).save(pic)
+    for aid in ("base2", "base1", "copy"):
+        prax.record(d, assets[aid], version, pic, prax.prompt(blocks, assets[aid]))
+    assert prax.stale(d, blocks, assets) == {}
+    assets["copy"]["refs"][0]["from"] = "base2"
+    assert prax.stale(d, blocks, assets) == {"copy": "refs changed"}
+    json.dump(list(assets.values()), open(os.path.join(d, "assets.json"), "w"))
+    prax.verdict(d, "copy", "accept")
+    assert prax.stale(d, *prax.load(d)[::2]) == {}  # accepted with base2
+
+
+def test_accepting_an_inherited_stale_holds_until_the_base_changes_again():
+    # review: "accept as is" on a copy whose base is stale changed nothing: propagation marked it stale again
+    d = project("## kind: s\nx\n", [{"id": "base", "kind": "s", "subject": "x"},
+                                     {"id": "copy", "kind": "s", "subject": "x", "refs": [{"from": "base", "role": "r", "keep": "all"}]},
+                                     {"id": "copy2", "kind": "s", "subject": "x", "refs": [{"from": "copy", "role": "r", "keep": "all"}]}])
+    blocks, _, assets, version = prax.load(d)
+    pic = os.path.join(d, "p.png")
+    Image.new("RGB", (4, 4)).save(pic)
+    for aid in ("base", "copy", "copy2"):
+        prax.record(d, assets[aid], version, pic, prax.prompt(blocks, assets[aid]))
+    edit = lambda subject: (assets["base"].update(subject=subject),
+                            json.dump(list(assets.values()), open(os.path.join(d, "assets.json"), "w")))
+    edit("y")
+    assert prax.stale(d, blocks, assets) == {"base": "prompt changed", "copy": "drawn from stale base", "copy2": "drawn from stale copy"}
+    prax.verdict(d, "copy", "accept")
+    assert prax.stale(d, blocks, assets) == {"base": "prompt changed"}  # copy2 copies copy, which is current again
+    edit("z")  # the base changes again: the acceptance was for the other base
+    assert set(prax.stale(d, blocks, assets)) == {"base", "copy", "copy2"}
+    prax.verdict(d, "copy", "accept")
+    prax.record(d, assets["base"], version, pic, prax.prompt(blocks, assets["base"]))
+    json.dump({**json.load(open(os.path.join(d, "out", "base.json"))), "drawn": "2999-01-01 00:00:00"},
+              open(os.path.join(d, "out", "base.json"), "w"))  # redrawn after the acceptance
+    assert prax.stale(d, blocks, assets) == {"copy": "redrawn since: base", "copy2": "drawn from stale copy"}
+    # review: the acceptance must also end when the base's refs are swapped, or something further up changes
+    assets = {"top": {"id": "top", "kind": "s", "subject": "x"}, "top2": {"id": "top2", "kind": "s", "subject": "x"}, **assets}
+    assets["base"].update(subject="x", refs=[{"from": "top", "role": "r", "keep": "all"}])
+    for aid in assets:
+        prax.record(d, assets[aid], version, pic, prax.prompt(blocks, assets[aid]))
+    edit("y")
+    prax.verdict(d, "copy", "accept")
+    assert prax.stale(d, blocks, assets) == {"base": "prompt changed"}
+    assets["base"]["refs"][0]["from"] = "top2"  # same role and keep: the same prompt
+    assert "copy" in prax.stale(d, blocks, assets)
+    edit("y")
+    prax.verdict(d, "copy", "accept")
+    assert prax.stale(d, blocks, assets) == {"base": "prompt changed"}
+    assets["top2"]["subject"] = "y"  # two up
+    assert "copy" in prax.stale(d, blocks, assets)
+    import time
+    chain = [{"id": f"c{i}", "kind": "s", "subject": "x", "refs": [{"from": f"c{j}", "role": "r", "keep": "all"} for j in (i - 1, i - 2) if j >= 0]}
+             for i in range(26)]  # review: each keeping its two before it made 300,000 visits; once each now
+    t = time.time()
+    prax.dep_state(d, blocks, {a["id"]: a for a in chain}, "c25", {})
+    assert time.time() - t < 1
+
 def test_bake_bleeds_colour_under_transparency():
     im = Image.new("RGBA", (64, 64), (255, 0, 0, 0))  # invisible red all around, like Codex leaves it
     ImageDraw.Draw(im).rectangle((12, 28, 18, 36), fill=(255, 0, 0, 10))  # and a faint red halo, as Codex leaves (255,0,0,1..31)
@@ -179,6 +243,71 @@ def test_motion_swaps_colours_and_bobs():
     assert len(boxes) == 4 and {b[3] for b in boxes} == {40}, boxes  # the feet stay on the ground
     assert boxes[2][1] > boxes[0][1]                                  # half way, the top has come down
 
+
+
+def two_frame_seq(ms=100):
+    """A project with a sequence w of two drawn frames, baked."""
+    d = project('## kind: c\nbake: {"size": 32, "align": false}\nA character.\n',
+                [{"id": f"w{i}", "kind": "c", "subject": "x", "seq": "w", "ms": ms} for i in range(2)])
+    os.makedirs(os.path.join(d, "out"))
+    for i in range(2):
+        im = Image.new("RGBA", (64, 64))
+        ImageDraw.Draw(im).rectangle((20, 10 + 4 * i, 43, 60), fill=(200, 90 * i, 30, 255))
+        im.save(os.path.join(d, "out", f"w{i}.png"))
+    prax.bake(d, {})
+    return d
+
+
+def test_bake_redoes_a_sheet_when_its_frames_order_count_or_ms_change():
+    # review: after reversing a sequence's frames in the manifest, every frame's picture was still fresh, so bake
+    # skipped the sheet while export refused it and said "run bake"
+    import contextlib, io
+    d = two_frame_seq()
+    entries = json.load(open(os.path.join(d, "assets.json")))
+    sheet = lambda: [(f["id"], f["ms"]) for f in json.load(open(os.path.join(d, "baked", "w.sheet.json")))["frames"]]
+    for change, want in ((lambda e: e.reverse(), [("w1", 100), ("w0", 100)]),
+                         (lambda e: e[0].update(ms=250), [("w1", 250), ("w0", 100)]),
+                         (lambda e: e.pop(), [("w1", 250)])):
+        change(entries)
+        json.dump(entries, open(os.path.join(d, "assets.json"), "w"))
+        prax.bake(d, {})
+        assert sheet() == want, (sheet(), want)
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+        prax.export(d)
+    assert "NOT BAKED" not in log.getvalue() and json.load(open(os.path.join(d, "export", "atlas.json")))["animations"] == {"w": ["w1"]}
+
+
+def test_export_leaves_out_a_sequence_gone_from_the_manifest():
+    # review: a sheet whose sequence was deleted from the manifest (or a direction turn no longer renders) was taken
+    # for one of motion's and exported
+    import contextlib, io
+    d = two_frame_seq()
+    prax.motion(d, "w", "w.red", swap="c85a1e:ff0000")
+    json.dump([], open(os.path.join(d, "assets.json"), "w"))
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+        prax.export(d)
+    assert "w\tNOT IN THE MANIFEST" in log.getvalue(), log.getvalue()
+    assert list(json.load(open(os.path.join(d, "export", "atlas.json")))["animations"]) == ["w.red"]
+    assert json.load(open(os.path.join(d, "baked", "w.sheet.json")))["source"] == "manifest"
+
+
+def test_motion_recolour_keeps_the_sequence_anchor_and_bob_squashes_about_it():
+    # review: recolouring a sequence replaced its anchor (a render's floor point) with frame 0's drawing's bottom
+    # centre, so the character jumped when the game switched to the recoloured one
+    d = two_frame_seq()
+    frames = [Image.open(os.path.join(d, "baked", f"w{i}.png")) for i in range(2)]
+    prax.write_seq(d, "w", frames, [100, 100], ["w0", "w1"], [10, 25])  # as a render's ground point would be
+    prax.motion(d, "w", "w.red", swap="c85a1e:ff0000")
+    assert json.load(open(os.path.join(d, "baked", "w.red.sheet.json")))["anchor"] == [10, 25]
+    prax.motion(d, "w", "w.bob", bob=0.2, frames=4)
+    meta = json.load(open(os.path.join(d, "baked", "w.bob.sheet.json")))
+    pad = (meta["frames"][0]["w"] - frames[0].width) // 2
+    assert meta["anchor"] == [10 + pad, 25], (meta["anchor"], pad)
+    sheet = Image.open(os.path.join(d, "baked", "w.bob.sheet.png"))
+    tops = [sheet.crop((f["x"], 0, f["x"] + f["w"], f["h"])).getchannel("A").getbbox()[1] for f in meta["frames"]]
+    assert tops[2] > tops[0], tops  # still squashes
 
 def test_export_packs_pages_extrudes_and_reads_back():
     import contextlib, io, random
@@ -463,6 +592,31 @@ def test_a_render_rejected_says_turn_again_and_accept_holds():
     assert prax.stale(d, blocks, assets) == {"m.s": "model changed"}  # and only those
 
 
+
+def test_accepting_a_copy_of_a_render_ends_when_its_model_changes():
+    # review: the accepted state of a rendered ref held its camera but not its model file, so a new model left the copy current
+    d = project('## kind: k\nA render.\n', [])
+    os.makedirs(os.path.join(d, "models"))
+    model = os.path.join(d, "models", "m.glb")
+    open(model, "wb").write(b"glb one")
+    os.environ["BLENDER"] = fake_blender(d, 2)
+    try:
+        prax.turn(d, model, "m", "k", views=1)
+    finally:
+        del os.environ["BLENDER"]
+    entries = json.load(open(os.path.join(d, "assets.json"))) + [
+        {"id": "copy", "kind": "k", "subject": "x", "refs": [{"from": "m.s", "role": "r", "keep": "all"}]}]
+    json.dump(entries, open(os.path.join(d, "assets.json"), "w"))
+    blocks, _, assets, version = prax.load(d)
+    prax.record(d, assets["copy"], version, prax.out_png(d, "m.s"), prax.prompt(blocks, assets["copy"]))
+    entries[-1]["subject"] = "y"
+    json.dump(entries, open(os.path.join(d, "assets.json"), "w"))
+    prax.verdict(d, "copy", "accept")
+    blocks, _, assets, _ = prax.load(d)
+    assert prax.stale(d, blocks, assets) == {}
+    open(model, "wb").write(b"glb two")
+    assert prax.stale(d, blocks, assets) == {"m.s": "model changed", "copy": "drawn from stale m.s"}
+
 def test_turn_world_gets_nodes_before_blender_5():
     # review: a new world has no node tree before Blender 5.0 (use_nodes, deprecated in 5.0, makes one): turn.py
     # crashed there. The function runs here against a stand-in for bpy, as Blender 4.x and 5.x make worlds.
@@ -491,6 +645,60 @@ def test_turn_world_gets_nodes_before_blender_5():
         w = space["ambient_world"](0.5)
         assert w.node_tree.nodes["Background"].inputs["Color"].default_value == (0.5, 0.5, 0.5, 1) and w.set == sets
 
+
+
+def test_turn_plays_shape_key_actions_and_rests_what_an_action_does_not_drive():
+    # review: a glb animated by morph targets keeps its actions on the mesh's shape keys, not on an object: turn.py never
+    # switched them, so --action Small and --action Stretch rendered the same. Checked for real in Blender 5.3; here the
+    # part of turn.py that picks what to play runs against a stand-in for bpy.
+    import types
+    src = open(os.path.join(os.path.dirname(prax.__file__), "turn.py")).read()
+    part = src[src.index("# what an action can drive"):src.index("\ndef span(")]
+    N = types.SimpleNamespace
+
+    class AD:
+        def __init__(self, owner, action):
+            self.owner, self.action, self.action_slot, self.nla_tracks = owner, action, None, [N(mute=False, strips=[])]
+
+        @property
+        def action_suitable_slots(self):
+            return [s for s in self.action.slots if s.target_id_type == self.owner.id_type]
+
+    class Matrix(list):
+        def copy(self):
+            return Matrix(self)
+
+    act = lambda kind, name: N(name=name, slots=[N(target_id_type=kind, identifier=kind[:2] + m) for m in ("Other", "Cube")])
+    small, stretch, hop = act("KEY", "Small"), act("KEY", "Stretch"), act("OBJECT", "Hop")
+    # review: a Key is named like Key.001, its slot after the mesh object (KECube), and not the action's first
+    key = N(id_type="KEY", name="Key.001", key_blocks=[N(value=1.0), N(value=0.0)], as_pointer=lambda: 1)
+    key.animation_data = AD(key, small)
+    cube = N(id_type="OBJECT", type="MESH", name="Cube", data=N(shape_keys=key), pose=None, matrix_basis=Matrix([0]))
+    cube.animation_data = AD(cube, hop)
+    # review: another mesh with a morph action of its own (slot KEFace only) must not play Cube's, nor Cube its
+    grow = N(name="Grow", slots=[N(target_id_type="KEY", identifier="KEFace")])
+    face_key = N(id_type="KEY", name="Key.002", key_blocks=[N(value=1.0), N(value=0.0)], as_pointer=lambda: 2)
+    face_key.animation_data = AD(face_key, None)
+    face = N(id_type="OBJECT", type="MESH", name="Face", data=N(shape_keys=face_key), pose=None, animation_data=None)
+    space = {"sc": N(objects=[cube, face]), "bpy": N(data=N(actions=[small, stretch, hop, grow]))}
+    exec(compile(part, "turn.py", "exec"), space)
+    assert space["animated"] == [cube, key, face_key]
+    space["use"](None)
+    space["still"] = [space["pose_of"](o) for o in space["animated"]]
+    cube.matrix_basis = Matrix([5])  # where the last frame looked at left it
+    space["use"](stretch)
+    assert key.animation_data.action is stretch and key.animation_data.action_slot.identifier == "KECube"
+    assert cube.animation_data.action is None and cube.matrix_basis == [0]  # not this action's: back as in the still
+    assert all(t.mute for t in key.animation_data.nla_tracks)
+    assert face_key.animation_data.action is None  # stretch has slots for KEY, but none for Face
+    face_key.key_blocks[1].value = 0.7  # where the last frame looked at left it
+    space["use"](grow)
+    assert face_key.animation_data.action is grow and face_key.animation_data.action_slot.identifier == "KEFace"
+    assert key.animation_data.action is None and key.key_blocks[1].value == 0.0  # grow fits a KEY, not Cube's
+    space["use"](stretch)
+    assert face_key.animation_data.action is None and face_key.key_blocks[1].value == 0.0
+    space["use"](hop)
+    assert cube.animation_data.action is hop and key.animation_data.action is None and key.key_blocks[1].value == 0.0
 
 def test_scene_repeats_a_floor_tile():
     d = project("## kind: k\nA.\n", [])
@@ -754,6 +962,50 @@ def test_serve_takes_verdicts_only_from_its_own_page():
     assert not prax.ours("POST", {"Host": "localhost:9000", "Origin": "http://localhost:9001", "Content-Type": "application/json"})
     assert 'headers:{"Content-Type":"application/json"}' in open(os.path.join(os.path.dirname(prax.__file__), "page.html")).read()
 
+
+
+def test_lift_resume_keeps_what_was_submitted():
+    # review: --resume recorded the picture's sha1 and the parameters as they were at the resume, not at the submit:
+    # a picture redrawn in between looked lifted, and a 512 submit was filed as 1024
+    import contextlib, io
+    d = project("## kind: lift\nx\n", [{"id": "chest", "kind": "lift", "subject": "x"}, {"id": "chest.pending", "kind": "lift", "subject": "x"}])
+    os.makedirs(os.path.join(d, "out"))
+    os.makedirs(os.path.join(d, "models"))
+    for aid in ("chest.pending", "chest"):
+        Image.new("RGBA", (64, 64), (200, 100, 0, 255)).save(prax.out_png(d, aid))
+    old = prax.file_sha1(prax.out_png(d, "chest"))
+    other = {"source": "out/chest.pending.png", "source_sha1": old}  # review: an id of its own, lifted before
+    json.dump(other, open(os.path.join(d, "models", "chest.pending.json"), "w"))
+    bin_, mode = os.path.join(d, "bin"), os.path.join(d, "mode")
+    os.makedirs(bin_)
+    open(os.path.join(bin_, "curl"), "w").write(FAKE_CURL % sys.executable)
+    os.chmod(os.path.join(bin_, "curl"), 0o755)
+    env = {k: os.environ.get(k) for k in ("PATH", "FAL_KEY", "FAKE_LOG", "FAKE_MODE")}
+    os.environ.update(PATH=bin_ + os.pathsep + os.environ["PATH"], FAL_KEY="k", FAKE_LOG=os.path.join(d, "calls.log"), FAKE_MODE=mode)
+    prax.FAL_POLL, said = 0, io.StringIO()
+    try:
+        open(mode, "w").write("queue")
+        with contextlib.redirect_stdout(said):
+            try:
+                prax.lift(d, "chest", resolution=512, seed=7, timeout=0)
+            except SystemExit:
+                pass
+        assert json.load(open(os.path.join(d, "models", "pending", "chest.json")))["request_id"] == "r1"
+        Image.new("RGBA", (64, 64), (0, 100, 200, 255)).save(prax.out_png(d, "chest"))  # redrawn while it waited
+        open(mode, "w").write("ok")
+        with contextlib.redirect_stdout(said):
+            prax.lift(d, "chest", resume="r1")
+        rec = json.load(open(os.path.join(d, "models", "chest.json")))
+        assert rec["source_sha1"] == old and rec["params"]["resolution"] == 512 and rec["params"]["seed"] == 7, rec
+        assert rec["price_usd"] == 0.25 and not os.path.exists(os.path.join(d, "models", "pending", "chest.json"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            prax.status(d)
+        assert "models/chest.glb\tmodel\tstale (out/chest.png redrawn" in out.getvalue(), out.getvalue()
+        assert "models/chest.pending.glb\tmodel\tok" in out.getvalue() and json.load(open(os.path.join(d, "models", "chest.pending.json"))) == other
+    finally:
+        for k, v in env.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
 if __name__ == "__main__":
     for name, f in list(globals().items()):

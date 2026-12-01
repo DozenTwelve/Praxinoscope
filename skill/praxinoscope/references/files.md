@@ -14,7 +14,7 @@ review.tsv      the person's verdicts from serve: time, id, keep/reject/accept, 
 baked/<id>.png  the picture as the game uses it (bake)
 baked/<seq>.*   a sequence: .sheet.png + .sheet.json (for the engine), .gif and .onion.png (for people)
 export/atlas*   everything baked, packed for the engine (export)
-models/<id>.glb a 3D model lifted from out/<id>.png (lift); models/<id>.json says how and from which picture
+models/<id>.glb a 3D model lifted from out/<id>.png (lift); models/<id>.json says how and from which picture; models/pending/<id>.json: a submit not fetched yet (lift --resume)
 _rejected/      rejected pictures, the reason in the name: <id>.<reason>.png
 ```
 
@@ -77,4 +77,4 @@ Entries made by `turn` carry `"render"` instead of being drawn: [3d.md](3d.md).
 
 ## Stale
 
-Stale: the prompt the picture would get now differs from the one it got (style pack, `subject`, or a reference's keep/change changed), or a picture it copies (a reference with `keep`) was redrawn since; whatever copies a stale picture is stale too. A style reference (no `keep`) being redrawn does not count. Times come from `out/<id>.json`, so copies and git checkouts don't matter.
+Stale: the prompt the picture would get now differs from the one it got (style pack, `subject`, or a reference's keep/change changed), its references are other pictures than the ones it was drawn from (a `from` swapped, even for one with the same role), or a picture it copies (a reference with `keep`) was redrawn since; whatever copies a stale picture is stale too, unless it was accepted as it is while that picture was stale (it goes stale again when that picture, or any picture it copies in turn, is redrawn or its prompt or refs change). A style reference (no `keep`) being redrawn does not count. Times come from `out/<id>.json`, so copies and git checkouts don't matter.

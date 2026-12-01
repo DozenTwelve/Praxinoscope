@@ -13,6 +13,7 @@ View 0 looks at the model's front (glTF +Z); view i has the camera moved i*360/N
 the model faces the viewer, then the viewer's left (view N/4), then away. The camera and the lights turn together:
 every view is lit the same way on screen. The frame is fitted to a cylinder round everything the model reaches in
 every frame of every action it has, so all views, frames and actions of one model share one scale and one ground point.
+An action may move objects (an armature, a transform) or a mesh's shape keys (glTF morph targets); both play.
 Without an action, the pose is the one the file opens in.
 """
 import json, math, sys
@@ -31,20 +32,68 @@ except RuntimeError as e:
 sc = bpy.context.scene
 for o in [o for o in sc.objects if o.type in ("CAMERA", "LIGHT")]:  # the file's own
     bpy.data.objects.remove(o)
-animated = [o for o in sc.objects if o.animation_data]
+# what an action can drive: objects (transforms, armatures) and a mesh's shape keys (morph targets in glTF)
+keys = {o.data.shape_keys.as_pointer(): (o.data.shape_keys, o.name) for o in sc.objects
+        if o.type == "MESH" and o.data.shape_keys and o.data.shape_keys.animation_data}
+owners = [(o, o.name) for o in sc.objects if o.animation_data] + list(keys.values())  # shape keys go by their mesh's name
+animated = [o for o, _ in owners]
 actions = sorted(a.name for a in bpy.data.actions)
-opening = {o.name: o.animation_data.action for o in animated}  # the pose the file opens in, for a still
+opening = [o.animation_data.action for o in animated]  # the pose the file opens in, for a still
+opening_slot = [getattr(getattr(o.animation_data, "action_slot", None), "identifier", None) for o in animated]
+
+
+def fits(owner, act):
+    """Whether the action can drive this owner: Blender 4.4+ by its slots, before that by its id_root."""
+    if hasattr(act, "slots"):
+        return any(s.target_id_type in (owner.id_type, "UNSPECIFIED") for s in act.slots)
+    return act.id_root == owner.id_type
+
+
+def pose_of(o):
+    """What an action can have moved on this owner: the object's and its bones' transforms, or the shape key values."""
+    if o.id_type == "KEY":
+        return [k.value for k in o.key_blocks]
+    return [o.matrix_basis.copy()] + [b.matrix_basis.copy() for b in (o.pose.bones if o.pose else [])]
+
+
+def set_pose(o, p):
+    if o.id_type == "KEY":
+        for k, v in zip(o.key_blocks, p):
+            k.value = v
+    else:
+        o.matrix_basis = p[0]
+        for b, m in zip(o.pose.bones if o.pose else [], p[1:]):
+            b.matrix_basis = m
+
+
+still = None  # each owner's pose in the still, set below
 
 
 def use(act):
-    """Play only this action (None: the one the file opens with)."""
-    for o in animated:
+    """Play only this action (None: the one the file opens with) on every owner it fits; the others keep the still's
+    pose (with no action they would keep whatever the last frame looked at left them in)."""
+    for i, (o, first) in enumerate(zip(animated, opening)):
         ad = o.animation_data
         for t in ad.nla_tracks:
             t.mute = True
-        ad.action = act or opening[o.name]
-        if ad.action and getattr(ad, "action_suitable_slots", None):  # Blender 4.4+: a slot per object it drives
-            ad.action_slot = ad.action_suitable_slots[0]
+        want = act or first
+        ad.action = want if want and fits(o, want) else None
+        slots = getattr(ad, "action_suitable_slots", None) if ad.action else None
+        if slots:  # Blender 4.4+: one action holds a slot per thing it drives: only this one's own plays here, as the
+            # file opened with it or the importer put it in its NLA strips, else by name (OB<object>, KE<the mesh
+            # object>; a Key's own name is "Key.001"), else a slot made for no one in particular
+            mine = [st.action_slot.identifier for t in ad.nla_tracks for st in t.strips
+                    if st.action == ad.action and getattr(st, "action_slot", None)]
+            mine += [opening_slot[i]] if ad.action == first else []
+            slot = next((s for s in slots if s.identifier in mine), None) or \
+                next((s for s in slots if s.identifier[2:] == owners[i][1]), None) or \
+                next((s for s in slots if s.target_id_type == "UNSPECIFIED"), None)
+            if slot:
+                ad.action_slot = slot
+            else:  # another mesh's action (a slot of the same kind, but not for this one): it rests
+                ad.action = None
+        if not ad.action and still:
+            set_pose(o, still[i])
 
 
 def span(act):
@@ -66,6 +115,10 @@ if job.get("action"):
         next((a for a in bpy.data.actions if a.name.lower().startswith(job["action"].lower())), None)
     if not act:
         sys.exit(f"turn: no action {job['action']!r} in the model; it has: {', '.join(actions) or 'none'}")
+
+use(None)
+at(sc.frame_start)
+still = [pose_of(o) for o in animated]
 
 # fitted to every action, not just this one: stills, Walk and Run of one model come out at one scale and ground
 meshes, corners = [o for o in sc.objects if o.type == "MESH"], []

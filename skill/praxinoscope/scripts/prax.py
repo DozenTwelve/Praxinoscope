@@ -135,25 +135,49 @@ def drawn_at(proj, aid):
     return json.load(open(side)).get("drawn", "") if os.path.exists(side) else ""
 
 
+def dep_state(proj, blocks, assets, aid, memo, seen=()):
+    """What a copy depends on in the picture it copies: when that was drawn, and a hash of what it is asked to be now,
+    its refs and, the same way, every picture it copies in turn (a change anywhere up the chain changes it). memo: one
+    dict per call of stale or verdict, so a picture copied along many paths is looked at once."""
+    if aid not in memo:
+        a, seen = assets[aid], seen + (aid,)
+        if a.get("render"):  # a render is asked for by its camera and its model file
+            model = os.path.join(proj, a["render"].get("model", ""))
+            asked = json.dumps([a["render"], file_sha1(model) if os.path.isfile(model) else None], sort_keys=True)
+        else:
+            asked = prompt(blocks, a)
+        up = [dep_state(proj, blocks, assets, r["from"], memo, seen) for r in a.get("refs", [])
+              if r.get("keep") and r["from"] in assets and r["from"] not in seen]  # not round a circle lint reports
+        refs = [r.get("from") for r in a.get("refs", [])]
+        memo[aid] = [drawn_at(proj, aid), hashlib.sha1(json.dumps([asked, refs, up]).encode()).hexdigest()[:8]]
+    return memo[aid]
+
+
 def stale(proj, blocks, assets):
-    """Drawn pictures that no longer match the manifest: the prompt it would get now differs from the one it got, or
-    a picture it copies from (a ref with keep) has been redrawn since. Whatever copies a stale picture is stale too.
-    A style ref (no keep) being redrawn does not count: the drawing only borrowed its hand. A person can accept a stale
-    picture as it is (serve's "accept"): its json then holds the prompt and time it was accepted at."""
-    why = {}
+    """Drawn pictures that no longer match the manifest: the prompt it would get now differs from the one it got, its
+    refs are other pictures than the ones it was drawn from, or a picture it copies from (a ref with keep) has been
+    redrawn since. Whatever copies a stale picture is stale too. A style ref (no keep) being redrawn does not count:
+    the drawing only borrowed its hand. A person can accept a stale picture as it is (serve's "accept"): its json then
+    holds the prompt, refs and time it was accepted at, and the state of each picture it copies (dep_state), so a copy
+    accepted while its base is stale stays accepted until that base changes again."""
+    why, accepted, memo = {}, {}, {}
     for aid, a in assets.items():
         side = os.path.join(proj, "out", aid + ".json")
         if not os.path.exists(out_png(proj, aid)) or not os.path.exists(side):
             continue
         rec = json.load(open(side))
+        accepted[aid] = rec.get("accepted", {}).get("from", {})
         if a.get("render"):  # rendered by turn, not drawn: no prompt to compare
             if turn_stale(proj, a, rec):
                 why[aid] = turn_stale(proj, a, rec)
             continue
         ok = rec.get("accepted", {})
         since = max(str(rec.get("drawn", "")), str(ok.get("at", "")))
+        refs = [r["from"] for r in a.get("refs", [])]
         if prompt(blocks, a) not in (rec.get("prompt"), ok.get("prompt")):
             why[aid] = "prompt changed"
+        elif "refs" in rec and refs not in (rec["refs"], ok.get("refs")):  # older jsons may not say
+            why[aid] = "refs changed"
         else:
             newer = [r["from"] for r in a.get("refs", []) if r.get("keep") and r["from"] in assets
                      and os.path.exists(out_png(proj, r["from"])) and drawn_at(proj, r["from"]) > since]
@@ -163,7 +187,8 @@ def stale(proj, blocks, assets):
     while grew:
         grew = False
         for aid, a in assets.items():
-            up = [r["from"] for r in a.get("refs", []) if r.get("keep") and r["from"] in why]
+            up = [r["from"] for r in a.get("refs", []) if r.get("keep") and r["from"] in why
+                  and accepted.get(aid, {}).get(r["from"]) != dep_state(proj, blocks, assets, r["from"], memo)]
             if aid not in why and up and os.path.exists(out_png(proj, aid)):
                 why[aid], grew = "drawn from stale " + ", ".join(up), True
     return why
@@ -562,7 +587,7 @@ def bake(proj, args):
         if not all(os.path.exists(out_png(proj, i)) for i in ids):
             print(f"{name}\tnot every frame is drawn yet")
             continue
-        if not args.get("force") and all(map(fresh, ids)) and os.path.exists(os.path.join(proj, "baked", name + ".sheet.json")):
+        if not args.get("force") and all(map(fresh, ids)) and sheet_matches(proj, name, assets, ids):
             continue
         bake_seq(proj, name, ids, assets, fixed(assets[ids[0]], specs.get("kind: " + assets[ids[0]]["kind"], {}).get("bake") or {}))
         n += len(ids)
@@ -570,6 +595,13 @@ def bake(proj, args):
 
 
 # ---------- frame sequences ----------
+
+def sheet_matches(proj, name, assets, ids):
+    """Whether baked/<name>.sheet.json has these frames, in this order, with these ms (as bake_seq writes them)."""
+    side = os.path.join(proj, "baked", name + ".sheet.json")
+    return os.path.exists(side) and [(f["id"], f["ms"]) for f in json.load(open(side))["frames"]] == \
+        [(i, assets[i].get("ms", 125)) for i in ids]
+
 
 def seqs(assets):
     """Sequence name -> its frame ids in manifest order: the assets that carry "seq": NAME."""
@@ -660,13 +692,14 @@ def bake_seq(proj, name, ids, assets, b):
     side = os.path.join(proj, "out", ids[0] + ".json")  # a render knows where the floor is, the same in every view
     g = json.load(open(side)).get("ground") if assets[ids[0]].get("render") and os.path.exists(side) else None
     write_seq(proj, name, out, [assets[i].get("ms", 125) for i in ids], ids,
-              g and [round(g[0] * out[0].width), round(g[1] * out[0].height)])
+              g and [round(g[0] * out[0].width), round(g[1] * out[0].height)], "turn" if assets[ids[0]].get("render") else "manifest")
 
 
-def write_seq(proj, name, frames, ms, labels, anchor=None):
+def write_seq(proj, name, frames, ms, labels, anchor=None, source="manifest"):
     """Frames of one size -> baked/<name>.sheet.png and .sheet.json (one row; each frame's rectangle, order and ms; the
-    anchor, unless given: bottom centre of frame 0's drawing, the same point in every frame), .gif to watch, .onion.png to see what
-    changes: the frames, and under each one in pink where it differs from frame 0."""
+    anchor, unless given: bottom centre of frame 0's drawing, the same point in every frame; the source: manifest, turn
+    or motion), .gif to watch, .onion.png to see what changes: the frames, and under each one in pink where it differs
+    from frame 0."""
     from PIL import Image, ImageChops
     W, H = frames[0].size
     base = os.path.join(proj, "baked", name)
@@ -677,7 +710,7 @@ def write_seq(proj, name, frames, ms, labels, anchor=None):
     sheet.save(base + ".sheet.png")
     a = ink(frames[0]).getbbox() or (0, 0, W, H)
     json.dump({"image": os.path.basename(base) + ".sheet.png", "size": [sheet.width, H], "anchor": anchor or [(a[0] + a[2]) // 2, a[3]],
-               "frames": [{"id": l, "x": i * W, "y": 0, "w": W, "h": H, "ms": m} for i, (l, m) in enumerate(zip(labels, ms))]},
+               "source": source, "frames": [{"id": l, "x": i * W, "y": 0, "w": W, "h": H, "ms": m} for i, (l, m) in enumerate(zip(labels, ms))]},
               open(base + ".sheet.json", "w"), indent=1)
     k = max(1, 256 // H)  # watch small sprites enlarged, pixel for pixel
     big = lambda im: im.resize((W * k, H * k), Image.NEAREST if k > 1 else Image.LANCZOS)
@@ -698,7 +731,8 @@ def write_seq(proj, name, frames, ms, labels, anchor=None):
 def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=125):
     """Frames made in code, no Codex, from a still (an asset id) or a sequence (its name), its baked pictures where
     there are any: bob squashes the drawing by that share of its height and back over `frames` frames, feet fixed;
-    swap recolours exactly, "ff2d95:00e5ff,ffffff:202020" (for baked, palette pictures). Written as baked/<name>.*"""
+    swap recolours exactly, "ff2d95:00e5ff,ffffff:202020" (for baked, palette pictures). Written as baked/<name>.*
+    A sequence's anchor (a render's floor point) carries over: a recolour keeps it, bob squashes about it."""
     import math
     from PIL import Image, ImageChops
     _, _, assets, _ = load(proj)
@@ -706,19 +740,25 @@ def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=125):
     pick = lambda i: os.path.join(proj, "baked", i + ".png") if os.path.exists(os.path.join(proj, "baked", i + ".png")) \
         else resolve(proj, assets, i)
     ims = [Image.open(pick(i)).convert("RGBA") for i in ids]
+    side, anchor = os.path.join(proj, "baked", src + ".sheet.json"), None
+    if src in seqs(assets) and os.path.exists(side):
+        meta = json.load(open(side))
+        anchor = meta["anchor"] if [meta["frames"][0]["w"], meta["frames"][0]["h"]] == list(ims[0].size) else None
     if bob:
         im, W, H = ims[0], ims[0].width, ims[0].height
         hard = not any(im.getchannel("A").histogram()[1:255])  # pixel art: keep the pixels square
         pad = math.ceil(W * bob / 4) + 1
         x0, _, x1, foot = ink(im).getbbox() or (0, 0, W, H)
+        ax, ay = anchor or ((x0 + x1) / 2, foot)
         ims = []
         for f in range(frames):
             t = (1 - math.cos(2 * math.pi * f / frames)) / 2
             sx, sy = 1 + bob * t / 2, 1 - bob * t
             s = im.resize((max(1, round(W * sx)), max(1, round(H * sy))), Image.NEAREST if hard else Image.LANCZOS)
             c = Image.new("RGBA", (W + 2 * pad, H))
-            c.paste(s, (round(pad + (x0 + x1) / 2 * (1 - sx)), round(foot * (1 - sy))))  # bottom centre stays put
+            c.paste(s, (round(pad + ax * (1 - sx)), round(ay * (1 - sy))))  # the anchor (or bottom centre) stays put
             ims.append(c)
+        anchor = anchor and [anchor[0] + pad, anchor[1]]
     if swap:
         pairs = [p.split(":") for p in swap.lower().replace("#", "").split(",")]
         rgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
@@ -732,7 +772,7 @@ def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=125):
                 out.paste(rgb(b) + (255,), mask=m)
             out.putalpha(im.getchannel("A"))
             ims[n] = out
-    write_seq(proj, name, ims, [ms] * len(ims), [f"{name}.{i}" for i in range(len(ims))])
+    write_seq(proj, name, ims, [ms] * len(ims), [f"{name}.{i}" for i in range(len(ims))], anchor, "motion")
     print(f"baked/{name}.sheet.png\t{len(ims)} frames")
 
 
@@ -778,9 +818,16 @@ def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
                 groups.append(([(aid, Image.open(dst).convert("RGBA"), {})], None))
     for f in sorted(glob.glob(os.path.join(baked, "*.sheet.json"))):  # sequences: the manifest's and motion's
         meta, name = json.load(open(f)), os.path.basename(f)[:-len(".sheet.json")]
-        ids = seqs(assets).get(name)  # None: made by motion
-        if ids and ([fr["id"] for fr in meta["frames"]] != ids or not all(os.path.exists(out_png(proj, i)) for i in ids)):
-            print(f"{name}\tNOT BAKED: its sheet does not match the drawn frames (one rejected or added?), left out; run bake")
+        ids = seqs(assets).get(name)
+        made = meta.get("source") or ("motion" if [fr["id"] for fr in meta["frames"]] ==  # older sheets do not say
+                                      [f"{name}.{i}" for i in range(len(meta["frames"]))] else "manifest")
+        if not ids and made != "motion":
+            print(f"{name}\tNOT IN THE MANIFEST: its frames were removed (or turn no longer renders it), left out; "
+                  f"delete baked/{name}.sheet.*")
+            continue
+        if ids and (not sheet_matches(proj, name, assets, ids) or not all(os.path.exists(out_png(proj, i)) for i in ids)):
+            print(f"{name}\tNOT BAKED: its sheet does not match the drawn frames (one rejected, added, moved or retimed?), "
+                  "left out; run bake")
             continue
         sheet = Image.open(os.path.join(baked, meta["image"])).convert("RGBA")
         groups.append(([(fr["id"], sheet.crop((fr["x"], fr["y"], fr["x"] + fr["w"], fr["y"] + fr["h"])),
@@ -1017,13 +1064,15 @@ def fal_fail(what, code, text, rid=None, model=None, aid=None):
 def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed=1, resume=None, timeout=600, force=False):
     """out/<id>.png -> models/<id>.glb via a fal.ai queue endpoint, and models/<id>.json: endpoint, parameters,
     request id, the picture's sha1, time and estimated price. One submit per call and never a retry, so a failure
-    never charges twice; a timeout prints the request id for --resume, which only fetches. FAL_KEY is read from the
-    environment and never written anywhere."""
+    never charges twice; a timeout prints the request id for --resume, which only fetches. What was submitted (endpoint,
+    parameters, the picture's sha1) waits in models/pending/<id>.json, so a resume files the model as what was asked
+    for, even if the picture was redrawn since. FAL_KEY is read from the environment and never written anywhere."""
     import base64, io
     from PIL import Image
     key = os.environ.get("FAL_KEY") or sys.exit("lift: FAL_KEY is not set. Make a key at https://fal.ai/dashboard/keys and "
                                                 "export it in your shell profile (e.g. ~/.zshrc); it is never written to the project.")
     src, glb, side = out_png(proj, aid), os.path.join(proj, "models", aid + ".glb"), os.path.join(proj, "models", aid + ".json")
+    pending = os.path.join(proj, "models", "pending", aid + ".json")  # its own folder: "chest.pending" is an id too
     if not os.path.exists(src):
         sys.exit(f"lift: no out/{aid}.png; draw it first")
     sha = file_sha1(src)
@@ -1032,7 +1081,12 @@ def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed
     params = {"resolution": resolution, "decimation_target": faces, "texture_size": 2048, "seed": seed}
     base, t = "https://queue.fal.run/" + "/".join(model.split("/")[:2]), time.time()
     if resume:
-        rid = resume
+        rid, asked = resume, json.load(open(pending)) if os.path.exists(pending) else {}
+        if asked.get("request_id") == rid:
+            model, params, sha = asked["endpoint"], asked["params"], asked["source_sha1"]
+            base = "https://queue.fal.run/" + "/".join(model.split("/")[:2])
+        else:
+            print(f"lift: no record of submitting {rid}; filing it with out/{aid}.png as it is now and these parameters")
         status_url, response_url = f"{base}/requests/{rid}/status", f"{base}/requests/{rid}"
     else:
         im = Image.open(src)
@@ -1045,6 +1099,8 @@ def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed
             fal_fail("submit", code, text)
         sub = json.loads(text)
         rid, status_url, response_url = sub["request_id"], sub["status_url"], sub["response_url"]
+        os.makedirs(os.path.dirname(pending), exist_ok=True)
+        json.dump({"request_id": rid, "endpoint": model, "params": params, "source_sha1": sha}, open(pending, "w"), indent=1)
         print(f"lift: submitted {aid} to {model}, request {rid}", flush=True)
     while True:
         code, text = fal_http(status_url, key)
@@ -1065,10 +1121,12 @@ def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed
     if code != 200:
         fal_fail("download", code, err, rid, model, aid)
     os.replace(glb + ".part", glb)
-    price = FAL_PRICE.get(model, {}).get(resolution)
+    price = FAL_PRICE.get(model, {}).get(params["resolution"])
     json.dump({"id": aid, "endpoint": model, "params": params, "request_id": rid, "source": f"out/{aid}.png",
                "source_sha1": sha, "lifted": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(time.time() - t),
                "price_usd": price}, open(side, "w"), indent=1)
+    if os.path.exists(pending) and json.load(open(pending)).get("request_id") == rid:
+        os.remove(pending)
     print(f"models/{aid}.glb\t{os.path.getsize(glb) // 1024} KB\t{round(time.time() - t)} s\t~${price}\t"
           f"next: turn PROJECT models/{aid}.glb NAME --kind K")
 
@@ -1132,7 +1190,10 @@ def verdict(proj, aid, what, reason=""):
         rec = json.load(open(side))
         a, now = assets[aid], time.strftime("%Y-%m-%d %H:%M:%S")
         rec["accepted"] = {"render": a["render"], "model_sha1": file_sha1(os.path.join(proj, a["render"]["model"])), "at": now} \
-            if a.get("render") else {"prompt": prompt(blocks, a), "at": now}
+            if a.get("render") else {"prompt": prompt(blocks, a), "refs": [r["from"] for r in a.get("refs", [])], "at": now}
+        memo = {}
+        rec["accepted"]["from"] = {r["from"]: dep_state(proj, blocks, assets, r["from"], memo) for r in a.get("refs", [])
+                                   if r.get("keep") and r["from"] in assets}
         json.dump(rec, open(side, "w"), ensure_ascii=False, indent=1)
     with open(os.path.join(proj, "review.tsv"), "a") as f:
         f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\t{what}\t{reason}\n")
