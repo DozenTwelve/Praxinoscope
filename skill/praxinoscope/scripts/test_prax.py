@@ -375,7 +375,7 @@ def test_scene_repeats_a_floor_tile():
     tile = Image.new("RGB", (16, 16), (10, 10, 10))
     tile.putpixel((0, 0), (255, 0, 0))
     tile.save(os.path.join(d, "tile.png"))
-    prax.scene(d, os.path.join(d, "s.png"), "40x20", "tile.png")
+    prax.scene(d, os.path.join(d, "s.png"), "40x20", "tile.png", tile=True)
     s = Image.open(os.path.join(d, "s.png")).convert("RGB")
     assert s.size == (40, 20) and s.getpixel((16, 16)) == s.getpixel((32, 0)) == (255, 0, 0) and s.getpixel((8, 8)) == (10, 10, 10)
 

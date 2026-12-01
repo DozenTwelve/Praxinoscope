@@ -6,7 +6,7 @@
     python3 prax.py lint  PROJECT
     uv run --with pillow prax.py check PROJECT [ID ...]
     uv run --with pillow prax.py sheet PROJECT OUT.png ITEM [ITEM ...] [--h 300] [--bg #808080]
-    uv run --with pillow prax.py scene PROJECT OUT.png --size 1280x720 [--fill ITEM] [--put ITEM:x:y:h ...]
+    uv run --with pillow prax.py scene PROJECT OUT.png --size 1280x720 [--fill ITEM [--tile 1]] [--put ITEM:x:y:h ...]
                                        [--say "NAME|LINE"] [--pixel N]
     uv run --with pillow prax.py bake  PROJECT [--only ID,ID] [--force 1]   # sequences ("seq" in the manifest) as one
     uv run --with pillow prax.py motion PROJECT ID|SEQ NAME [--bob 0.05] [--frames 4] [--swap aaaaaa:bbbbbb,...] [--ms 125]
@@ -375,15 +375,15 @@ def sheet(proj, out, items, h=300, bg="#808080", maxw=2400, pad=12):
     canvas.save(out)
 
 
-def scene(proj, out, size="1280x720", fill=None, puts=(), say=None, pixel=1):
+def scene(proj, out, size="1280x720", fill=None, puts=(), say=None, pixel=1, tile=False):
     from PIL import Image, ImageDraw
     _, _, assets, _ = load(proj)
     W, H = map(int, size.split("x"))
     frame = Image.new("RGB", (W, H), (0, 0, 0))
     rs = Image.NEAREST if pixel > 1 else Image.LANCZOS
-    if fill:  # cover the frame, centred; a picture smaller than the frame both ways is a floor tile: repeat it
+    if fill:  # cover the frame, centred; or, with tile, repeat it unscaled (a baked floor tile)
         im = Image.open(resolve(proj, assets, fill)).convert("RGB")
-        if im.width < W and im.height < H:
+        if tile:
             for x in range(0, W, im.width):
                 for y in range(0, H, im.height):
                     frame.paste(im, (x, y))
@@ -1192,7 +1192,7 @@ if __name__ == "__main__":
     elif cmd == "sheet":
         sheet(proj, pos[2], pos[3:], int(opts.get("h", 300)), opts.get("bg", "#808080"))
     elif cmd == "scene":
-        scene(proj, pos[2], opts.get("size", "1280x720"), opts.get("fill"), puts, opts.get("say"), int(opts.get("pixel", 1)))
+        scene(proj, pos[2], opts.get("size", "1280x720"), opts.get("fill"), puts, opts.get("say"), int(opts.get("pixel", 1)), opts.get("tile") == "1")
     elif cmd == "bake":
         bake(proj, opts)
     elif cmd == "motion":
