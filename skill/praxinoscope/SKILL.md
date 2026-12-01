@@ -172,7 +172,7 @@ Frames of one animation share `"seq": "girl.walk"` (frame order is manifest orde
 
 Exploration entries carry `"look": "NAME"` (a `## look: NAME` in `style.md`) and are written by `explore`, not by hand; `lint` reports a look that is not there.
 
-`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix. To redraw one: move it to `_rejected/<id>.<reason>.png`, change `subject` or `style.md`, `run`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1` redraws it.
+`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix. To redraw one: move it to `_rejected/<id>.<reason>.png`, change `subject` or `style.md`, `run`. When the old picture should guide its redraw ("same key, older shape"), copy it into `anchors/` and point `from` there, not into `_rejected/`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1` redraws it.
 
 ## Commands
 
@@ -183,6 +183,7 @@ python3 prax.py run PROJECT --par 2 --wait 1800      # draw everything not drawn
 python3 prax.py run PROJECT --stale 1                  # move stale pictures to _rejected/<id>.stale.png and redraw
 python3 prax.py status PROJECT                         # drawn, blocked, stale, manifest mistakes
 python3 prax.py serve PROJECT                          # the asset library at http://127.0.0.1:8765: keep / reject / accept
+python3 prax.py take PROJECT ID [PICTURE]              # Codex drawing in its own session: the prompt, then file the picture
 python3 prax.py describe PROJECT refs/a.png refs/b.png --ask "…"   # Codex looks and writes, draws nothing
 uv run --with pillow prax.py ref PROJECT URL NAME --note "…"      # one reference from the web, source recorded
 uv run --with pillow prax.py cut PROJECT IMAGE --grid 6x4 --box x0,y0,x1,y1 --inset 0.03
@@ -200,7 +201,7 @@ python3 prax.py narrow PROJECT woodblock ../pack                  # picked look(
 python3 prax.py turn PROJECT models/fox.glb fox --kind fox --views 8 --angle 30 --action Walk --fps 12   # Blender, not Codex
 ```
 
-- `run`: one `codex exec` per picture in an empty temp folder (reasoning effort low), references passed as `--image=refN.png`. Drawn pictures are skipped, so it resumes; entries wait for their references. Three failures in a row almost always mean the 5-hour usage limit: with `--wait` it sleeps that many seconds and goes on, so it can run overnight. Blocked pictures are not retried. It does not start while `lint` reports errors. When Codex is cut off, the picture is often already in `~/.codex/generated_images/<thread>/`; the script picks it up.
+- `run`: one `codex exec` per picture in an empty temp folder (reasoning effort low), references passed as `--image=refN.png`. Drawn pictures are skipped, so it resumes; entries wait for their references. Three failures in a row almost always mean the 5-hour usage limit: with `--wait` it sleeps that many seconds and goes on, so it can run overnight. Blocked pictures are not retried. It does not start while `lint` reports errors. When Codex is cut off, the picture is often already in `$CODEX_HOME/generated_images/<thread>/` (`~/.codex` by default); the script picks it up.
 - Stale: the prompt the picture would get now differs from the one it got (style pack, `subject`, or a reference's keep/change changed), or a picture it copies (a reference with `keep`) was redrawn since; whatever copies a stale picture is stale too. A style reference (no `keep`) being redrawn does not count. Times come from `out/<id>.json`, so copies and git checkouts don't matter.
 - `serve`: the asset library and the gates in one page. All pictures grouped by family, filterable (unreviewed, stale, not drawn, blocked); click one for the large picture, the baked game-size picture, its references, earlier rejects and the full prompt. "Reject" needs a reason: the picture moves to `_rejected/<id>.<reason>.png` and the next `run` redraws it. "Accept" makes a stale picture current. Every verdict is a line in `review.tsv`. **After a review, read the new lines in `review.tsv`: for each reject, decide whether it is about that picture (change its `subject`) or the whole kind (a rule in `style.md`, version bumped), then `run`.**
 - `sheet`: everything at one height on grey (grey shows through transparency), `/` starts a row; **put the anchor first**. Judge "is this one batch" only from a sheet.
@@ -226,3 +227,18 @@ python3 prax.py turn PROJECT models/fox.glb fox --kind fox --views 8 --angle 30 
 - Take the fixed palette from the pilot (a few colours from each picture, merged, plus neutral greys), not from words: a hand-written one missed the model's mint and cream, and the baked hero went grey.
 - When `bake` isn't enough (e.g. scaling by the thickness of one part), write a small project script that reads `out/` and writes elsewhere.
 - Parallel: eight streams (four projects × 2) drew 148 pictures in about 30 minutes without hitting the usage limit.
+
+## If you are Codex
+
+Everything above holds when Codex itself is the agent; only drawing and the sandbox differ. Never edit `prax.py` or write a script to get around it: if a command fails, tell the person what failed.
+
+- Install: link this folder as `~/.agents/skills/praxinoscope` (Codex also reads `$CODEX_HOME/skills`).
+- Draw in your own session, one entry at a time, in manifest order (an entry waits until the entries it references are drawn):
+  1. `python3 prax.py take PROJECT ID` prints the exact prompt `run` would send and which file is `ref1.png`, `ref2.png` …
+  2. Look at those reference pictures, then draw from that prompt with your built-in image tool.
+  3. `python3 prax.py take PROJECT ID PICTURE` files the picture (it lands in `$CODEX_HOME/generated_images/<thread>/`) as `out/ID.png` with its json, so `status`, `stale`, `check`, `bake` and `serve` treat it like any other. A redraw (rejected or stale) is the same three steps; move the old picture to `_rejected/` first.
+- In the `workspace-write` sandbox (no network, nothing written outside the project):
+  - `run` fails at once: its nested `codex exec` cannot write `$CODEX_HOME`. It works only with full access; for an overnight batch, ask the person to run it in their own terminal.
+  - `uv run --with pillow` cannot fetch Pillow or write uv's cache. Ask the person to start Codex with `--add-dir "$(uv cache dir)"` (enough once Pillow is cached) or to allow network.
+  - `serve` cannot open a port. Give the person the command to run in their terminal, and show the sheets meanwhile.
+- At a gate, end your turn with the question; the person answers in the next turn (`codex exec resume` when non-interactive).

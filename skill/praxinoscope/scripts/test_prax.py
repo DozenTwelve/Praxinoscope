@@ -380,6 +380,26 @@ def test_scene_repeats_a_floor_tile():
     assert s.size == (40, 20) and s.getpixel((16, 16)) == s.getpixel((32, 0)) == (255, 0, 0) and s.getpixel((8, 8)) == (10, 10, 10)
 
 
+def test_take_files_a_session_picture_like_run():
+    d = project("## kind: s\nx\n", [{"id": "base", "kind": "s", "subject": "x"},
+                                    {"id": "copy", "kind": "s", "subject": "x", "refs": [{"from": "base", "keep": "all"}]}])
+    pic = os.path.join(d, "drawn.png")
+    Image.new("RGBA", (4, 4)).save(pic)
+    open(os.path.join(d, "not.png"), "w").write("jpeg really")
+    try:
+        prax.take(d, "base", os.path.join(d, "not.png"))
+        assert False, "took a file that is not a PNG"
+    except SystemExit:
+        pass
+    prax.take(d, "base", pic)
+    blocks, _, assets, version = prax.load(d)
+    rec = json.load(open(os.path.join(d, "out", "base.json")))
+    assert rec["prompt"] == prax.prompt(blocks, assets["base"]) and rec["style"] == version and rec["by"] == "session"
+    assert prax.stale(d, blocks, assets) == {}
+    assets["base"]["subject"] = "y"
+    assert prax.stale(d, blocks, assets) == {"base": "prompt changed"}
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

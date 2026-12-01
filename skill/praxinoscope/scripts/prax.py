@@ -13,6 +13,7 @@
     uv run --with pillow prax.py export PROJECT [--out DIR] [--max 2048] [--pad 2] [--extrude 1] [--godot 1]
     python3 prax.py turn  PROJECT MODEL.glb NAME --kind KIND [--views 8] [--angle 30] [--ortho 1] [--size 512]
                                        [--action Walk] [--fps 12]          # Blender renders, not Codex drawings
+    python3 prax.py take  PROJECT ID [IMAGE]    # drawing in a Codex session: the prompt for ID; then file IMAGE as ID
     python3 prax.py describe PROJECT PIC [PIC ...] --ask "Write a style guide …"   # Codex looks, writes, draws nothing
     uv run --with pillow prax.py ref   PROJECT URL NAME [--note "what it is"]     # a reference from the web
     uv run --with pillow prax.py cut   PROJECT IMAGE --grid 6x4 [--box x0,y0,x1,y1] [--inset 0.03] [--name N]
@@ -34,7 +35,7 @@ GEN = ("Use your built-in image generation tool (not code, not SVG, not by editi
        "it as out.png in the current directory. ")
 TAIL = " Reply with the saved file path and nothing else."
 STYLE_REF = "a style reference: draw it the same way (line, colour, rendering), but draw nothing that is in it"
-GENERATED = os.path.expanduser("~/.codex/generated_images")
+GENERATED = os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "generated_images")
 
 
 # ---------- the project ----------
@@ -167,6 +168,36 @@ def stale(proj, blocks, assets):
 
 # ---------- run ----------
 
+def record(proj, a, version, src, text, secs=0, usage=None, **extra):
+    """File a picture as out/<id>.png with the json that status, stale, bake and serve read."""
+    os.makedirs(os.path.join(proj, "out"), exist_ok=True)
+    shutil.copy(src, out_png(proj, a["id"]))
+    json.dump({"id": a["id"], "kind": a["kind"], "style": version, "refs": [r["from"] for r in a.get("refs", [])],
+               "prompt": text, "drawn": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": secs, "usage": usage or {},
+               **extra}, open(os.path.join(proj, "out", a["id"] + ".json"), "w"), ensure_ascii=False, indent=1)
+
+
+def take(proj, aid, image=None):
+    """Form B, Codex drawing in its own session. Without IMAGE: the prompt and reference pictures for ID, exactly as
+    run would send them. With IMAGE: file that picture as out/ID.png, as run would, so the rest treats it alike."""
+    blocks, _, assets, version = load(proj)
+    if aid not in assets or assets[aid].get("render"):
+        sys.exit(f"{aid}: not a drawn entry in assets.json")
+    a = assets[aid]
+    if image is None:
+        print(prompt(blocks, a))
+        refs = [resolve(proj, assets, r["from"]) for r in a.get("refs", [])]
+        for i, path in enumerate(refs):
+            print(f"ref{i + 1}.png = {os.path.abspath(path)}" + ("" if os.path.exists(path) else "  (NOT DRAWN YET)"))
+        return
+    if open(image, "rb").read(8) != b"\x89PNG\r\n\x1a\n":
+        sys.exit(f"{image}: not a PNG")
+    record(proj, a, version, image, prompt(blocks, a), by="session")
+    with open(os.path.join(proj, "log.tsv"), "a") as f:
+        f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\tok\t0s\t{{}}\ttaken from {image}\n")
+    print(out_png(proj, aid))
+
+
 def draw(proj, blocks, assets, version, a, args):
     with tempfile.TemporaryDirectory() as tmp:
         cmd = ["codex", "exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "--json",
@@ -191,11 +222,7 @@ def draw(proj, blocks, assets, version, a, args):
             got = drawn[-1] if drawn else got
         ok = os.path.exists(got)
         if ok:
-            os.makedirs(os.path.join(proj, "out"), exist_ok=True)
-            shutil.copy(got, out_png(proj, a["id"]))
-            json.dump({"id": a["id"], "kind": a["kind"], "style": version, "refs": [r["from"] for r in a.get("refs", [])],
-                       "prompt": text, "drawn": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(time.time() - t),
-                       "usage": usage}, open(os.path.join(proj, "out", a["id"] + ".json"), "w"), ensure_ascii=False, indent=1)
+            record(proj, a, version, got, text, round(time.time() - t), usage)
     blob = (stderr + stdout)[-2000:]
     state = "ok" if ok else "BLOCKED" if re.search(r"moderation|safety_violations", blob) else "FAIL"
     return state, round(time.time() - t), usage, "" if ok else blob[-300:].replace("\n", " ").replace("\t", " ")
@@ -1169,6 +1196,8 @@ def narrow(proj, picks, dest):
 
 if __name__ == "__main__":
     argv, opts, pos, puts = sys.argv[1:], {}, [], []
+    if len(argv) < 2 or argv[0] in ("-h", "--help"):
+        sys.exit(__doc__)
     i = 0
     while i < len(argv):
         if argv[i].startswith("--"):
@@ -1205,6 +1234,8 @@ if __name__ == "__main__":
         turn(proj, pos[2], pos[3], opts.get("kind") or sys.exit("turn: --kind KIND (a '## kind:' in style.md)"),
              int(opts.get("views", 8)), float(opts.get("angle", 30)), opts.get("ortho", "1") not in ("0", ""),
              int(opts.get("size", 512)), opts.get("action"), float(opts.get("fps", 12)))
+    elif cmd == "take":
+        take(proj, pos[2], pos[3] if len(pos) > 3 else None)
     elif cmd == "describe":
         describe(proj, pos[2:], opts["ask"], opts.get("effort", "medium"))
     elif cmd == "ref":

@@ -207,7 +207,7 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
    - 7b（用户 2026-12-01 定）：2D 转 3D 接 fal.ai，用户有密钥，回来给。密钥只走环境变量 `FAL_KEY`，不进仓库、不进日志、不写进 out/*.json。
    - 7c（用户 2026-12-01 定）：后面做 3D 要参考 Blender 官方的做法。官方的是 Blender Lab 的 MCP 服务（`projects.blender.org/lab/blender_mcp`，GPL3+，要 Blender 5.1+，本机是 5.3）：插件跑在开着的 Blender 里，MCP 服务经 TCP 转发；工具有查 API 文档、看场景、`render_thumbnail_to_path`/`render_viewport_to_path`、`execute_blender_code`（官方说是最后手段）。它的 `mcp/blmcp/data/prompts.yml` 是给模型的规矩（先看场景再改、不要猜缺的值、先设好 mode 和选中对象、bmesh 改完要写回），`data/api`、`data/manual` 是随包的 bpy 文档。照这些改 `turn.py` 的写法和 SKILL.md 的 3D 段落；GPL 代码只参考，不抄进来。没有官方 SKILL.md。
 8. ~~探索~~（2026-12-01 做了，见下面"第 8 项的决定"）：画风 × 主体自动写清单、拼对比矩阵、收窄成风格包。
-9. 形态 B：Codex 自己读 SKILL.md 跑。
+9. ~~形态 B~~（2026-12-01 做了，见下面"第 9 项的决定"）：Codex 自己读 SKILL.md 跑。
 10. 冷启动验收：装进 `~/.claude/skills`，新会话、新的小项目，只靠 SKILL.md 走一遍。
 11. 公开：README。
 
@@ -272,3 +272,15 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
 **不做**：多后端，出图暂时只锚定 Codex；游戏、关卡、把测试项目画到满意。
 
 2b. 挑图并进第 2 项的页面（用户同意）：在浏览器里点要/不要、写原因，回写清单和 `_rejected/`。
+
+### 第 9 项的决定：形态 B（2026-12-01）
+
+- **装法**：Codex 读 `~/.agents/skills/<名>/SKILL.md`（还有 `$CODEX_HOME/skills`）。符号链接 `~/.agents/skills/praxinoscope` 指向仓库里的 `skill/praxinoscope`，和 Claude 那边一样；`codex debug prompt-input` 能看到它进了技能清单，不花额度。
+- **出图走会话内（a），不走嵌套 run（b）**：
+  - (b) `prax.py run` 里再起 `codex exec`：`workspace-write` 下内层 Codex 一启动就失败（写不了 `$CODEX_HOME`；把它 `--add-dir` 进来、开网络，仍卡在 thread-store 权限）。只有 `danger-full-access` 能跑：一张 45 秒，外层另吃 18 万 token。
+  - (a) Codex 在自己会话里用内置工具画：沙箱里就能跑，不用再开会话，参考图直接看。代价是没有并行、没有等额度、上下文越画越长；大批量、过夜仍让人在自己终端里跑 `run`。
+- **`take PROJECT ID [IMAGE]`**：不带图打印 `run` 会发的原样提示词和 ref1/ref2 对应的文件；带图把它登记成 `out/<id>.png` 加 json（提示词、风格包版本、refs、时间，`"by": "session"`），log.tsv 记一行。stale、bake、serve 不用改就能接上。写 json 的那段从 `draw` 里抽成 `record`，两边共用。只收 PNG（看文件头）。
+- **`GENERATED` 跟 `$CODEX_HOME`**：Orca 里 Codex 的家目录是 `~/Library/Application Support/orca/codex-accounts/<id>/home`，写死 `~/.codex` 就找不到被截断时留下的图。
+- **沙箱里另外两处不通**：`uv run --with pillow`（没网、写不了 uv 缓存；`--add-dir "$(uv cache dir)"` 后用缓存就能跑），`serve`（不能开端口）。都写进 SKILL 的 "If you are Codex"，让 Codex 告诉人，不自己绕。
+- 冷启动记录见 `review/formb.md`。
+
