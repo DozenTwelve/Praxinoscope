@@ -1,0 +1,12 @@
+{
+  "name": "praxinoscope",
+  "description": "Praxinoscope: game art in bulk with Codex, kept consistent",
+  "owner": { "name": "DozenTwelve" },
+  "plugins": [
+    {
+      "name": "praxinoscope",
+      "source": "./",
+      "description": "One skill: style packs, manifests, batches, review page, bake, export, 3D to sprites"
+    }
+  ]
+}

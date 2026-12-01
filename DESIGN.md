@@ -275,7 +275,7 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
   - 写法照官方规矩改的（只改相关的）：开头 `read_factory_settings(use_empty=True)` 建空场景，不删启动场景里的东西了；导入失败、模型里没有网格、渲染失败，都带上下文退出（模型路径、对象名、方向和帧、引擎），以前是 Python 报错栈。没改的：只用到导入和渲染两个算子，都不依赖选中和 mode，空场景本来就是 Object mode；读包围盒前 `frame_set` 已经更新 depsgraph，算地面点前有 `view_layer.update()`。
 - **没做**：卡通着色、描边、像素化（交给 bake 的色板或 Codex 重画）；flat 不带 glTF 的自发光（emissive），原图里发光的部分要靠贴图本身；模型正面不是 +Z 时的转向参数；单张静止图在 export 里没有 pivot（画面一样大，引擎默认 pivot 也一致）；2D 转 3D 的 API 客户端。
 
-12. 照 EL4CTEO/blender-skills 整理 skill 本身（2026-12-01 用户："我们可以参考它们不少东西"）。等 lift 和 turn 打光合并以后再做，免得 SKILL.md 冲突。
+12. ~~照 EL4CTEO/blender-skills 整理 skill 本身~~（2026-12-01 做了，见下面"第 12 项的决定"；用户："我们可以参考它们不少东西"）。
    - **体量**：它每个 SKILL.md 约 2.5k token，description 不超过 400 字符，细节放在 `references/*.md`，SKILL.md 指到才读。我们的 SKILL.md 约 7k token，description 521 字符。拆成核心 SKILL.md（进入点、四道关、变与不变、清单、命令一览）加 references（探索、帧序列和 bake、导出、3D、Codex 形态、测试里学到的规矩）。
    - **校验**：照它的 `validate_skills.py` 写一个：frontmatter、行数和 token 预算、链接能解析、SKILL.md 里提到的命令在 prax.py 里都有。照 `trigger_check.py` 写一组"该触发／不该触发"的提示词。
    - **打包安装**：`.claude-plugin/plugin.json` 加 `marketplace.json`（`/plugin marketplace add`）；`install/install.sh` 同时装到 `~/.claude/skills` 和 `~/.agents/skills`。
@@ -298,3 +298,13 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
 - **沙箱里另外两处不通**：`uv run --with pillow`（没网、写不了 uv 缓存；`--add-dir "$(uv cache dir)"` 后用缓存就能跑），`serve`（不能开端口）。都写进 SKILL 的 "If you are Codex"，让 Codex 告诉人，不自己绕。
 - 冷启动记录见 `review/formb.md`。
 
+### 第 12 项的决定：整理 skill 本身（2026-12-01）
+
+- **拆分**：SKILL.md 本体约 2.8k token（按字符数/4），description 521 → 396 字符。本体留进入点、四道关、两种一致性、变与不变、两个文件的最小格式、命令一览、每批之后；开头一张表写"什么时候读哪篇"。细节逐字搬进 `references/` 九篇：gathering、flows、files、running、bake-sequences-motion、export、3d、codex、lessons。测试里学到的规矩按主题放：帧序列和像素图的进 bake-sequences-motion，lift 的进 3d，"反推的描述会错"进 flows，其余进 lessons。
+- **搬家不改意思**：脚本把旧 SKILL.md 拆成 296 个要点（每句、每行表格、每行代码），在新文件里逐字找到 290 个；没找到的 6 个都是标题改成 `##` 或交叉引用改了（"next section" → 指向 SKILL.md 那一节，"below" → 指向 lessons.md）。
+- **3D 交给 blender-skills**：3d.md 末尾写明绑骨、动作、减面、导出模型、卡通着色交给 blender-skills（装了就用，没装就停在 glb），我们只管"图 → 模型 → 精灵"。
+- **校验**：`tools/validate_skill.py`（frontmatter、本体 ≤ 3000 token 和 500 行、每篇 reference ≤ 2500 token、相对链接、每篇 reference 都从 SKILL.md 链到、文档里的每个 `prax.py <命令>` 在 prax.py 里有、prax.py 分发的每个命令都在 usage 里、版本号和 plugin.json 一致）。`tools/trigger_check.py`：10 条该触发、8 条不该触发（中英都有，中文先过一张小词表），对 6 个诱饵描述按 IDF 打分；新 description 18/18，旧的 17/18（缺 "sprites"，"给女主角做表情"那条没触发）。两个都单独跑，不进 `test_prax.py`：它们查的是仓库（plugin.json、tools），`test_prax.py` 随 skill 装到用户那里。
+- **不搬目录**：官方文档说 plugin.json 的 `skills` 字段是"加在默认 `skills/` 扫描之外"，写 `"skills": "./skill/"` 就行，所以 `skill/praxinoscope/` 原地不动，家目录的符号链接不用改。`claude plugin validate .` 通过，认出 `praxinoscope:praxinoscope`；临时 HOME 里从本地路径 `plugin marketplace add` + `plugin install` 装上了。从 GitHub 装要仓库能访问（现在私有）。
+- **install.sh**：默认符号链接到 `~/.claude/skills` 和 `~/.agents/skills`，`--copy` 复制，`--uninstall` 删；那里已有一个不是本 skill 的文件夹就跳过。
+- **仓库**：AGENTS.md（CLAUDE.md 只有 `@AGENTS.md`）、CHANGELOG 0.1.0、frontmatter 加 license（先写 proprietary）、compatibility、`metadata.version`（版本放 metadata 下，是 Agent Skills 规范允许的写法，和 blender-skills 一样）。CI 跑自检、两个校验和安装脚本，不调 Codex、fal、Blender。
+- **没做**：status/check/lint 的 `--json`；有 Blender 的机器上真跑 turn 的测试；plugin.json 没写 license（`claude plugin validate --strict` 的目录检查要 SPDX id 或 LICENSE 文件，等用户定是否公开）；没有插件图标。

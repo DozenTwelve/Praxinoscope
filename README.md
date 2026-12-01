@@ -29,16 +29,25 @@ The core idea fits in one line: **in a set of assets, what stays fixed and what 
 
 ## Install
 
-Link the skill folder where your agent looks for skills:
+**Claude Code, as a plugin**
+
+```
+/plugin marketplace add DozenTwelve/Praxinoscope
+/plugin install praxinoscope@praxinoscope
+```
+
+**Claude Code and Codex, from a checkout**
 
 ```sh
-ln -s "$PWD/skill/praxinoscope" ~/.claude/skills/praxinoscope   # Claude Code
-ln -s "$PWD/skill/praxinoscope" ~/.agents/skills/praxinoscope   # Codex
+git clone https://github.com/DozenTwelve/Praxinoscope
+./Praxinoscope/install/install.sh      # links into ~/.claude/skills and ~/.agents/skills
 ```
+
+`--copy` copies instead of linking; `--uninstall` removes both.
 
 Then ask for art in plain words, for example "I'm making a small top-down pixel survival game; draw a first batch: the hero's walk, two enemies and a floor tile, and export it for Godot." The agent picks the skill up by itself.
 
-Inside Codex's `workspace-write` sandbox, Codex draws in its own session and files each picture with `prax take`. A nested `run` and `serve` need the person's own terminal. `SKILL.md` ("If you are Codex") explains the details.
+Inside Codex's `workspace-write` sandbox, Codex draws in its own session and files each picture with `prax take`. A nested `run` and `serve` need the person's own terminal. `skill/praxinoscope/references/codex.md` explains the details.
 
 ## A project on disk
 
@@ -53,13 +62,20 @@ log.tsv review.tsv _rejected/   calls, verdicts, rejected pictures with the reas
 
 ## Layout of this repo
 
-- `skill/praxinoscope/`: the product. `SKILL.md` plus `scripts/`: `prax.py`, the `serve` page, the Blender script and `test_prax.py`.
+- `skill/praxinoscope/`: the product. `SKILL.md` (the core), `references/` (details it points to), and `scripts/`: `prax.py`, the `serve` page, the Blender script and `test_prax.py`.
+- `tools/`: `validate_skill.py` and `trigger_check.py`, checks on the skill itself.
+- `.claude-plugin/`, `install/`: the plugin and marketplace manifests, and the install script.
 - `test/`: fixture projects the skill was tested on. Images are not committed.
 - `review/`: cold-start records, with fresh agents using only `SKILL.md`, and the 3D research.
+- `AGENTS.md`: rules for working in this repo. `CHANGELOG.md`.
 - `DESIGN.md`, `REPORT.md`: working notes (Chinese).
 
-Self-check, with no Codex calls:
+Checks, with no Codex, fal or Blender calls (CI runs them too):
 
 ```sh
-cd skill/praxinoscope/scripts && uv run --with pillow test_prax.py
+(cd skill/praxinoscope/scripts && uv run --with pillow test_prax.py)
+python3 tools/validate_skill.py
+python3 tools/trigger_check.py
 ```
+
+The skill's layout, checks and install script follow [EL4CTEO/blender-skills](https://github.com/EL4CTEO/blender-skills) (MIT).

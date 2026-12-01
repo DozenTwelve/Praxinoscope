@@ -1,0 +1,10 @@
+{
+  "name": "praxinoscope",
+  "version": "0.1.0",
+  "description": "Draw a game's art in bulk with Codex's image tool and keep it consistent: style packs, a manifest of what stays fixed and what changes, overnight batches, a review page, baking, atlases, sprites from 3D models.",
+  "author": { "name": "DozenTwelve" },
+  "homepage": "https://github.com/DozenTwelve/Praxinoscope",
+  "repository": "https://github.com/DozenTwelve/Praxinoscope",
+  "keywords": ["game-art", "codex", "image-generation", "sprites", "style", "pixel-art", "atlas"],
+  "skills": "./skill/"
+}

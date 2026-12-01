@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Self-check (no Codex, fal or Blender)
+        working-directory: skill/praxinoscope/scripts
+        run: uv run --with pillow test_prax.py
+      - run: python3 tools/validate_skill.py
+      - run: python3 tools/trigger_check.py
+      - name: Install script, into a throwaway home
+        run: |
+          export HOME="$RUNNER_TEMP/home"
+          bash install/install.sh
+          test -f "$HOME/.claude/skills/praxinoscope/SKILL.md"
+          test -f "$HOME/.agents/skills/praxinoscope/SKILL.md"
+          bash install/install.sh --uninstall
+          test ! -e "$HOME/.claude/skills/praxinoscope"
+          test ! -e "$HOME/.agents/skills/praxinoscope"
