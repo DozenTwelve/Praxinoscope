@@ -1,0 +1,268 @@
+[
+ {
+  "id": "chest",
+  "kind": "lift",
+  "subject": "a wooden treasure chest with iron bands and a round brass lock, lid closed"
+ },
+ {
+  "id": "robot",
+  "kind": "lift",
+  "subject": "a small round robot standing upright, two short legs apart, two arms held away from the body, a dome head with two round lamp eyes, painted teal with orange joints"
+ },
+ {
+  "id": "chest.r.s",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/chest.glb, view 0/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/chest.glb",
+   "action": null,
+   "view": 0,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "chest.r.sw",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/chest.glb, view 1/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/chest.glb",
+   "action": null,
+   "view": 1,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "chest.r.w",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/chest.glb, view 2/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/chest.glb",
+   "action": null,
+   "view": 2,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "chest.r.nw",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/chest.glb, view 3/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/chest.glb",
+   "action": null,
+   "view": 3,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "chest.r.n",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/chest.glb, view 4/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/chest.glb",
+   "action": null,
+   "view": 4,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "chest.r.ne",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/chest.glb, view 5/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/chest.glb",
+   "action": null,
+   "view": 5,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "chest.r.e",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/chest.glb, view 6/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/chest.glb",
+   "action": null,
+   "view": 6,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "chest.r.se",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/chest.glb, view 7/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/chest.glb",
+   "action": null,
+   "view": 7,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "robot.r.s",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/robot.glb, view 0/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/robot.glb",
+   "action": null,
+   "view": 0,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "robot.r.sw",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/robot.glb, view 1/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/robot.glb",
+   "action": null,
+   "view": 1,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "robot.r.w",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/robot.glb, view 2/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/robot.glb",
+   "action": null,
+   "view": 2,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "robot.r.nw",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/robot.glb, view 3/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/robot.glb",
+   "action": null,
+   "view": 3,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "robot.r.n",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/robot.glb, view 4/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/robot.glb",
+   "action": null,
+   "view": 4,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "robot.r.ne",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/robot.glb, view 5/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/robot.glb",
+   "action": null,
+   "view": 5,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "robot.r.e",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/robot.glb, view 6/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/robot.glb",
+   "action": null,
+   "view": 6,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ },
+ {
+  "id": "robot.r.se",
+  "kind": "lift",
+  "subject": "rendered by Blender from models/robot.glb, view 7/8, camera 30.0 degrees down",
+  "render": {
+   "model": "models/robot.glb",
+   "action": null,
+   "view": 7,
+   "views": 8,
+   "angle": 30.0,
+   "ortho": true,
+   "size": 512,
+   "fps": 12.0,
+   "frame": 0
+  }
+ }
+]

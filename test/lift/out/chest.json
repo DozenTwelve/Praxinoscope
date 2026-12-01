@@ -1,0 +1,16 @@
+{
+ "id": "chest",
+ "kind": "lift",
+ "style": "ef98b0ad",
+ "refs": [],
+ "prompt": "Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save it as out.png in the current directory. A square picture (1:1) made to be turned into a 3D model: ONE object alone, centred, the whole object in view with a margin, on a transparent background. Seen straight from the front, slightly from above. Flat even light from every side: no cast shadows, no dark shading side, no rim light, no glow; every surface shows its own colour. Simple solid shapes, clear silhouette, no thin loose parts. Subject: a wooden treasure chest with iron bands and a round brass lock, lid closed Style: A small cosy game with chunky, toy-like shapes and a few flat colours. No readable text anywhere. Reply with the saved file path and nothing else.",
+ "drawn": "2026-12-01 17:07:29",
+ "seconds": 65,
+ "usage": {
+  "input_tokens": 91454,
+  "cached_input_tokens": 61952,
+  "cache_write_input_tokens": 0,
+  "output_tokens": 504,
+  "reasoning_output_tokens": 0
+ }
+}

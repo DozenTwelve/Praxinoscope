@@ -1,0 +1,25 @@
+{
+ "id": "chest.r.w",
+ "kind": "lift",
+ "style": "ef98b0ad",
+ "refs": [],
+ "render": {
+  "model": "models/chest.glb",
+  "action": null,
+  "view": 2,
+  "views": 8,
+  "angle": 30.0,
+  "ortho": true,
+  "size": 512,
+  "fps": 12.0,
+  "frame": 0
+ },
+ "model_sha1": "40ae1294d17d",
+ "prompt": "rendered by Blender from models/chest.glb, view 2/8, camera 30.0 degrees down",
+ "drawn": "2026-12-01 17:09:30",
+ "seconds": 1.2,
+ "ground": [
+  0.5,
+  0.7533
+ ]
+}
