@@ -91,6 +91,77 @@ def test_bake_bleeds_colour_under_transparency():
     assert not bad, bad[:5]
 
 
+def figure(foot=None, arm=(0, 0), size=512):
+    """A body (head on a torso) with an arm, and optionally a foot sticking out: frames of a walk."""
+    im = Image.new("RGBA", (size, size))
+    d = ImageDraw.Draw(im)
+    d.rectangle((200, 220, 311, 330), fill=(240, 240, 230, 255))  # torso
+    d.ellipse((215, 170, 296, 251), fill=(90, 30, 120, 255))      # head
+    d.rectangle((150 + arm[0], 240 + arm[1], 199 + arm[0], 270 + arm[1]), fill=(250, 140, 60, 255))  # arm
+    if foot:
+        d.rectangle(foot, fill=(40, 20, 50, 255))
+    return im
+
+
+def test_align_finds_scale_and_shift_not_the_box():
+    a = figure()
+    b = prax.warp(figure(foot=(230, 330, 260, 420)), 0.95, 14, -9)  # shrunk, moved, and a foot widens its box
+    s, dx, dy = prax.align(prax.ink(a), prax.ink(b))
+    assert abs(s - 1 / 0.95) < 0.01 and abs(dx + 14 / 0.95) <= 3 and abs(dy - 9 / 0.95) <= 3, (s, dx, dy)
+
+
+def test_pin_keeps_what_moves():
+    base = figure()
+    moved = figure(arm=(0, 60))  # the arm moved; everything is redrawn a shade off
+    jitter = Image.eval(moved.convert("RGB"), lambda v: min(255, v + 6)).convert("RGBA")
+    jitter.putalpha(moved.getchannel("A"))
+    out, share = prax.pin(base, jitter)
+    assert out.getpixel((255, 300)) == base.getpixel((255, 300))     # the torso is frame 0's again
+    assert out.getpixel((175, 315)) == jitter.getpixel((175, 315))   # the arm where it moved to stays
+    assert out.getpixel((175, 255))[3] == 0                          # and is not also where it was
+    assert 0.3 < share < 1, share
+
+
+def test_bake_sequence_keeps_the_body_still():
+    d = project('## kind: c\nbake: {"size": 64, "resample": "box", "alpha": 110}\nA character.\n',
+                [{"id": f"w{i}", "kind": "c", "subject": "x", "seq": "w", "ms": 100} for i in range(3)])
+    os.makedirs(os.path.join(d, "out"))
+    feet = [None, (100, 300, 180, 320), (230, 340, 260, 440)]  # a foot out to the side, then one down
+    for i, foot in enumerate(feet):
+        figure(foot=foot).save(os.path.join(d, "out", f"w{i}.png"))
+    prax.bake(d, {})
+    frames = [Image.open(os.path.join(d, "baked", f"w{i}.png")) for i in range(3)]
+    assert len({f.size for f in frames}) == 1, [f.size for f in frames]
+    white = lambda im: Image.eval(im.convert("RGB"), lambda v: 255 if v > 200 else 0).convert("L").point(lambda v: 255 if v == 255 else 0)
+    torso = lambda im: ImageChops.multiply(white(im), im.getchannel("A")).getbbox()  # visible pixels only: bleed tints the rest
+    assert len({torso(f) for f in frames}) == 1, [torso(f) for f in frames]
+    alone = [prax.bake_one(figure(foot=f), {"size": 64, "resample": "box", "alpha": 110}) for f in feet]
+    assert len({torso(f) for f in alone}) > 1  # baked one by one, the body jumps
+    meta = json.load(open(os.path.join(d, "baked", "w.sheet.json")))
+    assert [f["x"] for f in meta["frames"]] == [0, frames[0].width, 2 * frames[0].width] and meta["frames"][0]["ms"] == 100
+    for ext in (".sheet.png", ".gif", ".onion.png"):
+        assert os.path.exists(os.path.join(d, "baked", "w" + ext))
+
+
+def test_motion_swaps_colours_and_bobs():
+    d = project("## kind: c\nA character.\n", [{"id": "c", "kind": "c", "subject": "x"}])
+    os.makedirs(os.path.join(d, "out"))
+    im = Image.new("RGBA", (20, 40))
+    ImageDraw.Draw(im).rectangle((5, 10, 14, 39), fill=(255, 45, 149, 255))
+    ImageDraw.Draw(im).rectangle((5, 10, 14, 14), fill=(0, 229, 255, 255))
+    im.save(os.path.join(d, "out", "c.png"))
+    prax.motion(d, "c", "c.team2", swap="ff2d95:00e5ff,00e5ff:ff2d95")
+    out = Image.open(os.path.join(d, "baked", "c.team2.sheet.png")).convert("RGBA")
+    assert out.getpixel((8, 30)) == (0, 229, 255, 255) and out.getpixel((8, 12)) == (255, 45, 149, 255)
+    assert out.getpixel((0, 0))[3] == 0
+    prax.motion(d, "c", "c.idle", bob=0.1, frames=4)
+    meta = json.load(open(os.path.join(d, "baked", "c.idle.sheet.json")))
+    sheet = Image.open(os.path.join(d, "baked", "c.idle.sheet.png"))
+    boxes = [sheet.crop((f["x"], 0, f["x"] + f["w"], f["h"])).getchannel("A").getbbox() for f in meta["frames"]]
+    assert len(boxes) == 4 and {b[3] for b in boxes} == {40}, boxes  # the feet stay on the ground
+    assert boxes[2][1] > boxes[0][1]                                  # half way, the top has come down
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

@@ -97,9 +97,13 @@ function thumb(src, label) {
 }
 
 function draw() {
-  const items = shown(), groups = {};
+  const items = shown(), groups = {}, q = $("#q").value.trim().toLowerCase();
   items.forEach(it => (groups[fam(it.id)] ??= []).push(it));
-  $("#grid").innerHTML = Object.entries(groups).map(([g, its]) => `<h2>${esc(g)} · ${its.length}</h2><div class="fam">` +
+  const seqs = (lib.seqs || []).filter(s => filter === "all" && (!q || s.name.toLowerCase().includes(q)));
+  $("#grid").innerHTML = (seqs.length ? `<h2>sequences · ${seqs.length}</h2><div class="fam">` + seqs.map(s =>
+    `<button class="card ${s.gif ? "ok" : "todo"} ${s.name === sel ? "sel" : ""}" data-seq="${esc(s.name)}">${thumb(s.gif, s.name)}
+      <div class="lab"><span class="dot"></span>${esc(s.name)}${s.frames.length ? " · " + s.frames.length : ""}</div></button>`).join("") + `</div>` : "") +
+    Object.entries(groups).map(([g, its]) => `<h2>${esc(g)} · ${its.length}</h2><div class="fam">` +
     its.map(it => `<button class="card ${it.state} ${seen(it) ? "seen" : ""} ${it.id === sel ? "sel" : ""}" data-id="${esc(it.id)}">
       ${thumb(it.png, it.id)}<div class="lab"><span class="dot"></span>${esc(it.name ? it.name + " · " + it.id : it.id)}</div></button>`).join("") +
     `</div>`).join("") || `<p class="meta">Nothing matches.</p>`;
@@ -107,7 +111,22 @@ function draw() {
   $("#title").textContent = `${lib.project} · ${lib.items.length} assets · ${counts("stale")} stale · ${counts("todo")} not drawn`;
 }
 
-$("#grid").onclick = e => { const c = e.target.closest(".card"); if (c) open(c.dataset.id); };
+$("#grid").onclick = e => { const c = e.target.closest(".card"); if (c) c.dataset.seq ? openSeq(c.dataset.seq) : open(c.dataset.id); };
+
+function openSeq(name) {
+  sel = name; const s = lib.seqs.find(x => x.name === name); if (!s) return;
+  document.querySelectorAll(".card").forEach(c => c.classList.toggle("sel", c.dataset.seq === name));
+  const p = $("#panel"); p.hidden = false;
+  const frames = s.frames.map(id => { const it = lib.items.find(x => x.id === id);
+    return `<figure data-go="${esc(id)}">${thumb(it && (it.baked || it.png), id)}<figcaption>${esc(id)}</figcaption></figure>`; }).join("");
+  p.innerHTML = `
+    <div id="big">${s.gif ? `<img src="/${esc(s.gif)}?${lib.t}" alt="${esc(name)} playing" style="image-rendering:pixelated">` : `<span class="meta">not baked yet: run bake</span>`}</div>
+    <div class="row"><b>${esc(name)}</b><span class="meta">${s.frames.length ? s.frames.length + " frames from the manifest" : "made in code (motion)"}</span></div>
+    ${s.onion ? `<h2>what changes against frame 0 (pink)</h2><img src="/${esc(s.onion)}?${lib.t}" alt="frames and their differences" style="max-width:100%;image-rendering:pixelated">` : ""}
+    ${frames ? `<h2>frames</h2><div class="refs">${frames}</div>` : ""}
+    ${s.sheet ? `<p class="meta">sheet: ${esc(s.sheet)} · ${esc(s.sheet.replace(/png$/, "json"))}</p>` : ""}`;
+  p.querySelectorAll("[data-go]").forEach(f => f.onclick = () => open(f.dataset.go));
+}
 
 function open(id) {
   sel = id; const it = lib.items.find(x => x.id === id); if (!it) return;
@@ -138,6 +157,7 @@ function open(id) {
 }
 
 async function act(what) {
+  if (!lib.items.some(x => x.id === sel)) return;  // a sequence takes no verdict
   const reason = ($("#reason") || {}).value || "";
   if (what === "reject" && !reason.trim()) { $("#reason").focus(); $("#reason").placeholder = "say why first"; return; }
   const r = await fetch("/api/verdict", {method:"POST", body:JSON.stringify({id:sel, what, reason})});

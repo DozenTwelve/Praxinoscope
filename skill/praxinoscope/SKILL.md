@@ -85,12 +85,13 @@ Rules from testing:
 - Don't write "solid black" for things that must show in a dark game.
 - Wide subjects get a landscape canvas; for bosses, say "the head is 1/N of the height".
 - Blocked by moderation (`BLOCKED` in the log): drop body parts and self-harm wording, rephrase, add a new entry.
-- Ask whether the model must draw it at all: breathing, recolours and symmetric patterns are better done in code.
+- Ask whether the model must draw it at all: breathing, recolours and symmetric patterns are better done in code (`motion`).
 - The model does not reliably draw seamless tiles (3 of 6 had seams, 2 still after a rule): `check` finds seams, `bake`'s `seamless` fixes them in code.
 - Fix the viewpoint in words: for a top-down game write "like a floor plan, only the top surface visible", or tall things (arcade cabinets, fridges) come out in 3/4 view and mix with the rest.
 - A background that other things stand on (a map, a board, a room) must say where the empty space is and how much ("wide open grass on both sides of the path for towers"); otherwise the model fills every corner (cold-start test: towers had nowhere to stand).
 - Give sizes as ratios ("the body is about 1/3 of the picture's width"), not "small and clear"; things of one kind must share a size, which only shows in a scene.
 - A frame sequence needs visible differences: from above the legs are hidden and "steps with the left leg" gives four identical frames; write "the left shoe tip sticks out past the shoulders".
+- The model redraws every line of every frame, and sometimes the whole figure at another size. `bake` aligns and pins what it can; a frame it reports as "little stays as in frame 0" was redrawn, not moved: look at the onion picture and redraw that frame with "keep" saying again what must not change.
 - A reversed description can be wrong in a way you won't notice (cards test: Codex called the portraits' palette "sallow ochre, grey olive"; the references are far bolder, and the person saw it at once). Before locking, draw 2–3 new subjects and show them next to the references.
 - Adjectives swing: "muted" gave flat portraits, "bold, clashing, saturated" gave splashed paint. Give the degree by pointing at a reference ("as bold as ref2, no bolder") instead of piling up adjectives.
 - Exploring treatments inside a locked style pack does not work: four "treatments" of one portrait came out nearly identical, because the style paragraph and the style references outweigh a line in the subject. To explore, change the style itself (a separate kind or project), not the subject.
@@ -108,6 +109,7 @@ out/<id>.png    the model's picture; out/<id>.json holds its exact prompt, refs,
 log.tsv         one line per call: time, id, ok/FAIL/BLOCKED, seconds, tokens, error tail
 review.tsv      the person's verdicts from serve: time, id, keep/reject/accept, reason
 baked/<id>.png  the picture as the game uses it (bake)
+baked/<seq>.*   a sequence: .sheet.png + .sheet.json (for the engine), .gif and .onion.png (for people)
 _rejected/      rejected pictures, the reason in the name: <id>.<reason>.png
 ```
 
@@ -154,6 +156,8 @@ Start the file with: version, which kind of consistency, where it is seen (displ
 ]
 ```
 
+Frames of one animation share `"seq": "girl.walk"` (frame order is manifest order, frame 0 first; optional `"ms"` per frame, default 125) and one kind. Every frame keeps the same picture (the still, or frame 0).
+
 `from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix. To redraw one: move it to `_rejected/<id>.<reason>.png`, change `subject` or `style.md`, `run`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1` redraws it.
 
 ## Commands
@@ -173,13 +177,16 @@ uv run --with pillow prax.py check PROJECT             # aspect, transparency, e
 uv run --with pillow prax.py sheet PROJECT out.png anchors/a.png / girl girl.cry girl.smile --h 300
 uv run --with pillow prax.py scene PROJECT shot.png --fill bg.room-night --put girl:640:720:600 --say "Her|…"
 uv run --with pillow prax.py bake PROJECT              # game-size pictures per the bake: lines; --only, --force 1
+uv run --with pillow prax.py motion PROJECT girl girl.idle --bob 0.03 --frames 6       # frames made in code
+uv run --with pillow prax.py motion PROJECT girl.walk girl.walk.red --swap ff2d95:c8102e  # recolour, exact hex
 ```
 
 - `run`: one `codex exec` per picture in an empty temp folder (reasoning effort low), references passed as `--image=refN.png`. Drawn pictures are skipped, so it resumes; entries wait for their references. Three failures in a row almost always mean the 5-hour usage limit: with `--wait` it sleeps that many seconds and goes on, so it can run overnight. Blocked pictures are not retried. It does not start while `lint` reports errors. When Codex is cut off, the picture is often already in `~/.codex/generated_images/<thread>/`; the script picks it up.
 - Stale: the prompt the picture would get now differs from the one it got (style pack, `subject`, or a reference's keep/change changed), or a picture it copies (a reference with `keep`) was redrawn since; whatever copies a stale picture is stale too. A style reference (no `keep`) being redrawn does not count. Times come from `out/<id>.json`, so copies and git checkouts don't matter.
 - `serve`: the asset library and the gates in one page. All pictures grouped by family, filterable (unreviewed, stale, not drawn, blocked); click one for the large picture, the baked game-size picture, its references, earlier rejects and the full prompt. "Reject" needs a reason: the picture moves to `_rejected/<id>.<reason>.png` and the next `run` redraws it. "Accept" makes a stale picture current. Every verdict is a line in `review.tsv`. **After a review, read the new lines in `review.tsv`: for each reject, decide whether it is about that picture (change its `subject`) or the whole kind (a rule in `style.md`, version bumped), then `run`.**
 - `sheet`: everything at one height on grey (grey shows through transparency), `/` starts a row; **put the anchor first**. Judge "is this one batch" only from a sheet.
-- `bake`: redoes a picture only when the original is newer. For pixel games, give `scene` the `baked/<id>.png` paths.
+- `bake`: redoes a picture only when the original is newer. For pixel games, give `scene` the `baked/<id>.png` paths. A sequence is baked as one: each frame is aligned to frame 0 by scale and shift (by where the drawing overlaps most, not by its outer box, which a stepping foot moves), parts that barely differ from frame 0 take frame 0's pixels (no redraw jitter), then all frames share one crop box and one scale. It writes `baked/<seq>.sheet.png` (one row) and `.sheet.json` (each frame's rectangle, order, ms, and the anchor: bottom centre of frame 0's drawing, the same point in every frame), a `.gif`, and an `.onion.png` with the frames and, under each, what differs from frame 0 in pink. `serve` plays sequences at the top of the page.
+- `motion`: no Codex. From a still (an id) or a sequence (its name), baked pictures where there are any: `--bob` squashes by that share of the height and back, feet fixed; `--swap` maps exact colours (use it on baked palette pictures). Writes the same `baked/<name>.*` files.
 - `scene`: one frame at game resolution (background covers the frame, sprites or props placed as `id:x:foot-y:height`, optional dialogue box, `--pixel 4` for a nearest-neighbour pixel game). A picture that looks good alone does not count; look at it in the game. The scene is a quick check, not a level to polish.
 
 ## After each batch

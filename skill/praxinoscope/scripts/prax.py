@@ -8,7 +8,8 @@
     uv run --with pillow prax.py sheet PROJECT OUT.png ITEM [ITEM ...] [--h 300] [--bg #808080]
     uv run --with pillow prax.py scene PROJECT OUT.png --size 1280x720 [--fill ITEM] [--put ITEM:x:y:h ...]
                                        [--say "NAME|LINE"] [--pixel N]
-    uv run --with pillow prax.py bake  PROJECT [--only ID,ID] [--force 1]
+    uv run --with pillow prax.py bake  PROJECT [--only ID,ID] [--force 1]   # sequences ("seq" in the manifest) as one
+    uv run --with pillow prax.py motion PROJECT ID|SEQ NAME [--bob 0.05] [--frames 4] [--swap aaaaaa:bbbbbb,...] [--ms 125]
     python3 prax.py describe PROJECT PIC [PIC ...] --ask "Write a style guide …"   # Codex looks, writes, draws nothing
     uv run --with pillow prax.py ref   PROJECT URL NAME [--note "what it is"]     # a reference from the web
     uv run --with pillow prax.py cut   PROJECT IMAGE --grid 6x4 [--box x0,y0,x1,y1] [--inset 0.03] [--name N]
@@ -16,7 +17,8 @@
 
 PROJECT is a folder with style.md (the style pack), assets.json (the manifest) and anchors/; run writes out/<id>.png,
 out/<id>.json (the exact prompt, refs and style version behind the picture) and log.tsv; bake writes baked/<id>.png
-(the picture at the size and palette the game uses, per the kind's bake: line). An ITEM is an asset id, a
+(the picture at the size and palette the game uses, per the kind's bake: line); a sequence also gets
+baked/<seq>.sheet.png, .sheet.json, .gif and .onion.png. An ITEM is an asset id, a
 path inside PROJECT, or "/" to start a new row of a sheet. The skill's SKILL.md says how to write the two files.
 """
 import glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time
@@ -87,6 +89,8 @@ def lint(proj, blocks, assets, specs=None):
                 err.append(f"{aid}: ref '{f}' is neither an id nor a file in the project")
         if len(froms) != len(set(froms)):
             err.append(f"{aid}: the same ref twice")
+        if a.get("seq") and a.get("kind") != assets[seqs(assets)[a["seq"]][0]].get("kind"):
+            err.append(f"{aid}: not the same kind as frame 0 of sequence {a['seq']} (one bake for all its frames)")
         if len(refs) > 1 and not all(r.get("role") for r in refs):
             warn.append(f"{aid}: {len(refs)} refs, not every one says its role")
         for r in refs:
@@ -260,7 +264,7 @@ def status(proj):
     for aid, a in assets.items():
         s = ("BLOCKED" if aid in blocked else "-") if not os.path.exists(out_png(proj, aid)) else \
             f"stale ({old[aid]})" if aid in old else "ok"
-        print(f"{aid}\t{a['kind']}\t{s}")
+        print(f"{aid}\t{a['kind']}\t{s}" + (f"\tseq {a['seq']}" if a.get("seq") else ""))
     err, warn = lint(proj, blocks, assets, specs)
     for e in err + warn:
         print("lint:", e)
@@ -455,16 +459,188 @@ def bake(proj, args):
     _, specs, assets, _ = load(proj)
     only = set(args["only"].split(",")) if args.get("only") else None
     os.makedirs(os.path.join(proj, "baked"), exist_ok=True)
-    n = 0
+    n, groups = 0, seqs(assets)
+    fresh = lambda aid: os.path.exists(os.path.join(proj, "baked", aid + ".png")) and \
+        os.path.getmtime(os.path.join(proj, "baked", aid + ".png")) >= os.path.getmtime(out_png(proj, aid))
     for aid, a in assets.items():
         b, src, dst = specs.get("kind: " + a["kind"], {}).get("bake"), out_png(proj, aid), os.path.join(proj, "baked", aid + ".png")
-        if b is None or not os.path.exists(src) or (only and aid not in only):
+        if a.get("seq") or b is None or not os.path.exists(src) or (only and aid not in only):
             continue
-        if not args.get("force") and os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(src):
+        if not args.get("force") and fresh(aid):
             continue
         bake_one(Image.open(src), b).save(dst)
         n += 1
+    for name, ids in groups.items():  # a sequence is baked as one: one crop box, one scale, aligned to frame 0
+        if only and name not in only and not only & set(ids):
+            continue
+        if not all(os.path.exists(out_png(proj, i)) for i in ids):
+            print(f"{name}\tnot every frame is drawn yet")
+            continue
+        if not args.get("force") and all(map(fresh, ids)) and os.path.exists(os.path.join(proj, "baked", name + ".sheet.json")):
+            continue
+        bake_seq(proj, name, ids, assets, specs.get("kind: " + assets[ids[0]]["kind"], {}).get("bake") or {})
+        n += len(ids)
     print(f"baked {n}")
+
+
+# ---------- frame sequences ----------
+
+def seqs(assets):
+    """Sequence name -> its frame ids in manifest order: the assets that carry "seq": NAME."""
+    out = {}
+    for aid, a in assets.items():
+        if a.get("seq"):
+            out.setdefault(a["seq"], []).append(aid)
+    return out
+
+
+def warp(im, s, dx, dy):
+    """Scale by s about the centre, then shift by (dx, dy) pixels."""
+    from PIL import Image
+    cx, cy = im.width / 2, im.height / 2
+    return im.transform(im.size, Image.AFFINE, (1 / s, 0, cx - (cx + dx) / s, 0, 1 / s, cy - (cy + dy) / s), Image.BICUBIC)
+
+
+def ink(im):
+    """Where the drawing is: alpha, or for an opaque picture how far each pixel is from the corner colour."""
+    from PIL import Image, ImageChops
+    im = im.convert("RGBA")
+    if im.getchannel("A").getextrema()[0] < 255:
+        return im.getchannel("A")
+    rgb = im.convert("RGB")
+    return ImageChops.difference(rgb, Image.new("RGB", im.size, rgb.getpixel((0, 0)))).convert("L")
+
+
+def overlap(a, b):
+    from PIL import ImageChops, ImageStat
+    return ImageStat.Stat(ImageChops.darker(a, b)).sum[0] / (ImageStat.Stat(ImageChops.lighter(a, b)).sum[0] or 1)
+
+
+def align(a, b):
+    """The scale and shift (s, dx, dy) that lay ink b most over ink a (soft intersection over union), searched coarse
+    to fine: scale within ±10%, shift within about 1/8 of the picture. Not by the outer box: a foot that steps out
+    moves the box, not the body."""
+    from PIL import Image
+    s, dx, dy = 1.0, 0, 0
+    for k, step, n, r in ((16, 0.01, 10, 8), (4, 0.004, 3, 4), (2, 0.002, 2, 2)):  # (shrink, scale step, steps, shift)
+        A = a.resize((max(1, a.width // k), max(1, a.height // k)), Image.BOX)
+        B = b.resize(A.size, Image.BOX)
+        _, s, dx, dy = max((overlap(A, warp(B, s + i * step, x, y)), s + i * step, x * k, y * k)
+                           for i in range(-n, n + 1) for x in range(round(dx / k) - r, round(dx / k) + r + 1)
+                           for y in range(round(dy / k) - r, round(dy / k) + r + 1))
+    return round(s, 4), dx, dy
+
+
+def pin(base, im, cells=64, still=32):
+    """Where frame im differs little from frame 0 (base), use frame 0's pixels: Codex redraws every line of every
+    frame, and that jitters in play. Blocks are 1/cells of the long side (finer than one art pixel of pixel art drawn
+    on a 1/48 grid). A block is still when its mean difference is under `still` of 255: after aligning, a redrawn but
+    unmoved part differs by under ~10 (same colours, edges off by part of a pixel), a part that moved by 100 or more.
+    Its 8 neighbours must be still too, so the seam never runs through a moving part. Returns (frame, share pinned)."""
+    from PIL import Image, ImageChops, ImageFilter
+    flat = lambda x: Image.composite(x.convert("RGB"), Image.new("RGB", x.size), x.getchannel("A"))
+    d = ImageChops.lighter(ImageChops.difference(flat(base), flat(im)).convert("L"),
+                           ImageChops.difference(base.getchannel("A"), im.getchannel("A")))
+    c = max(1, max(im.size) // cells)
+    grid = d.resize((max(1, im.width // c), max(1, im.height // c)), Image.BOX)
+    keep = grid.point(lambda v: 255 if v < still else 0).filter(ImageFilter.MinFilter(3))
+    inked = ImageChops.lighter(ink(base), ink(im)).resize(grid.size, Image.BOX).point(lambda v: 255 if v else 0)
+    share = ImageChops.multiply(keep, inked).histogram()[255] / (inked.histogram()[255] or 1)
+    return Image.composite(base, im, keep.resize(im.size, Image.NEAREST)), share
+
+
+def bake_seq(proj, name, ids, assets, b):
+    """Frames -> aligned to frame 0, pinned, cropped to the box of all of them, all scaled alike, then the sheet."""
+    from PIL import Image
+    ims = [Image.open(out_png(proj, i)).convert("RGBA") for i in ids]
+    ims = [im if im.size == ims[0].size else im.resize(ims[0].size, Image.LANCZOS) for im in ims]
+    frames, a0 = [ims[0]], ink(ims[0])
+    for aid, im in zip(ids[1:], ims[1:]):
+        p = align(a0, ink(im))
+        f, share = pin(ims[0], warp(im, *p))
+        frames.append(f)
+        print(f"{aid}\tscale {p[0]} shift {p[1]},{p[2]}\tpinned {share:.0%} of the drawing" +
+              ("\tWARN little stays as in frame 0: redrawn, not moved? see the onion picture" if share < 0.2 else ""))
+    boxes = [ink(f).point(lambda v: 255 if v > b.get("alpha", 128) else 0).getbbox() for f in frames]
+    boxes = [x for x in boxes if x] or [(0, 0, *ims[0].size)]
+    box = (min(x[0] for x in boxes), min(x[1] for x in boxes), max(x[2] for x in boxes), max(x[3] for x in boxes))
+    out = [bake_one(f.crop(box), {**b, "crop": False}) for f in frames]
+    for aid, f in zip(ids, out):
+        f.save(os.path.join(proj, "baked", aid + ".png"))
+    write_seq(proj, name, out, [assets[i].get("ms", 125) for i in ids], ids)
+
+
+def write_seq(proj, name, frames, ms, labels):
+    """Frames of one size -> baked/<name>.sheet.png and .sheet.json (one row; each frame's rectangle, order and ms; the
+    anchor: bottom centre of frame 0's drawing, the same point in every frame), .gif to watch, .onion.png to see what
+    changes: the frames, and under each one in pink where it differs from frame 0."""
+    from PIL import Image, ImageChops
+    W, H = frames[0].size
+    base = os.path.join(proj, "baked", name)
+    os.makedirs(os.path.dirname(base), exist_ok=True)
+    sheet = Image.new("RGBA", (W * len(frames), H))
+    for i, f in enumerate(frames):
+        sheet.paste(f, (i * W, 0))
+    sheet.save(base + ".sheet.png")
+    a = ink(frames[0]).getbbox() or (0, 0, W, H)
+    json.dump({"image": os.path.basename(base) + ".sheet.png", "size": [sheet.width, H], "anchor": [(a[0] + a[2]) // 2, a[3]],
+               "frames": [{"id": l, "x": i * W, "y": 0, "w": W, "h": H, "ms": m} for i, (l, m) in enumerate(zip(labels, ms))]},
+              open(base + ".sheet.json", "w"), indent=1)
+    k = max(1, 256 // H)  # watch small sprites enlarged, pixel for pixel
+    big = lambda im: im.resize((W * k, H * k), Image.NEAREST if k > 1 else Image.LANCZOS)
+    on_grey = lambda im: Image.alpha_composite(Image.new("RGBA", im.size, (128, 128, 128, 255)), im).convert("RGB")
+    views = [on_grey(big(f)) for f in frames]
+    views[0].save(base + ".gif", save_all=True, append_images=views[1:], duration=ms, loop=0)
+    onion = Image.new("RGB", (W * k * len(frames), H * k * 2), (36, 36, 40))
+    for i, f in enumerate(frames):
+        d = ImageChops.lighter(ImageChops.difference(f.convert("RGB"), frames[0].convert("RGB")).convert("L"),
+                               ImageChops.difference(f.getchannel("A"), frames[0].getchannel("A")))
+        moved = big(d.point(lambda v: 255 if v > 32 else 0))
+        dim = Image.blend(views[i], Image.new("RGB", views[i].size, (128, 128, 128)), 0.6)
+        onion.paste(views[i], (i * W * k, 0))
+        onion.paste(Image.composite(Image.new("RGB", dim.size, (255, 45, 149)), dim, moved), (i * W * k, H * k))
+    onion.save(base + ".onion.png")
+
+
+def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=125):
+    """Frames made in code, no Codex, from a still (an asset id) or a sequence (its name), its baked pictures where
+    there are any: bob squashes the drawing by that share of its height and back over `frames` frames, feet fixed;
+    swap recolours exactly, "ff2d95:00e5ff,ffffff:202020" (for baked, palette pictures). Written as baked/<name>.*"""
+    import math
+    from PIL import Image, ImageChops
+    _, _, assets, _ = load(proj)
+    ids = seqs(assets).get(src, [src])
+    pick = lambda i: os.path.join(proj, "baked", i + ".png") if os.path.exists(os.path.join(proj, "baked", i + ".png")) \
+        else resolve(proj, assets, i)
+    ims = [Image.open(pick(i)).convert("RGBA") for i in ids]
+    if bob:
+        im, W, H = ims[0], ims[0].width, ims[0].height
+        hard = not any(im.getchannel("A").histogram()[1:255])  # pixel art: keep the pixels square
+        pad = math.ceil(W * bob / 4) + 1
+        x0, _, x1, foot = ink(im).getbbox() or (0, 0, W, H)
+        ims = []
+        for f in range(frames):
+            t = (1 - math.cos(2 * math.pi * f / frames)) / 2
+            sx, sy = 1 + bob * t / 2, 1 - bob * t
+            s = im.resize((max(1, round(W * sx)), max(1, round(H * sy))), Image.NEAREST if hard else Image.LANCZOS)
+            c = Image.new("RGBA", (W + 2 * pad, H))
+            c.paste(s, (round(pad + (x0 + x1) / 2 * (1 - sx)), round(foot * (1 - sy))))  # bottom centre stays put
+            ims.append(c)
+    if swap:
+        pairs = [p.split(":") for p in swap.lower().replace("#", "").split(",")]
+        rgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+        for n, im in enumerate(ims):
+            far = lambda d: ImageChops.lighter(ImageChops.lighter(*d.split()[:2]), d.split()[2])  # largest channel difference
+            masks = [far(ImageChops.difference(im.convert("RGB"), Image.new("RGB", im.size, rgb(a))))
+                     .point(lambda v: 255 if v == 0 else 0) for a, _ in pairs]  # all masks first, so a<->b swaps work
+            masks = [ImageChops.multiply(m, im.getchannel("A").point(lambda v: 255 if v else 0)) for m in masks]
+            out = im.copy()
+            for m, (_, b) in zip(masks, pairs):
+                out.paste(rgb(b) + (255,), mask=m)
+            out.putalpha(im.getchannel("A"))
+            ims[n] = out
+    write_seq(proj, name, ims, [ms] * len(ims), [f"{name}.{i}" for i in range(len(ims))])
+    print(f"baked/{name}.sheet.png\t{len(ims)} frames")
 
 
 # ---------- serve: the asset library, and where a person says yes / no ----------
@@ -492,7 +668,12 @@ def library(proj):
                                                         and f.endswith(".png") and f[len(aid) + 1:].count(".") == 1],
             "review": [r for r in review if len(r) > 2 and r[1] == aid]})
     err, warn = lint(proj, blocks, assets, specs)
-    return {"project": os.path.basename(os.path.abspath(proj)), "style": version, "items": items, "lint": err + warn}
+    made = {f[:-11] for f in os.listdir(os.path.join(proj, "baked")) if f.endswith(".sheet.json")} \
+        if os.path.isdir(os.path.join(proj, "baked")) else set()
+    groups = seqs(assets)
+    sq = [{"name": n, "frames": groups.get(n, []), **({k: f"baked/{n}.{k}{e}" for k, e in (("gif", ""), ("onion", ".png"), ("sheet", ".png"))} if n in made else {})}
+          for n in list(groups) + sorted(made - set(groups))]  # sequences from the manifest, then those made by motion
+    return {"project": os.path.basename(os.path.abspath(proj)), "style": version, "items": items, "seqs": sq, "lint": err + warn}
 
 
 def verdict(proj, aid, what, reason=""):
@@ -650,6 +831,9 @@ if __name__ == "__main__":
         scene(proj, pos[2], opts.get("size", "1280x720"), opts.get("fill"), puts, opts.get("say"), int(opts.get("pixel", 1)))
     elif cmd == "bake":
         bake(proj, opts)
+    elif cmd == "motion":
+        motion(proj, pos[2], pos[3], float(opts.get("bob", 0)), int(opts.get("frames", 4)), opts.get("swap", ""),
+               int(opts.get("ms", 125)))
     elif cmd == "describe":
         describe(proj, pos[2:], opts["ask"], opts.get("effort", "medium"))
     elif cmd == "ref":
