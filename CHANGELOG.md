@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `showcase/reddit.py` builds the Reddit gallery: one 1920×1080 card per game in one layout (concept, base assets, batch, in game), an intro card and a review-loop card, rebuilt from the project folders with Pillow. Two new games were drawn with the skill for it as a fresh test: a survivors-like's monsters (29 pictures) and a platformer's environment (27).
+- `references/flows.md`: an exploration gives a wide scene or an edge-to-edge tile its own probe kind; under "the subject alone" a tile came out as a block lying on paper.
 - MIT license (`LICENSE`; `license: MIT` in `SKILL.md` and the plugin and marketplace manifests). Community files for GitHub's checklist: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), `SECURITY.md`, `ACCESSIBILITY.md`, issue forms (bug, art result, feature request) and a pull request template.
 - README: a banner drawn by Codex through the skill (`showcase/img/banner.webp`, an engraving of the praxinoscope whose strip goes from sketch to finished sprite; the title is set in code), a row of badges, and `showcase/img/social-preview.png` (1280×640) for the repository's social preview. `showcase/build.py` keeps both, like the `serve` screenshot.
 - `serve` answers only its own page: every request needs a loopback Host (`127.0.0.1`, `localhost` or `[::1]`, any port, so `ssh -L` and `--port 0` work), and a verdict also needs that same Origin and `Content-Type: application/json`, so another web page can no longer file verdicts into `review.tsv` or read the library (DNS rebinding). A refused request says which address to open. `--port 0` prints the port it got.

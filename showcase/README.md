@@ -1,6 +1,6 @@
 # More pictures
 
-These pictures go with the steps in the [main README](../README.md). [`build.py`](build.py) rebuilds all of them except the review-page screenshot: `uv run --with pillow showcase/build.py`.
+These pictures go with the steps in the [main README](../README.md). [`build.py`](build.py) rebuilds all of them except the review-page screenshot: `uv run --with pillow showcase/build.py`. [`reddit.py`](reddit.py) builds the Reddit gallery cards from the same folders (output is not committed).
 
 ## Explore and narrow
 
