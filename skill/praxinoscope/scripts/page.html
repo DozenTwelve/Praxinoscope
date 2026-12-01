@@ -48,6 +48,8 @@
   details { margin-top:10px; } summary { cursor:pointer; color:var(--dim); }
   pre { white-space:pre-wrap; font-size:12px; color:#c8c8cc; background:var(--bg); padding:8px; border-radius:6px; }
   .why { color:var(--stale); }
+  .mx { border-collapse:collapse; } .mx th { font-size:12px; color:var(--dim); font-weight:500; padding:4px 8px; text-align:left; }
+  .mx td { padding:0 4px 4px 0; vertical-align:top; }
   kbd { border:1px solid var(--line); border-radius:3px; padding:0 4px; font-size:11px; }
 </style>
 </head>
@@ -55,6 +57,7 @@
 <header>
   <h1 id="title">Praxinoscope</h1>
   <div class="seg" id="filter"></div>
+  <div class="seg" id="view" hidden></div>
   <input type="search" id="q" placeholder="find id or subject">
   <div class="seg" id="bgs"></div>
   <label class="meta"><input type="checkbox" id="pix"> pixels</label>
@@ -68,7 +71,7 @@
 <script>
 const F = [["all","all"],["unseen","unreviewed"],["stale","stale"],["todo","not drawn"],["blocked","blocked"]];
 const BG = [["#808080","grey"],["#000","black"],["#fff","white"]];
-let lib = {items:[]}, filter = "all", sel = null;
+let lib = {items:[]}, filter = "all", sel = null, view = "matrix";
 const $ = s => document.querySelector(s), esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const seen = it => it.drawn && it.review.some(r => r[0] >= it.drawn.slice(5));
 const fam = id => id.split(".")[0];
@@ -83,6 +86,7 @@ seg($("#bgs"), BG, () => bg, v => { bg = v; localStorage.praxBg = v; document.do
 document.documentElement.style.setProperty("--well", bg);
 $("#pix").checked = localStorage.praxPix === "1"; document.body.classList.toggle("pix", $("#pix").checked);
 $("#pix").onchange = e => { localStorage.praxPix = e.target.checked ? "1" : ""; document.body.classList.toggle("pix", e.target.checked); };
+seg($("#view"), [["matrix","looks × subjects"],["fam","by family"]], () => view, v => { view = v; draw(); });
 $("#q").oninput = draw;
 
 function shown() {
@@ -96,17 +100,27 @@ function thumb(src, label) {
   return `<div class="well">${src ? `<img loading="lazy" src="/${esc(src)}?${lib.t}" alt="${esc(label)}">` : `<span class="none">not drawn</span>`}</div>`;
 }
 
+const card = it => `<button class="card ${it.state} ${seen(it) ? "seen" : ""} ${it.id === sel ? "sel" : ""}" data-id="${esc(it.id)}">
+      ${thumb(it.png, it.id)}<div class="lab"><span class="dot"></span>${esc(it.name ? it.name + " · " + it.id : it.id)}</div></button>`;
+
+function matrix(items) {  // exploration: a row per look, a column per subject; an empty cell keeps the grid in place
+  const rows = [...new Set(items.map(it => it.look))], cols = [...new Set(items.map(it => it.id.slice(it.look.length + 1)))];
+  return `<h2>looks × subjects · ${items.length}</h2><table class="mx"><tr><th></th>${cols.map(c => `<th>${esc(c)}</th>`).join("")}</tr>` +
+    rows.map(r => `<tr><th>${esc(r)}</th>` + cols.map(c => { const it = items.find(x => x.id === r + "." + c);
+      return `<td>${it ? card(it) : ""}</td>`; }).join("") + `</tr>`).join("") + `</table>`;
+}
+
 function draw() {
-  const items = shown(), groups = {}, q = $("#q").value.trim().toLowerCase();
+  let items = shown(), groups = {}, q = $("#q").value.trim().toLowerCase();
+  const mx = view === "matrix" && lib.items.some(it => it.look) ? matrix(items.filter(it => it.look)) : "";
+  if (mx) items = items.filter(it => !it.look);
   items.forEach(it => (groups[fam(it.id)] ??= []).push(it));
   const seqs = (lib.seqs || []).filter(s => filter === "all" && (!q || s.name.toLowerCase().includes(q)));
   $("#grid").innerHTML = (seqs.length ? `<h2>sequences · ${seqs.length}</h2><div class="fam">` + seqs.map(s =>
     `<button class="card ${s.gif ? "ok" : "todo"} ${s.name === sel ? "sel" : ""}" data-seq="${esc(s.name)}">${thumb(s.gif, s.name)}
       <div class="lab"><span class="dot"></span>${esc(s.name)}${s.frames.length ? " · " + s.frames.length : ""}</div></button>`).join("") + `</div>` : "") +
-    Object.entries(groups).map(([g, its]) => `<h2>${esc(g)} · ${its.length}</h2><div class="fam">` +
-    its.map(it => `<button class="card ${it.state} ${seen(it) ? "seen" : ""} ${it.id === sel ? "sel" : ""}" data-id="${esc(it.id)}">
-      ${thumb(it.png, it.id)}<div class="lab"><span class="dot"></span>${esc(it.name ? it.name + " · " + it.id : it.id)}</div></button>`).join("") +
-    `</div>`).join("") || `<p class="meta">Nothing matches.</p>`;
+    mx + Object.entries(groups).map(([g, its]) => `<h2>${esc(g)} · ${its.length}</h2><div class="fam">` +
+    its.map(card).join("") + `</div>`).join("") || `<p class="meta">Nothing matches.</p>`;
   const counts = s => lib.items.filter(it => it.state === s).length;
   $("#title").textContent = `${lib.project} · ${lib.items.length} assets · ${counts("stale")} stale · ${counts("todo")} not drawn`;
 }
@@ -179,6 +193,7 @@ document.addEventListener("keydown", e => {
 
 async function load() {
   lib = await (await fetch("/api/library")).json(); lib.t = Date.now();
+  $("#view").hidden = !lib.items.some(it => it.look);
   $("#lint").textContent = lib.lint.length ? "manifest: " + lib.lint.join("; ") : "";
   draw();
 }

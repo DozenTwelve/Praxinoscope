@@ -239,6 +239,79 @@ def test_export_packs_pages_extrudes_and_reads_back():
     assert not any("w0" in json.load(open(p))["frames"] for p in glob.glob(os.path.join(d, "export", "atlas*.json")))
 
 
+def explored():
+    """An exploration: 3 looks x 2 subjects, every picture a flat colour of its own, as if drawn."""
+    d = project('## style\nA game.\n\n## kind: probe\nspec: {"ar": "1:1"}\nOne square picture.\n\n'
+                '## look: ink\nBlack ink lines.\n\n## look: pix\nPixel art.\n\n## look: wash\nWatercolour.\n', [])
+    prax.explore(d, ["hero=a girl with a lamp", "coin=an old coin"], "probe")
+    blocks, _, assets, _ = prax.load(d)
+    os.makedirs(os.path.join(d, "out"))
+    for i, aid in enumerate(assets):
+        Image.new("RGB", (64, 64), (30 * i, 200 - 30 * i, 90)).save(os.path.join(d, "out", aid + ".png"))
+        json.dump({"prompt": prax.prompt(blocks, assets[aid]), "drawn": "2026-12-01 10:00:00"}, open(os.path.join(d, "out", aid + ".json"), "w"))
+    return d
+
+
+def test_explore_writes_looks_times_subjects():
+    d = explored()
+    blocks, _, assets, _ = prax.load(d)
+    assert list(assets) == ["ink.hero", "ink.coin", "pix.hero", "pix.coin", "wash.hero", "wash.coin"], list(assets)
+    assert assets["pix.coin"] == {"id": "pix.coin", "kind": "probe", "look": "pix", "subject": "an old coin"}
+    p = prax.prompt(blocks, assets["pix.coin"])
+    assert "Subject: an old coin Art style: Pixel art. Style: A game." in p and p.count("Pixel art") == 1, p
+    assert "Black ink" not in p
+    prax.explore(d)  # again, no subjects given: the ones already there; nothing new
+    assert len(json.load(open(os.path.join(d, "assets.json")))) == 6
+    open(os.path.join(d, "style.md"), "a").write("\n## look: neon\nNeon glow.\n")
+    prax.explore(d)  # a new look gets its row
+    assert [a["id"] for a in json.load(open(os.path.join(d, "assets.json")))][-2:] == ["neon.hero", "neon.coin"]
+    blocks, specs, assets, _ = prax.load(d)
+    assert prax.lint(d, blocks, assets, specs) == ([], [])
+    assets["pix.coin"]["look"] = "gone"
+    assert "no '## look: gone'" in " ".join(prax.lint(d, blocks, assets, specs)[0])
+
+
+def test_editing_one_look_stales_only_its_row():
+    d = explored()
+    blocks, _, assets, _ = prax.load(d)
+    assert prax.stale(d, blocks, assets) == {}
+    style = open(os.path.join(d, "style.md")).read().replace("Pixel art.", "Pixel art, 16 colours.")
+    open(os.path.join(d, "style.md"), "w").write(style)
+    blocks, _, assets, _ = prax.load(d)
+    assert set(prax.stale(d, blocks, assets)) == {"pix.hero", "pix.coin"}
+
+
+def test_matrix_keeps_its_place_when_cells_are_missing():
+    d = explored()
+    os.remove(os.path.join(d, "out", "ink.coin.png"))  # not drawn
+    os.remove(os.path.join(d, "out", "pix.hero.png"))
+    open(os.path.join(d, "log.tsv"), "w").write("12-01 10:00:00\tpix.hero\tBLOCKED\t9s\t{}\t\n")
+    out = os.path.join(d, "m.png")
+    prax.matrix(d, out, h=64, pad=10)
+    m = Image.open(out).convert("RGB")
+    _, _, assets, _ = prax.load(d)
+    left = m.width - 2 * (64 + 10)  # two columns of 64 + pad on the right; labels on the left
+    top = m.height - 3 * (64 + 10)
+    for i, aid in enumerate(assets):
+        r, c = divmod(i, 2)
+        px = m.getpixel((left + c * 74 + 50, top + r * 74 + 50))  # away from any "not drawn" text
+        want = (52, 52, 58) if aid in ("ink.coin", "pix.hero") else (30 * i, 200 - 30 * i, 90)
+        assert px == want, (aid, px, want)
+
+
+def test_narrow_makes_a_pack_that_loads_and_lints():
+    d = explored()
+    dest = os.path.join(d, "pack")
+    prax.narrow(d, ["pix", "wash"], dest)
+    blocks, specs, assets, _ = prax.load(dest)
+    assert blocks["style"] == "A game. Pixel art. Watercolour.", blocks["style"]
+    assert specs["kind: probe"] == {"ar": "1:1"} and not any(n.startswith("look: ") for n in blocks)
+    assert sorted(os.listdir(os.path.join(dest, "anchors"))) == ["pix.coin.png", "pix.hero.png", "wash.coin.png", "wash.hero.png"]
+    assert [r["from"] for r in assets["hero"]["refs"]] == ["anchors/pix.coin.png", "anchors/wash.coin.png"]  # unlike its subject
+    assert prax.lint(dest, blocks, assets, specs) == ([], [])
+    assert len(prax.load(d)[2]) == 6  # the exploration is untouched
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

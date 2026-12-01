@@ -15,6 +15,9 @@
     uv run --with pillow prax.py ref   PROJECT URL NAME [--note "what it is"]     # a reference from the web
     uv run --with pillow prax.py cut   PROJECT IMAGE --grid 6x4 [--box x0,y0,x1,y1] [--inset 0.03] [--name N]
     python3 prax.py serve PROJECT [--port 8765]     # the asset library in a browser; keep / reject / accept
+    python3 prax.py explore PROJECT [--kind K] [--subject NAME="what it is" ...]   # every "## look: X" x subject
+    uv run --with pillow prax.py matrix PROJECT OUT.png [--h 240]   # rows: looks, columns: subjects, gaps shown
+    python3 prax.py narrow PROJECT LOOK[,LOOK] NEWDIR               # a chosen look -> a new style pack's start
 
 PROJECT is a folder with style.md (the style pack), assets.json (the manifest) and anchors/; run writes out/<id>.png,
 out/<id>.json (the exact prompt, refs and style version behind the picture) and log.tsv; bake writes baked/<id>.png
@@ -71,7 +74,8 @@ def prompt(blocks, a):
         else:
             what += ": " + STYLE_REF + "."
         lines.append(what)
-    return " ".join(x for x in [GEN + kind, "Subject: " + a["subject"], "Style: " + blocks.get("style", ""),
+    subject = a["subject"] + (" Art style: " + blocks.get("look: " + a["look"], "") if a.get("look") else "")
+    return " ".join(x for x in [GEN + kind, "Subject: " + subject, "Style: " + blocks.get("style", ""),
                                 " ".join(lines)] if x.strip()) + TAIL
 
 
@@ -83,6 +87,8 @@ def lint(proj, blocks, assets, specs=None):
             err.append(f"{aid}: no subject")
         if "kind: " + a.get("kind", "") not in blocks:
             err.append(f"{aid}: style.md has no '## kind: {a.get('kind')}'")
+        if a.get("look") and "look: " + a["look"] not in blocks:
+            err.append(f"{aid}: style.md has no '## look: {a['look']}'")
         refs = a.get("refs", [])
         froms = [r.get("from") for r in refs]
         for f in froms:
@@ -794,7 +800,7 @@ def library(proj):
         rec = json.load(open(side)) if os.path.exists(side) else {}
         drawn = os.path.exists(out_png(proj, aid))
         items.append({
-            "id": aid, "kind": a["kind"], "subject": a.get("subject", ""), "name": a.get("name"),
+            "id": aid, "kind": a["kind"], "subject": a.get("subject", ""), "name": a.get("name"), "look": a.get("look"),
             "refs": a.get("refs", []), "png": f"out/{aid}.png" if drawn else None,
             "baked": f"baked/{aid}.png" if os.path.exists(os.path.join(proj, "baked", aid + ".png")) else None,
             "state": "blocked" if aid in blocked and not drawn else "stale" if aid in old else "ok" if drawn else "todo",
@@ -938,13 +944,139 @@ def cut(proj, src, grid, box=None, name=None, inset=0.0):
     print(f"{rows * cols} pictures in refs/{name}-r*c*.png ({round(cw)}x{round(ch)} each)")
 
 
+# ---------- explore: one set of subjects in many looks, the matrix, narrowing to a style pack ----------
+
+def looks(blocks):
+    """The "## look: NAME" sections of style.md, in file order."""
+    return [n[len("look: "):] for n in blocks if n.startswith("look: ")]
+
+
+def explore(proj, subjects=(), kind=None):
+    """Write the exploration into the manifest: an entry <look>.<subject> with "look": <look> for every "## look:" in
+    style.md and every subject. The look's paragraph is not copied into the entry: prompt() adds it after the subject,
+    so editing one look makes only its row stale. subjects are NAME=text; with none, the subjects already in the
+    matrix (a new look gets its row). An existing entry only has its subject text and look brought up to date."""
+    blocks, _, assets, _ = load(proj)
+    lks, old = looks(blocks), [a for a in assets.values() if a.get("look")]
+    if not lks:
+        sys.exit("explore: style.md has no '## look: NAME' sections")
+    subs = dict(s.split("=", 1) for s in subjects) or {a["id"][len(a["look"]) + 1:]: a["subject"] for a in old}
+    kind = kind or next((a["kind"] for a in old), None)
+    if not subs or not kind or "kind: " + kind not in blocks:
+        sys.exit("explore: give --kind K (a '## kind: K' in style.md) and --subject NAME=\"text\" for each subject")
+    bad = [n for n in lks + list(subs) if not re.fullmatch(r"[\w-]+", n)]
+    assert not bad, f"look and subject names: letters, digits, _ and - only (they make the ids): {bad}"
+    path = os.path.join(proj, "assets.json")
+    entries = json.load(open(path))
+    byid, added, changed = {a["id"]: a for a in entries}, 0, 0
+    for lk in lks:
+        for name, text in subs.items():
+            a = byid.get(f"{lk}.{name}")
+            if a is None:
+                entries.append({"id": f"{lk}.{name}", "kind": kind, "look": lk, "subject": text})
+                added += 1
+            elif (a.get("subject"), a.get("look")) != (text, lk):
+                a.update(subject=text, look=lk)
+                changed += 1
+    json.dump(entries, open(path, "w"), ensure_ascii=False, indent=1)
+    print(f"{len(lks)} looks x {len(subs)} subjects: {added} added, {changed} changed")
+
+
+def matrix(proj, out, h=240, pad=10):
+    """The exploration as one picture: a row per look (style.md order), a column per subject, look names on the left,
+    subject names on top. A cell with no picture says why (not drawn, BLOCKED, no entry) so nothing after it shifts.
+    Not sheet: sheet skips missing pictures and wraps long rows, and a grid must do neither."""
+    from PIL import Image, ImageDraw
+    blocks, _, assets, _ = load(proj)
+    rows = [lk for lk in looks(blocks) if any(a.get("look") == lk for a in assets.values())]
+    cols = list(dict.fromkeys(aid[len(a["look"]) + 1:] for aid, a in assets.items() if a.get("look") in rows))
+    if not rows:
+        sys.exit("matrix: no entries with a look in the manifest; run explore first")
+    blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
+    pics = {}
+    for lk in rows:
+        for c in cols:
+            if os.path.exists(out_png(proj, f"{lk}.{c}")):
+                im = Image.open(out_png(proj, f"{lk}.{c}")).convert("RGBA")
+                pics[lk, c] = im.resize((max(1, round(im.width * h / im.height)), h), Image.NEAREST if im.height <= h else Image.LANCZOS)
+    widths = [max([pics[lk, c].width for lk in rows if (lk, c) in pics] or [h]) for c in cols]
+    fs = max(14, h // 12)
+    f, measure = font(fs), ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    left, top = 2 * pad + max(measure.textlength(lk, font=f) for lk in rows), fs + 2 * pad
+    canvas = Image.new("RGB", (round(left) + sum(w + pad for w in widths), top + len(rows) * (h + pad)), (36, 36, 40))
+    d, x = ImageDraw.Draw(canvas), round(left)
+    for c, w in zip(cols, widths):
+        d.text((x, pad), c, fill=(225, 225, 225), font=f)
+        x += w + pad
+    for r, lk in enumerate(rows):
+        y, x = top + r * (h + pad), round(left)
+        d.text((pad, y + (h - fs) // 2), lk, fill=(225, 225, 225), font=f)
+        for c, w in zip(cols, widths):
+            aid = f"{lk}.{c}"
+            if (lk, c) in pics:
+                im = pics[lk, c]
+                at = (x + (w - im.width) // 2, y)
+                canvas.paste(Image.new("RGB", im.size, "#808080"), at)  # the grey shows where it is transparent
+                canvas.paste(im, at, im)
+            else:
+                d.rectangle((x, y, x + w - 1, y + h - 1), fill=(52, 52, 58))
+                why = "no entry" if aid not in assets else "BLOCKED" if aid in blocked else "not drawn"
+                d.text((x + pad, y + (h - fs) // 2), why, fill=(217, 83, 79) if why == "BLOCKED" else (150, 150, 158), font=f)
+            x += w + pad
+    canvas.save(out)
+    print(f"{out}\t{len(rows)} looks x {len(cols)} subjects, {len(rows) * len(cols) - len(pics)} without a picture")
+
+
+def narrow(proj, picks, dest):
+    """The look(s) the person picked -> the start of a style pack in a new folder; the exploration stays as it is.
+    dest/style.md: "## style" is the exploration's style paragraph plus each picked look's paragraph, the other
+    sections (kinds, setting) are copied. The picked rows' pictures go to dest/anchors/<look>.<subject>.png. The
+    manifest redraws the row's subjects with the new pack, each with another subject's anchor as a style reference
+    (unlike its subject, so no content leaks), to set beside the anchors at the style gate."""
+    blocks, _, assets, version = load(proj)
+    missing = [lk for lk in picks if "look: " + lk not in blocks]
+    if missing:
+        sys.exit(f"narrow: style.md has no look {', '.join(missing)}; looks: {', '.join(looks(blocks))}")
+    if os.path.exists(os.path.join(dest, "style.md")):
+        sys.exit(f"narrow: {dest}/style.md exists; give a new folder")
+    os.makedirs(os.path.join(dest, "anchors"), exist_ok=True)
+    row = {lk: [aid for aid, a in assets.items() if a.get("look") == lk and os.path.exists(out_png(proj, aid))] for lk in picks}
+    for aid in sum(row.values(), []):
+        shutil.copy(out_png(proj, aid), os.path.join(dest, "anchors", aid + ".png"))
+    raw = open(os.path.join(proj, "style.md")).read()
+    rest = [f"## {n.strip()}\n{b.strip()}\n" for n, b in re.findall(r"^## (.+?)\n(.*?)(?=^## |\Z)", raw, re.S | re.M)
+            if n.strip() != "style" and not n.startswith("look: ")]
+    style = " ".join([blocks.get("style", "")] + [blocks["look: " + lk] for lk in picks]).strip()
+    with open(os.path.join(dest, "style.md"), "w") as f:
+        f.write(f"# Style pack (narrowed from an exploration)\n\nVersion 1. From {os.path.abspath(proj)}, look "
+                f"{' + '.join(picks)} (exploration style.md {version}). Same hand: anchors/ are style references.\n"
+                "To do before the style gate: " + ("cut the looks' paragraphs in ## style into one (what to take from "
+                "each); " if len(picks) > 1 else "") + "write the display size; turn the copied exploration kind(s) "
+                "into the game's kinds.\n\n## style\n" + style + "\n\n" + "\n".join(rest))
+    subs = {}  # subject -> (kind, text), from the picked rows
+    for lk in picks:
+        for aid in row[lk]:
+            subs.setdefault(aid[len(lk) + 1:], (assets[aid]["kind"], assets[aid]["subject"]))
+    entries = []
+    for name, (kind, text) in subs.items():
+        refs = []
+        for lk in picks:
+            me = f"{lk}.{name}"
+            nxt = row[lk][(row[lk].index(me) + 1) % len(row[lk])] if me in row[lk] else (row[lk] or [me])[0]
+            if nxt != me:  # the next subject's picture in this row
+                refs.append({"from": f"anchors/{nxt}.png", "role": f"style anchor, look {lk}"})
+        entries.append({"id": name, "kind": kind, "subject": text, **({"refs": refs} if refs else {})})
+    json.dump(entries, open(os.path.join(dest, "assets.json"), "w"), ensure_ascii=False, indent=1)
+    print(f"{dest}/style.md, {len(entries)} check entries in assets.json, {len(sum(row.values(), []))} anchors")
+
+
 if __name__ == "__main__":
     argv, opts, pos, puts = sys.argv[1:], {}, [], []
     i = 0
     while i < len(argv):
         if argv[i].startswith("--"):
             key, val = argv[i][2:], argv[i + 1]
-            puts.append(val) if key == "put" else opts.__setitem__(key, val)
+            puts.append(val) if key in ("put", "subject") else opts.__setitem__(key, val)
             i += 2
         else:
             pos.append(argv[i]); i += 1
@@ -978,6 +1110,12 @@ if __name__ == "__main__":
         ref(proj, pos[2], pos[3], opts.get("note", ""))
     elif cmd == "cut":
         cut(proj, pos[2], opts["grid"], opts.get("box"), opts.get("name"), float(opts.get("inset", 0)))
+    elif cmd == "explore":
+        explore(proj, puts, opts.get("kind"))
+    elif cmd == "matrix":
+        matrix(proj, pos[2], int(opts.get("h", 240)))
+    elif cmd == "narrow":
+        narrow(proj, pos[2].split(","), pos[3])
     elif cmd == "serve":
         serve(proj, int(opts.get("port", 8765)))
     else:

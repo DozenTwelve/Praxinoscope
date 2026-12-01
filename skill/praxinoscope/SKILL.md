@@ -51,7 +51,14 @@ Between gates the agent runs on its own: draw, `check`, compare against the styl
 
 ## Three flows
 
-**Explore** (they don't know what they want): ask the genre, games they like, what matters most on screen, the display size. Draw the same 3–4 subjects (hero, a monster, a place, a prop) in 6–8 very different styles; one row per style in a comparison sheet. Once they pick one or two, vary within that direction for another round. Iterate on the chosen picture with "change one thing". Write the result as a style pack, then stress-test it with 5–10 things of different kinds (people, monsters, props, backgrounds, icons) at display size.
+**Explore** (they don't know what they want): ask the genre, games they like, what matters most on screen, the display size. Then:
+
+1. In an exploration project, write `## style` (the game, its world, "no readable text"; nothing about the look), one `## kind:` for the test pictures (format and "the subject alone"), and 6–8 very different looks as `## look: NAME` sections, one paragraph each (medium, line, palette, era).
+2. `prax explore PROJECT --kind probe --subject hero="…" --subject monster="…" …` writes `<look>.<subject>` for every look × subject (3–4 subjects: hero, a monster, a place, a prop). The look's paragraph is added to the prompt after the subject, never copied into the manifest, so editing one look makes only its row stale. A new `## look:` later: `prax explore PROJECT` adds its row.
+3. `run`, then `prax matrix PROJECT matrix.png`: a row per look, a column per subject, names on the edges; a missing or blocked picture is an empty cell that says so. `serve` shows the same grid. This is gate 2: the person picks one or two rows, or a mix ("A's line with B's colour").
+4. A second round inside the chosen direction is more looks, not new subjects: write variations as new `## look:` sections (thinner line, fewer colours, more exaggerated) and `explore` again. Varying a "treatment" in the subject does nothing (see the rule on treatments inside a locked style pack below); change the look itself.
+5. `prax narrow PROJECT LOOK[,LOOK] NEWDIR` starts the real style pack in a new folder; the exploration stays as it is. `## style` is the exploration's style plus the picked looks' paragraphs (for a mix, cut them into one paragraph that says what comes from which), the kinds are copied, the row's pictures become `anchors/` and the manifest redraws the row's subjects with the new pack, each with another subject's anchor as a style reference. Write the display size and the game's real kinds into it.
+6. `run` the new folder and `sheet` the anchors above the redraws: if the paragraph alone (with style references) gives the look, the person confirms the style pack (gate 2 done). Iterate on single pictures with "change one thing". Then stress-test it with 5–10 things of different kinds (people, monsters, props, backgrounds, icons) at display size.
 
 **Reverse a style pack** (art exists): pick 3–6 anchors (the agent picks, the person confirms); measure the hard specs (canvas, background, margins, display size); have Codex describe the anchors (`prax describe`) and cut it down; decide which kind of consistency it is (next section); redraw 2–3 existing pictures with the new pack next to the originals. It is locked when you can't tell them apart.
 
@@ -94,7 +101,7 @@ Rules from testing:
 - The model redraws every line of every frame, and sometimes the whole figure at another size. `bake` aligns and pins what it can; a frame it reports as "little stays as in frame 0" was redrawn, not moved: look at the onion picture and redraw that frame with "keep" saying again what must not change.
 - A reversed description can be wrong in a way you won't notice (cards test: Codex called the portraits' palette "sallow ochre, grey olive"; the references are far bolder, and the person saw it at once). Before locking, draw 2–3 new subjects and show them next to the references.
 - Adjectives swing: "muted" gave flat portraits, "bold, clashing, saturated" gave splashed paint. Give the degree by pointing at a reference ("as bold as ref2, no bolder") instead of piling up adjectives.
-- Exploring treatments inside a locked style pack does not work: four "treatments" of one portrait came out nearly identical, because the style paragraph and the style references outweigh a line in the subject. To explore, change the style itself (a separate kind or project), not the subject.
+- Exploring treatments inside a locked style pack does not work: four "treatments" of one portrait came out nearly identical, because the style paragraph and the style references outweigh a line in the subject. To explore, change the look itself (`## look:` sections and `explore`, or a separate project), not the subject.
 - To change two things (a face and the framing), do it in two steps: first fix the face, then keep that picture and change only the framing.
 
 ## Files
@@ -129,6 +136,9 @@ Optional shared paragraph, used as {setting} inside a kind section.
 spec: {"ar": "2:3", "alpha": true, "touch": ["bottom"]}
 bake: {"h": 600}
 The frame for this kind: aspect, composition, transparent background … {setting}
+
+## look: woodblock
+Only while exploring: one look's paragraph, added as "Art style: …" after the subject of entries with "look": "woodblock".
 ```
 
 Start the file with: version, which kind of consistency, where it is seen (display size, background), and each change with its reason.
@@ -160,6 +170,8 @@ Start the file with: version, which kind of consistency, where it is seen (displ
 
 Frames of one animation share `"seq": "girl.walk"` (frame order is manifest order, frame 0 first; optional `"ms"` per frame, default 125) and one kind. Every frame keeps the same picture (the still, or frame 0).
 
+Exploration entries carry `"look": "NAME"` (a `## look: NAME` in `style.md`) and are written by `explore`, not by hand; `lint` reports a look that is not there.
+
 `from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix. To redraw one: move it to `_rejected/<id>.<reason>.png`, change `subject` or `style.md`, `run`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1` redraws it.
 
 ## Commands
@@ -182,6 +194,9 @@ uv run --with pillow prax.py bake PROJECT              # game-size pictures per 
 uv run --with pillow prax.py motion PROJECT girl girl.idle --bob 0.03 --frames 6       # frames made in code
 uv run --with pillow prax.py motion PROJECT girl.walk girl.walk.red --swap ff2d95:c8102e  # recolour, exact hex
 uv run --with pillow prax.py export PROJECT --max 2048 --pad 2 --godot 1   # atlas pages + JSON for the engine
+python3 prax.py explore PROJECT --kind probe --subject hero="…" --subject coin="…"   # every look x subject
+uv run --with pillow prax.py matrix PROJECT matrix.png --h 240   # looks x subjects, labelled, gaps kept
+python3 prax.py narrow PROJECT woodblock ../pack                  # picked look(s) -> a new style pack's start
 ```
 
 - `run`: one `codex exec` per picture in an empty temp folder (reasoning effort low), references passed as `--image=refN.png`. Drawn pictures are skipped, so it resumes; entries wait for their references. Three failures in a row almost always mean the 5-hour usage limit: with `--wait` it sleeps that many seconds and goes on, so it can run overnight. Blocked pictures are not retried. It does not start while `lint` reports errors. When Codex is cut off, the picture is often already in `~/.codex/generated_images/<thread>/`; the script picks it up.
