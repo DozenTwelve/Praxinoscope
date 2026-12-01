@@ -269,6 +269,14 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
 - **实测**：Fox（glTF-Sample-Assets，CC0 + CC BY 4.0），M1 上 512² EEVEE 约 0.9 秒一张，8 方向 × (静止 + Walk 8 帧 + Run 14 帧) = 184 张，bake、export 直接通过。
 - **没做**：卡通着色、描边、像素化（交给 bake 的色板或 Codex 重画）；模型正面不是 +Z 时的转向参数；单张静止图在 export 里没有 pivot（画面一样大，引擎默认 pivot 也一致）；2D 转 3D 的 API 客户端。
 
+12. 照 EL4CTEO/blender-skills 整理 skill 本身（2026-12-01 用户："我们可以参考它们不少东西"）。等 lift 和 turn 打光合并以后再做，免得 SKILL.md 冲突。
+   - **体量**：它每个 SKILL.md 约 2.5k token，description 不超过 400 字符，细节放在 `references/*.md`，SKILL.md 指到才读。我们的 SKILL.md 约 7k token，description 521 字符。拆成核心 SKILL.md（进入点、四道关、变与不变、清单、命令一览）加 references（探索、帧序列和 bake、导出、3D、Codex 形态、测试里学到的规矩）。
+   - **校验**：照它的 `validate_skills.py` 写一个：frontmatter、行数和 token 预算、链接能解析、SKILL.md 里提到的命令在 prax.py 里都有。照 `trigger_check.py` 写一组"该触发／不该触发"的提示词。
+   - **打包安装**：`.claude-plugin/plugin.json` 加 `marketplace.json`（`/plugin marketplace add`）；`install/install.sh` 同时装到 `~/.claude/skills` 和 `~/.agents/skills`。
+   - **脚本约定**："跑脚本，别读脚本"：每个命令的参数写在 usage 里；给 agent 读的命令（status、check、lint）可以加 `--json`。
+   - **仓库**：AGENTS.md（在这个仓库里干活的规矩，CLAUDE.md 指向它）、CHANGELOG、版本号，GitHub Actions 跑 `test_prax.py`。有 Blender 的机器上真跑一次 turn 的测试，没有就跳过。
+   - **3D 不重造**：绑骨、动作、减面、导出模型，SKILL.md 指向 blender-skills（装了就用），我们只管"图 → 模型 → 精灵"这一段。
+
 **不做**：多后端，出图暂时只锚定 Codex；游戏、关卡、把测试项目画到满意。
 
 2b. 挑图并进第 2 项的页面（用户同意）：在浏览器里点要/不要、写原因，回写清单和 `_rejected/`。
