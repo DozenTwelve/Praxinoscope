@@ -430,7 +430,24 @@ def bake_one(im, b):
         im.putalpha(a)
     if "alpha" in b:  # pixel art: every pixel is there or not
         im.putalpha(a.point(lambda v: 255 if v > b["alpha"] else 0))
-    return im
+    return bleed(im) if im.getchannel("A").getextrema()[0] < 255 else im
+
+
+def bleed(im):
+    """Fully transparent pixels still carry a colour (the model often leaves a coloured halo there). Engines that
+    filter or scale the texture mix it into the edge, so give those pixels the colour of the nearby opaque ones."""
+    from PIL import Image, ImageFilter, ImageMath
+    a = im.getchannel("A")
+    trust = a.point(lambda v: v if v >= 32 else 0)  # Codex's halo also sits in alpha 1..31 as (255,0,0,1): not a real colour
+    prem = Image.composite(im.convert("RGB"), Image.new("RGB", im.size), trust)  # colour weighted by coverage
+    r = max(2, max(im.size) // 64)
+    ab = trust.filter(ImageFilter.GaussianBlur(r)).convert("F")
+    # blurs are 8-bit: where blurred alpha is tiny, c/a is rounding noise that blows up to 255, so leave those black
+    chans = [ImageMath.lambda_eval(lambda v: v["c"] * 255 / (v["a"] + 0.01) * (v["a"] >= 16), c=c.filter(ImageFilter.GaussianBlur(r)).convert("F"),
+                                   a=ab).convert("L") for c in prem.split()]
+    out = Image.composite(im.convert("RGB"), Image.merge("RGB", chans), trust.point(lambda v: 255 if v else 0))
+    out.putalpha(a)
+    return out
 
 
 def bake(proj, args):

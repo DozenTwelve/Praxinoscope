@@ -11,7 +11,7 @@ The core in one line: **in a set of assets, what stays fixed and what changes.**
 
 ## First, see where the project is
 
-Read the project: the art folders, how many pictures and what sizes, whether there is a `style.md` / `assets.json`, what the design docs say about art. Then confirm with the person in one sentence: "I think you are at this step."
+Read the project: the art folders, how many pictures and what sizes, whether there is a `style.md` / `assets.json`, what the design docs say about art. Then confirm with the person in one sentence: "I think you are at this step." In the same message ask what you can't read from the project: the display size (screen resolution, and how big a character, a prop, an icon is on screen). Write the answer into `style.md` and as `bake:` lines straight away. If you must assume it, say so and bake to the assumption.
 
 | The project | Start at |
 |---|---|
@@ -26,7 +26,7 @@ Read the project: the art folders, how many pictures and what sizes, whether the
 
 When the person names a game, an artist or a look ("like X's portraits") instead of handing over pictures, find the references yourself:
 
-1. Search the web for the look; prefer sources that serve image files directly (a game wiki's file pages and API, museum and public-domain collections, press kits).
+1. Search the web for the look; prefer sources that serve image files directly (a game wiki's file pages and API, museum and public-domain collections, press kits). Wikimedia Commons serves thumbnails only at standard widths (e.g. 1280px).
 2. `prax ref PROJECT URL NAME --note "what it is"` downloads one picture into `refs/NAME.png` and records the source in `refs/sources.tsv`. It is an honest client: when a site refuses (403, hotlink protection), take no for an answer and use another source, or ask the person for pictures. Never disguise the client to get past a refusal.
 3. Pictures that are grids (a contact sheet, a screenshot of a card grid): `prax cut PROJECT IMAGE --grid 6x4 --box x0,y0,x1,y1 --inset 0.03` cuts them into single references. Crop away interface, labels and numbers; text in a reference leaks into the drawings.
 4. `sheet` the references and let the person confirm which ones are the look (gate 2).
@@ -42,6 +42,8 @@ The agent cannot tell whether something "belongs to this family" (doomer test: t
 2. **Style**: when exploring, the person picks; when reversing, the person confirms the anchors and the style pack.
 3. **Pilot**: 2–5 of each kind first; the person sees sheets and previews before the bulk run.
 4. **Spot check**: after the bulk run, a sheet per family.
+
+When the person asks straight away for a trial batch ("draw a few to try"), don't stop to ask first. In one message, state the entry point, the references, the assumed display size and the viewpoint you chose; then draw the pilot. At gate 3 put the references sheet next to the pilot and the baked pictures, and let the person confirm or overturn every assumption there.
 
 Between gates the agent runs on its own: draw, `check`, compare against the style pack, redraw what is plainly broken. If the person says "it's all yours", gates can be skipped, but note which ones and have them looked at afterwards.
 
@@ -86,6 +88,7 @@ Rules from testing:
 - Ask whether the model must draw it at all: breathing, recolours and symmetric patterns are better done in code.
 - The model does not reliably draw seamless tiles (3 of 6 had seams, 2 still after a rule): `check` finds seams, `bake`'s `seamless` fixes them in code.
 - Fix the viewpoint in words: for a top-down game write "like a floor plan, only the top surface visible", or tall things (arcade cabinets, fridges) come out in 3/4 view and mix with the rest.
+- A background that other things stand on (a map, a board, a room) must say where the empty space is and how much ("wide open grass on both sides of the path for towers"); otherwise the model fills every corner (cold-start test: towers had nowhere to stand).
 - Give sizes as ratios ("the body is about 1/3 of the picture's width"), not "small and clear"; things of one kind must share a size, which only shows in a scene.
 - A frame sequence needs visible differences: from above the legs are hidden and "steps with the left leg" gives four identical frames; write "the left shoe tip sticks out past the shoulders".
 - A reversed description can be wrong in a way you won't notice (cards test: Codex called the portraits' palette "sallow ochre, grey olive"; the references are far bolder, and the person saw it at once). Before locking, draw 2–3 new subjects and show them next to the references.
@@ -137,6 +140,7 @@ Start the file with: version, which kind of consistency, where it is seen (displ
 - colour: `palette`, a list of hex colours (fixed palette for pixel art), or `colors`, a count
 - `alpha`: a threshold; transparency becomes all or nothing (pixel art)
 - `seamless`: for tiles; blends in a copy shifted by half so it always tiles
+- transparent pixels always get the colour of their opaque neighbours (the model leaves coloured halos under alpha 0, which engines bleed into the edge when they filter); visible pixels are unchanged
 - `glow`: for lights added in-game; the model's "black" becomes pure black and the edges fade out, otherwise it adds a box
 
 ### assets.json

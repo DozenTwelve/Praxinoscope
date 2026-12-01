@@ -77,6 +77,20 @@ def test_stale_follows_prompt_and_copied_refs_only():
     assert prax.stale(d, blocks, assets)["styled"] == "prompt changed"
 
 
+def test_bake_bleeds_colour_under_transparency():
+    im = Image.new("RGBA", (64, 64), (255, 0, 0, 0))  # invisible red all around, like Codex leaves it
+    ImageDraw.Draw(im).rectangle((12, 28, 18, 36), fill=(255, 0, 0, 10))  # and a faint red halo, as Codex leaves (255,0,0,1..31)
+    ImageDraw.Draw(im).ellipse((16, 16, 47, 47), fill=(20, 120, 40, 255))
+    out = prax.bake_one(im, {"crop": False})
+    r, g, b, a = out.getpixel((32, 14))
+    assert a == 0 and g > r, (r, g, b, a)  # the colour next to the edge is the green's, not the red's
+    r, g, b, a = out.getpixel((14, 32))
+    assert a == 10 and g > r, (r, g, b, a)  # the faint halo keeps its alpha but takes the green
+    # farther out, where the 8-bit blurred alpha rounds to 0, no channel may blow up to 255
+    bad = [p for p in out.getdata() if p[3] == 0 and p[:3] != (0, 0, 0) and max(abs(x - y) for x, y in zip(p, (20, 120, 40))) > 40]
+    assert not bad, bad[:5]
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
