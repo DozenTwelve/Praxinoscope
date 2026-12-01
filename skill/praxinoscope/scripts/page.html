@@ -174,7 +174,7 @@ async function act(what) {
   if (!lib.items.some(x => x.id === sel)) return;  // a sequence takes no verdict
   const reason = ($("#reason") || {}).value || "";
   if (what === "reject" && !reason.trim()) { $("#reason").focus(); $("#reason").placeholder = "say why first"; return; }
-  const r = await fetch("/api/verdict", {method:"POST", body:JSON.stringify({id:sel, what, reason})});
+  const r = await fetch("/api/verdict", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({id:sel, what, reason})});
   if (!r.ok) { alert((await r.json()).error); return; }
   const ids = shown().map(x => x.id), i = ids.indexOf(sel);
   await load();

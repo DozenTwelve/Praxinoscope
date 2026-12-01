@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+- `serve` answers only its own page: every request needs a loopback Host (`127.0.0.1`, `localhost` or `[::1]`, any port, so `ssh -L` and `--port 0` work), and a verdict also needs that same Origin and `Content-Type: application/json`, so another web page can no longer file verdicts into `review.tsv` or read the library (DNS rebinding). A refused request says which address to open. `--port 0` prints the port it got.
+- `turn` finds `models/<id>.glb` inside the project, not only in the current folder (and says which one it uses when both exist and differ), and stops before Blender when the model is missing or an id it would write belongs to another entry. Running it again for a NAME and action replaces exactly that NAME's renders, whatever model they came from: `hero` no longer deletes `hero.big`'s. `turn.py` gives the new world a node tree on Blender before 5.0 (where it crashed); tested on Blender 5.3.
+- `run --wait` sees the usage limit with only one picture left (a round where every try failed counts, not only three failures in a row), and stops after 6 hours of waiting with nothing drawn instead of retrying for ever.
+- `run --stale 1` numbers the old pictures it moves aside (`<id>.stale2.png`, ...) instead of overwriting the last one.
+- `run` no longer stops the batch on a JSON line Codex left cut off at a timeout.
+- Renders in `serve`: "accept as is" now holds for a render (its json keeps the camera and model sha1 it was accepted with), and a rejected render shows in `status` as `- (rendered: run turn again)` and in `run` as `not rendered: run turn again`, instead of silently never coming back.
+
 ## [0.1.0] - 2026-12-01
 
 First version.

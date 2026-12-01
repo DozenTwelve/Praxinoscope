@@ -380,6 +380,118 @@ def test_turn_renders_are_entries_codex_never_draws_and_stale_follows_the_model(
     assert not os.path.exists(os.path.join(d, "log.tsv")) and os.path.exists(prax.out_png(d, "m.walk.e.01"))
 
 
+def test_turn_again_keeps_a_longer_name_and_finds_the_model_in_the_project():
+    import contextlib, io
+    # review: turning "m" again also deleted "m.big"'s entries (a prefix match), and models/m.glb (as lift prints it)
+    # only worked when the current folder was the project
+    d = project('## kind: k\nA render.\n', [])
+    os.makedirs(os.path.join(d, "models"))
+    open(os.path.join(d, "models", "m.glb"), "wb").write(b"glb")
+    here = os.getcwd()
+    os.environ["BLENDER"] = fake_blender(d, 2)
+    try:
+        os.chdir(tempfile.mkdtemp())  # anywhere but the project
+        prax.turn(d, "models/m.glb", "m", "k", views=4)
+        prax.turn(d, "models/m.glb", "m.big", "k", views=4, size=1024)
+        prax.turn(d, "models/m.glb", "m", "k", views=2)  # again, fewer views: all of its own go, m.big's stay
+        ids = list(prax.load(d)[2])
+        assert ids == ["m.big.s", "m.big.w", "m.big.n", "m.big.e", "m.s", "m.n"], ids
+        assert prax.load(d)[2]["m.s"]["render"]["model"] == "models/m.glb"
+        open(os.path.join(d, "models", "m2.glb"), "wb").write(b"glb 2")
+        prax.turn(d, os.path.join(d, "models", "m2.glb"), "m", "k", views=2)  # another model, same name: replaces
+        assets = prax.load(d)[2]
+        assert list(assets)[-2:] == ["m.s", "m.n"] and len(assets) == 6 and assets["m.s"]["render"]["model"] == "models/m2.glb"
+        entries = json.load(open(os.path.join(d, "assets.json")))  # broken renders are nobody's, and break nothing
+        entries += [{"id": "m.w", "kind": "k", "subject": "x", "render": {"action": None, "views": "x"}},
+                    {"id": "m.e", "kind": "k", "subject": "x", "render": {"action": None, "views": 4, "view": 3}}]
+        json.dump(entries, open(os.path.join(d, "assets.json"), "w"))
+        os.environ["BLENDER"] = os.path.join(d, "no-blender")  # what stops below stops before Blender runs
+        for model, name, want in (("models/m.glb", "m", "not from this turn: m.e, m.w"), ("models/gone.glb", "g", "no model at"),
+                                  (os.path.join(d, "gone.glb"), "g", "no model at")):
+            try:
+                prax.turn(d, model, name, "k", views=4)
+                assert False, (model, name)
+            except SystemExit as e:
+                assert want in str(e) and str(e).count("gone.glb") <= 2, e
+        try:
+            prax.turn(d, os.path.join(d, "gone.glb"), "g", "k")
+        except SystemExit as e:
+            assert str(e) == "turn: no model at " + os.path.join(d, "gone.glb"), e  # absolute: named once
+        os.makedirs("models")
+        open(os.path.join("models", "m.glb"), "wb").write(b"another file")  # here and in the project: says which
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            try:
+                prax.turn(d, "models/m.glb", "m", "k", views=4)
+            except SystemExit:
+                pass
+        assert f"turn: using {os.path.join(os.path.abspath(d), 'models', 'm.glb')} (in the project), not " in out.getvalue(), out.getvalue()
+    finally:
+        os.chdir(here)
+        del os.environ["BLENDER"]
+
+
+def test_a_render_rejected_says_turn_again_and_accept_holds():
+    # review: a render rejected in serve never came back and nothing said so; "accept as is" did nothing for a render
+    import contextlib, io
+    d = project('## kind: k\nA render.\n', [])
+    os.makedirs(os.path.join(d, "models"))
+    model = os.path.join(d, "models", "m.glb")
+    open(model, "wb").write(b"glb one")
+    os.environ["BLENDER"] = fake_blender(d, 2)
+    try:
+        prax.turn(d, model, "m", "k", views=2)
+    finally:
+        del os.environ["BLENDER"]
+    prax.verdict(d, "m.n", "reject", "too dark")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        prax.status(d)
+        prax.run(d, {})
+    assert "m.n\tk\t- (rendered: run turn again)" in out.getvalue() and "m.n\tnot rendered: run turn again" in out.getvalue(), out.getvalue()
+    assert "m.s\tk\tok" in out.getvalue() and not os.path.exists(os.path.join(d, "log.tsv"))  # nothing sent to Codex
+    blocks, _, assets, _ = prax.load(d)
+    open(model, "wb").write(b"glb two")
+    entries = json.load(open(os.path.join(d, "assets.json")))
+    entries[0]["render"]["exposure"] = 1
+    json.dump(entries, open(os.path.join(d, "assets.json"), "w"))
+    blocks, _, assets, _ = prax.load(d)
+    assert prax.stale(d, blocks, assets) == {"m.s": "render settings changed"}
+    prax.verdict(d, "m.s", "accept")
+    assert prax.stale(d, blocks, assets) == {}  # accepted with this camera and this model
+    open(model, "wb").write(b"glb three")
+    assert prax.stale(d, blocks, assets) == {"m.s": "model changed"}  # and only those
+
+
+def test_turn_world_gets_nodes_before_blender_5():
+    # review: a new world has no node tree before Blender 5.0 (use_nodes, deprecated in 5.0, makes one): turn.py
+    # crashed there. The function runs here against a stand-in for bpy, as Blender 4.x and 5.x make worlds.
+    import ast, types
+    src = open(os.path.join(os.path.dirname(prax.__file__), "turn.py")).read()
+    fn = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "ambient_world")
+
+    class World:
+        def __init__(self, nodes):
+            self.node_tree, self.set = (self.tree() if nodes else None), []
+
+        def tree(self):
+            return types.SimpleNamespace(nodes={"Background": types.SimpleNamespace(inputs={"Color": types.SimpleNamespace(default_value=None)})})
+
+        def __setattr__(self, k, v):
+            if k == "use_nodes":
+                self.set.append(v)
+                if v and self.node_tree is None:
+                    self.node_tree = self.tree()
+            object.__setattr__(self, k, v)
+
+    for nodes, sets in ((False, [True]), (True, [])):  # 4.x: needs use_nodes; 5.x: has nodes, never touches it
+        made = World(nodes)
+        space = {"bpy": types.SimpleNamespace(data=types.SimpleNamespace(worlds=types.SimpleNamespace(new=lambda name: made)))}
+        exec(compile(ast.Module([fn], []), "turn.py", "exec"), space)
+        w = space["ambient_world"](0.5)
+        assert w.node_tree.nodes["Background"].inputs["Color"].default_value == (0.5, 0.5, 0.5, 1) and w.set == sets
+
+
 def test_scene_repeats_a_floor_tile():
     d = project("## kind: k\nA.\n", [])
     tile = Image.new("RGB", (16, 16), (10, 10, 10))
@@ -408,6 +520,85 @@ def test_take_files_a_session_picture_like_run():
     assert prax.stale(d, blocks, assets) == {}
     assets["base"]["subject"] = "y"
     assert prax.stale(d, blocks, assets) == {"base": "prompt changed"}
+
+
+FAKE_CODEX = r'''#!%s
+# a stand-in for codex exec: counts its calls, fails the first FAKE_FAILS of them, else draws a new out.png and
+# ends with a JSON line cut off half way, as a timeout leaves it
+import os, sys
+calls = os.environ["FAKE_CALLS"]
+n = (int(open(calls).read()) if os.path.exists(calls) else 0) + 1
+open(calls, "w").write(str(n))
+if n <= int(os.environ["FAKE_FAILS"]):
+    sys.exit("error: not logged in")
+from PIL import Image
+Image.new("RGB", (8, 8), (n * 20 %% 256, 0, 0)).save("out.png")
+print('{"type": "thread.started", "thread_id": "t1"}')
+print('{"type": "turn.completed", "usage": {"input_tokens": 9}}')
+print('{"type": "item.compl', end="")
+'''
+
+
+def fake_codex(test):
+    """Run test(project, say, calls) with codex replaced by FAKE_CODEX; say() is everything run printed so far."""
+    import contextlib, io
+    d = project("## kind: s\nx\n", [{"id": "a", "kind": "s", "subject": "x"}])
+    bin_ = os.path.join(d, "bin")
+    os.makedirs(bin_)
+    open(os.path.join(bin_, "codex"), "w").write(FAKE_CODEX % sys.executable)
+    os.chmod(os.path.join(bin_, "codex"), 0o755)
+    env, out = {k: os.environ.get(k) for k in ("PATH", "FAKE_CALLS", "FAKE_FAILS")}, io.StringIO()
+    os.environ.update(PATH=bin_ + os.pathsep + os.environ["PATH"], FAKE_CALLS=os.path.join(d, "calls"), FAKE_FAILS="0")
+    give_up, generated, prax.GENERATED = prax.RUN_GIVE_UP, prax.GENERATED, os.path.join(d, "generated")
+    try:
+        with contextlib.redirect_stdout(out):
+            test(d, out.getvalue, lambda: int(open(os.path.join(d, "calls")).read()))
+    finally:
+        prax.RUN_GIVE_UP, prax.GENERATED = give_up, generated
+        for k, v in env.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
+def test_run_survives_a_cut_off_line_and_keeps_every_stale_picture():
+    # review: a JSON line cut off by the timeout stopped the whole batch; a second stale redraw overwrote the first
+    def test(d, say, calls):
+        prax.run(d, {})
+        rec = json.load(open(os.path.join(d, "out", "a.json")))
+        assert rec["usage"] == {"input_tokens": 9} and "a\tok" in say(), say()
+        olds = []
+        for subject in ("y", "z"):
+            olds.append(open(prax.out_png(d, "a"), "rb").read())
+            json.dump([{"id": "a", "kind": "s", "subject": subject}], open(os.path.join(d, "assets.json"), "w"))
+            prax.run(d, {"stale": "1"})
+        kept = sorted(os.listdir(os.path.join(d, "_rejected")))
+        assert kept == ["a.stale.json", "a.stale.png", "a.stale2.json", "a.stale2.png"], kept
+        assert [open(os.path.join(d, "_rejected", f), "rb").read() for f in ("a.stale.png", "a.stale2.png")] == olds
+        assert calls() == 3
+    fake_codex(test)
+
+
+def test_run_wait_sees_the_limit_with_one_left_and_gives_up_when_waiting_never_helps():
+    # review: one entry gets 2 tries, never the 3 failures in a row that mean the limit, so --wait ended at once;
+    # and a failure waiting does not cure (not logged in) made --wait retry every 30 minutes for ever
+    def limit(d, say, calls):
+        os.environ["FAKE_FAILS"] = "2"  # the limit: both tries fail, the next round after the wait draws
+        prax.run(d, {"wait": "1"})
+        assert "usage limit? waiting 1s, 1 left" in say() and say().rstrip().endswith("finished"), say()
+        assert calls() == 3 and os.path.exists(prax.out_png(d, "a"))
+
+    def never(d, say, calls):
+        os.environ["FAKE_FAILS"] = "999"
+        prax.RUN_GIVE_UP = 1
+        prax.run(d, {"wait": "1"})
+        assert say().count("usage limit? waiting") == 1 and calls() == 4, (say(), calls())
+        prax.RUN_GIVE_UP = 3  # a --wait longer than what is left: the last wait is cut to fit, then one more try
+        prax.run(d, {"wait": "2"})
+        assert "waiting 2s" in say() and "waiting 1s, 1 left" in say() and calls() == 10, (say(), calls())
+        assert "STOPPED (nothing drawn after waiting" in say() and "not drawn: a" in say(), say()
+        prax.run(d, {})  # no --wait: stops at once, says why
+        assert "STOPPED (only failures: usage limit?) - not drawn: a" in say() and calls() == 12, say()
+    fake_codex(limit)
+    fake_codex(never)
 
 
 FAKE_CURL = r'''#!%s
@@ -516,6 +707,52 @@ def test_serve_stops_by_itself_after_minutes():
             t.join(0.05)
     t.join(10)
     assert not t.is_alive(), "serve --minutes did not stop"
+
+
+def test_serve_takes_verdicts_only_from_its_own_page():
+    # review: any web page could POST a cross-site text/plain verdict (and words the agent then acts on) into
+    # review.tsv, and DNS rebinding could read the library
+    import contextlib, http.client, io, re, threading
+    d = project("## kind: s\nx\n", [{"id": "a", "kind": "s", "subject": "x"}])
+    os.makedirs(os.path.join(d, "out"))
+    Image.new("RGB", (4, 4)).save(prax.out_png(d, "a"))
+    tsv, said, body = os.path.join(d, "review.tsv"), io.StringIO(), []
+    with contextlib.redirect_stdout(said):  # --port 0: the system picks one, and serve prints that one
+        threading.Thread(target=prax.serve, args=(d, 0, 0.1), daemon=True).start()
+        for _ in range(100):
+            if "http://" in said.getvalue():
+                break
+            threading.Event().wait(0.05)
+    port = int(re.search(r"http://127.0.0.1:(\d+)/", said.getvalue()).group(1))
+    assert port
+
+    def call(method, path, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.request(method, path, body=b'{"id": "a", "what": "keep", "reason": "ok"}' if method == "POST" else None,
+                  headers={"Host": f"127.0.0.1:{port}", **headers})
+        r = body[:] = [c.getresponse()]
+        return r[0].status
+
+    own = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"}
+    assert call("GET", "/api/library") == 200
+    assert call("GET", "/api/library", Host=f"evil.example:{port}") == 403  # a rebound name
+    assert call("GET", "/style.md", Host=f"evil.example:{port}") == 403
+    assert f"open http://127.0.0.1:{port}/" in body[0].read().decode()  # says where to go instead
+    assert call("GET", "/api/library", Host="localhost:9000") == 200  # ssh -L 9000:localhost:PORT
+    assert call("POST", "/api/verdict", **{**own, "Origin": "http://evil.example"}) == 403
+    assert call("POST", "/api/verdict", **{**own, "Content-Type": "text/plain"}) == 403  # no preflight for text/plain
+    assert call("POST", "/api/verdict", **{"Content-Type": "application/json"}) == 403  # no Origin
+    assert call("POST", "/api/verdict", **{**own, "Host": f"evil.example:{port}", "Origin": f"http://evil.example:{port}"}) == 403
+    assert not os.path.exists(tsv)
+    assert call("POST", "/api/verdict", **{**own, "Host": f"localhost:{port}", "Origin": f"http://localhost:{port}"}) == 200
+    assert call("POST", "/api/verdict", **own) == 200
+    assert [l.split("\t")[1:] for l in open(tsv).read().splitlines()] == [["a", "keep", "ok"]] * 2
+    for host, ok in (("localhost", True), ("[::1]:9000", True), ("127.0.0.1:1", True), ("127.0.0.1.evil.example", False),
+                     ("localhost.evil.example:80", False), ("", False)):
+        post = {"Host": host, "Origin": "http://" + host, "Content-Type": "application/json"}
+        assert prax.ours("POST", post) == ok and prax.ours("GET", {"Host": host}) == ok, host
+    assert not prax.ours("POST", {"Host": "localhost:9000", "Origin": "http://localhost:9001", "Content-Type": "application/json"})
+    assert 'headers:{"Content-Type":"application/json"}' in open(os.path.join(os.path.dirname(prax.__file__), "page.html")).read()
 
 
 if __name__ == "__main__":

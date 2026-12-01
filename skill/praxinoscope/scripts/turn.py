@@ -111,9 +111,18 @@ for name, energy, rot in (("key", key, (50, 0, -35)), ("fill", fill, (60, 0, 140
     sun.rotation_euler = Euler([math.radians(v) for v in rot])
     sun.parent = rig
     sc.collection.objects.link(sun)
-world = bpy.data.worlds.new("ambient")  # its nodes light the scene (world.color does not, since 5.0); not seen
-world.node_tree.nodes["Background"].inputs["Color"].default_value = (ambient, ambient, ambient, 1)
-sc.world = world
+
+
+def ambient_world(level):
+    """A world whose nodes light the scene evenly (world.color does not, since 5.0); not seen."""
+    world = bpy.data.worlds.new("ambient")
+    if world.node_tree is None:  # before 5.0 a new world has no nodes until use_nodes is set (deprecated since 5.0)
+        world.use_nodes = True
+    world.node_tree.nodes["Background"].inputs["Color"].default_value = (level, level, level, 1)
+    return world
+
+
+sc.world = ambient_world(ambient)
 
 
 def unlit(mat):

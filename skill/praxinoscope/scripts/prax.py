@@ -216,7 +216,13 @@ def draw(proj, blocks, assets, version, a, args):
             stdout, stderr = p.stdout, p.stderr
         except subprocess.TimeoutExpired as e:
             stdout, stderr = (e.stdout or b"").decode(errors="replace"), "timeout"
-        events = [json.loads(l) for l in stdout.splitlines() if l.startswith("{")]
+        events = []
+        for l in stdout.splitlines():
+            if l.startswith("{"):
+                try:
+                    events.append(json.loads(l))
+                except ValueError:  # the last line, cut off by the timeout
+                    pass
         usage = next((e.get("usage") for e in events if e.get("type") == "turn.completed"), {})
         thread = next((e.get("thread_id") for e in events if e.get("type") == "thread.started"), None)
         got = os.path.join(tmp, "out.png")
@@ -229,6 +235,20 @@ def draw(proj, blocks, assets, version, a, args):
     blob = (stderr + stdout)[-2000:]
     state = "ok" if ok else "BLOCKED" if re.search(r"moderation|safety_violations", blob) else "FAIL"
     return state, round(time.time() - t), usage, "" if ok else blob[-300:].replace("\n", " ").replace("\t", " ")
+
+
+def put_aside(proj, aid, slug):
+    """out/<id>.png and .json -> _rejected/<id>.<slug>.png and .json, or <slug>2, <slug>3...: never over an earlier one."""
+    os.makedirs(os.path.join(proj, "_rejected"), exist_ok=True)
+    dst, n = os.path.join(proj, "_rejected", f"{aid}.{slug}"), 2
+    while os.path.exists(dst + ".png") or os.path.exists(dst + ".json"):
+        dst, n = os.path.join(proj, "_rejected", f"{aid}.{slug}{n}"), n + 1
+    for ext in (".png", ".json"):
+        if os.path.exists(os.path.join(proj, "out", aid + ext)):
+            os.replace(os.path.join(proj, "out", aid + ext), dst + ext)
+
+
+RUN_GIVE_UP = 6 * 3600  # seconds of --wait in a row with nothing drawn: past the 5-hour limit, so not the limit
 
 
 def run(proj, args):
@@ -245,17 +265,19 @@ def run(proj, args):
         old = {k: v for k, v in stale(proj, blocks, assets).items() if only is None or k in only}
         for k in [k for k in old if assets[k].get("render")]:  # Codex does not draw these
             print(f"{k}\tstale ({old.pop(k)}), rendered: run turn again")
-        os.makedirs(os.path.join(proj, "_rejected"), exist_ok=True)
         for aid, why in old.items():
-            for ext in (".png", ".json"):
-                os.replace(os.path.join(proj, "out", aid + ext), os.path.join(proj, "_rejected", f"{aid}.stale{ext}"))
+            put_aside(proj, aid, "stale")
             print(f"{aid}\tstale ({why}), redrawing")
+    for aid in [k for k, a in assets.items() if a.get("render") and not os.path.exists(out_png(proj, k))
+                and (only is None or k in only)]:  # rejected in serve, or deleted: Codex does not draw these
+        print(f"{aid}\tnot rendered: run turn again")
+    idle = 0  # seconds waited since the last picture was drawn
     while True:
         blocks, _, assets, version = load(proj)
         blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
         todo = [a for a in assets.values() if not os.path.exists(out_png(proj, a["id"])) and a["id"] not in blocked
                 and (only is None or a["id"] in only) and not a.get("render")]  # renders come from turn
-        tries, fails, quota = {}, [0], threading.Event()
+        tries, fails, quota, got = {}, [0], threading.Event(), []
 
         def ready(a):
             return all(os.path.exists(resolve(proj, assets, r["from"])) for r in a.get("refs", []))
@@ -263,6 +285,7 @@ def run(proj, args):
         def one(a):
             state, secs, usage, err = draw(proj, blocks, assets, version, a, args)
             with lock:
+                got.append(state)
                 fails[0] = 0 if state != "FAIL" else fails[0] + 1
                 if fails[0] >= 3:
                     quota.set()  # three plain failures in a row: almost always the usage limit
@@ -288,12 +311,19 @@ def run(proj, args):
                     if state != "FAIL":
                         todo = [a for a in todo if a["id"] != aid]
         left = [a["id"] for a in todo]
-        if quota.is_set() and wait_s:
-            print(f"usage limit? waiting {wait_s}s, {len(left)} left", flush=True)
-            time.sleep(wait_s)
+        if got and set(got) == {"FAIL"}:
+            quota.set()  # every try failed: with one or two left there are never three failures in a row
+        idle = 0 if "ok" in got else idle
+        if quota.is_set() and wait_s and idle < RUN_GIVE_UP:
+            s = min(wait_s, RUN_GIVE_UP - idle)  # the last wait only up to the limit, then one more try
+            print(f"usage limit? waiting {s}s, {len(left)} left", flush=True)
+            time.sleep(s)
+            idle += s
             continue
-        print(("STOPPED (3 failures in a row: usage limit?) " if quota.is_set() else "finished ") +
-              (f"- not drawn: {', '.join(left)}" if left else ""), flush=True)
+        why = f"nothing drawn after waiting {idle / 3600:.1f} h: not the usage limit, see log.tsv" if quota.is_set() and wait_s \
+            else "only failures: usage limit?"
+        print((f"STOPPED ({why}) " if quota.is_set() else "finished ") + (f"- not drawn: {', '.join(left)}" if left else ""),
+              flush=True)
         return
 
 
@@ -307,8 +337,10 @@ def status(proj):
     blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
     old = stale(proj, blocks, assets)
     for aid, a in assets.items():
-        s = ("BLOCKED" if aid in blocked else "-") if not os.path.exists(out_png(proj, aid)) else \
-            f"stale ({old[aid]})" if aid in old else "ok"
+        if os.path.exists(out_png(proj, aid)):
+            s = f"stale ({old[aid]})" if aid in old else "ok"
+        else:  # a render comes back only from turn, never from run
+            s = "BLOCKED" if aid in blocked else "- (rendered: run turn again)" if a.get("render") else "-"
         print(f"{aid}\t{a['kind']}\t{s}" + (f"\tseq {a['seq']}" if a.get("seq") else ""))
     for glb, s in lift_stale(proj).items():
         print(f"{glb}\tmodel\t{s}")
@@ -859,11 +891,15 @@ def file_sha1(path):
 
 def turn_stale(proj, a, rec):
     """Why a rendered picture is stale, or "": the manifest's camera is not the one it was rendered with, or the
-    model file is not the same any more. No prompt: Codex never drew it."""
-    model = os.path.join(proj, a["render"]["model"])
-    return ("render settings changed" if rec.get("render") != a["render"] else
-            f"model missing: {a['render']['model']}" if not os.path.exists(model) else
-            "model changed" if file_sha1(model) != rec.get("model_sha1") else "")
+    model file is not the same any more. No prompt: Codex never drew it. Accepted as it is (serve), the camera and
+    model it was accepted with count as its own."""
+    model, ok = os.path.join(proj, a["render"]["model"]), rec.get("accepted", {})
+    if a["render"] not in (rec.get("render"), ok.get("render")):
+        return "render settings changed"
+    if not os.path.exists(model):
+        return f"model missing: {a['render']['model']}"
+    now = (a["render"], file_sha1(model))
+    return "" if now in ((rec.get("render"), rec.get("model_sha1")), (ok.get("render"), ok.get("model_sha1"))) else "model changed"
 
 
 def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, action=None, fps=12, light="soft",
@@ -877,11 +913,36 @@ def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, act
     blocks, _, assets, version = load(proj)
     if "kind: " + kind not in blocks:
         sys.exit(f"turn: style.md has no '## kind: {kind}'; add one (its bake: line bakes the renders)")
-    src = os.path.abspath(model)
+    # models/x.glb as lift says it: inside the project first, then from the current folder
+    places = list(dict.fromkeys(os.path.abspath(p) for p in (os.path.join(proj, model), model)))
+    there = [p for p in places if os.path.isfile(p)]
+    if not there:
+        sys.exit("turn: no model at " + " nor ".join(places))
+    src = there[0]
+    if len(there) > 1 and not os.path.samefile(*there):
+        print(f"turn: using {src} (in the project), not {there[1]}")
     rel = os.path.relpath(src, os.path.abspath(proj)) if src.startswith(os.path.abspath(proj) + os.sep) else src
     path = os.path.join(proj, "assets.json")
-    mine = lambda a: a.get("render") and a["render"]["action"] == action and a["id"].startswith(name + ".")
+
+    def mine(a):
+        """An earlier turn of this name and action (any model): its id is exactly the one this name gives it, so
+        hero's turn never takes hero.big's. An entry whose render does not fit is not ours."""
+        r = a.get("render")
+        if not isinstance(r, dict) or r.get("action") != action:
+            return False
+        try:
+            ids = turn_ids(name, int(r.get("views")), action, int(r.get("frame")) + 1)
+        except (TypeError, ValueError):
+            return False
+        return a.get("id") == next((i for v, k, i in ids if v == r.get("view") and k == r.get("frame")), None)
+
     kept = [a for a in json.load(open(path)) if not mine(a)]
+    taken = {a.get("id") for a in kept}
+
+    def clash(ids):
+        if ids & taken:
+            sys.exit("turn: these ids are already in assets.json and not from this turn: " + ", ".join(sorted(ids & taken)))
+    clash({i for _, _, i in turn_ids(name, views, action, 1)})  # before Blender: every action has a frame 00
     blender = os.environ.get("BLENDER") or shutil.which("blender") or "/Applications/Blender.app/Contents/MacOS/Blender"
     job = {"model": src, "views": views, "angle": angle, "ortho": ortho, "size": size, "action": action, "fps": fps,
            "light": light, "exposure": exposure}
@@ -894,9 +955,7 @@ def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, act
             sys.exit("turn: Blender did not finish\n" + "\n".join((p.stdout + p.stderr).strip().splitlines()[-8:]))
         res = json.load(open(os.path.join(tmp, "result.json")))
         renders = turn_ids(name, views, action, res["frames"])
-        clash = {aid for _, _, aid in renders} & {a["id"] for a in kept}
-        if clash:
-            sys.exit("turn: these ids are already in assets.json and not from this turn: " + ", ".join(sorted(clash)))
+        clash({aid for _, _, aid in renders})
         os.makedirs(os.path.join(proj, "out"), exist_ok=True)
         sha, now, secs, new = file_sha1(src), time.strftime("%Y-%m-%d %H:%M:%S"), round((time.time() - t) / len(renders), 1), []
         for v, k, aid in renders:
@@ -1061,27 +1120,34 @@ def library(proj):
 
 
 def verdict(proj, aid, what, reason=""):
-    """keep: noted. reject: the picture goes to _rejected/<id>.<reason>.png and will be drawn again by run.
-    accept: a stale picture is fine as it is. Every verdict is a line in review.tsv for the agent to act on."""
+    """keep: noted. reject: the picture goes to _rejected/<id>.<reason>.png and will be drawn again by run (a render:
+    by turn again). accept: a stale picture is fine as it is. Every verdict is a line in review.tsv for the agent to act on."""
     blocks, _, assets, _ = load(proj)
     assert aid in assets and what in ("keep", "reject", "accept"), (aid, what)
     reason = reason.replace("\t", " ").replace("\n", " ").strip()
     if what == "reject":
-        slug = re.sub(r"[^\w-]+", "-", reason)[:40].strip("-") or "no"
-        os.makedirs(os.path.join(proj, "_rejected"), exist_ok=True)
-        dst, n = os.path.join(proj, "_rejected", f"{aid}.{slug}"), 2
-        while os.path.exists(dst + ".png"):
-            dst, n = os.path.join(proj, "_rejected", f"{aid}.{slug}{n}"), n + 1
-        for ext in (".png", ".json"):
-            if os.path.exists(os.path.join(proj, "out", aid + ext)):
-                os.replace(os.path.join(proj, "out", aid + ext), dst + ext)
+        put_aside(proj, aid, re.sub(r"[^\w-]+", "-", reason)[:40].strip("-") or "no")
     elif what == "accept":
         side = os.path.join(proj, "out", aid + ".json")
         rec = json.load(open(side))
-        rec["accepted"] = {"prompt": prompt(blocks, assets[aid]), "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        a, now = assets[aid], time.strftime("%Y-%m-%d %H:%M:%S")
+        rec["accepted"] = {"render": a["render"], "model_sha1": file_sha1(os.path.join(proj, a["render"]["model"])), "at": now} \
+            if a.get("render") else {"prompt": prompt(blocks, a), "at": now}
         json.dump(rec, open(side, "w"), ensure_ascii=False, indent=1)
     with open(os.path.join(proj, "review.tsv"), "a") as f:
         f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\t{what}\t{reason}\n")
+
+
+def ours(method, headers):
+    """Whether a request to serve comes from its own page. Host must be a loopback address (any port: ssh -L, --port 0):
+    another site's name pointed at 127.0.0.1 (DNS rebinding) is refused. A POST also needs Origin to be that same
+    address and Content-Type application/json, which a browser sends across sites only after a CORS preflight that
+    serve never answers: no other page can file a verdict."""
+    host = headers.get("Host", "")
+    if not re.fullmatch(r"(127\.0\.0\.1|localhost|\[::1\])(:\d+)?", host):
+        return False
+    return method != "POST" or (headers.get("Origin") == "http://" + host and
+                                headers.get("Content-Type", "").split(";")[0].strip() == "application/json")
 
 
 def serve(proj, port=8765, minutes=0):
@@ -1097,7 +1163,13 @@ def serve(proj, port=8765, minutes=0):
             self.end_headers()
             self.wfile.write(body)
 
+        def refuse(self):
+            url = f"http://127.0.0.1:{self.server.server_address[1]}/"
+            self.send(403, json.dumps({"error": f"serve answers only its own page: open {url} (or localhost)"}).encode())
+
         def do_GET(self):
+            if not ours(self.command, self.headers):
+                return self.refuse()
             path = urllib.parse.unquote(urllib.parse.urlparse(self.path).path)
             if path == "/":
                 return self.send(200, page, "text/html; charset=utf-8")
@@ -1109,12 +1181,14 @@ def serve(proj, port=8765, minutes=0):
             self.send(200, open(f, "rb").read(), mimetypes.guess_type(f)[0] or "application/octet-stream")
 
         def do_POST(self):
+            if not ours(self.command, self.headers):
+                return self.refuse()
             if self.path != "/api/verdict":
                 return self.send(404, b"{}")
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
                 verdict(proj, body.get("id"), body.get("what"), body.get("reason", ""))
-            except (AssertionError, OSError, KeyError) as e:
+            except (AssertionError, OSError, KeyError, ValueError, TypeError, AttributeError) as e:
                 return self.send(400, json.dumps({"error": str(e)}).encode())
             self.send(200, b"{}")
 
@@ -1126,6 +1200,7 @@ def serve(proj, port=8765, minutes=0):
         t = threading.Timer(minutes * 60, srv.shutdown)
         t.daemon = True  # Ctrl-C before then still ends the process
         t.start()
+    port = srv.server_address[1]  # --port 0: the one the system gave
     print(f"http://127.0.0.1:{port}/  ({proj}; " + (f"stops after {minutes:g} min" if minutes else "Ctrl-C to stop") + ")", flush=True)
     srv.serve_forever()
 
