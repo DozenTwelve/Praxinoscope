@@ -204,6 +204,8 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
 5. ~~帧序列做全~~（2026-12-01 做了，见下面"第 5 项的决定"）：对齐、钉住不动的部分、精灵表、动画预览，程序生成的动作（晃身体、换色）。
 6. ~~导出给引擎~~（2026-12-01 做了，见下面"第 6 项的决定"）：图集 + 元数据。
 7. 3D：Blender（本机已装，`/opt/homebrew/bin/blender`），2D 转 3D 多半要用外部 API（用户）。先查 GitHub 和各家 API。（2026-12-01 调研写在 `review/3d.md`；3D 转 2D 的 `turn` 做了，见下面"第 7 项的决定"；2D 转 3D 只有建议：先接 fal.ai。）
+   - 7b（用户 2026-12-01 定）：2D 转 3D 接 fal.ai，用户有密钥，回来给。密钥只走环境变量 `FAL_KEY`，不进仓库、不进日志、不写进 out/*.json。
+   - 7c（用户 2026-12-01 定）：后面做 3D 要参考 Blender 官方的做法。官方的是 Blender Lab 的 MCP 服务（`projects.blender.org/lab/blender_mcp`，GPL3+，要 Blender 5.1+，本机是 5.3）：插件跑在开着的 Blender 里，MCP 服务经 TCP 转发；工具有查 API 文档、看场景、`render_thumbnail_to_path`/`render_viewport_to_path`、`execute_blender_code`（官方说是最后手段）。它的 `mcp/blmcp/data/prompts.yml` 是给模型的规矩（先看场景再改、不要猜缺的值、先设好 mode 和选中对象、bmesh 改完要写回），`data/api`、`data/manual` 是随包的 bpy 文档。照这些改 `turn.py` 的写法和 SKILL.md 的 3D 段落；GPL 代码只参考，不抄进来。没有官方 SKILL.md。
 8. ~~探索~~（2026-12-01 做了，见下面"第 8 项的决定"）：画风 × 主体自动写清单、拼对比矩阵、收窄成风格包。
 9. 形态 B：Codex 自己读 SKILL.md 跑。
 10. 冷启动验收：装进 `~/.claude/skills`，新会话、新的小项目，只靠 SKILL.md 走一遍。
