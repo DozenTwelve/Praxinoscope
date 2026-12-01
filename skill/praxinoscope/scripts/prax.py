@@ -20,7 +20,7 @@
     python3 prax.py describe PROJECT PIC [PIC ...] --ask "Write a style guide …"   # Codex looks, writes, draws nothing
     uv run --with pillow prax.py ref   PROJECT URL NAME [--note "what it is"]     # a reference from the web
     uv run --with pillow prax.py cut   PROJECT IMAGE --grid 6x4 [--box x0,y0,x1,y1] [--inset 0.03] [--name N]
-    python3 prax.py serve PROJECT [--port 8765]     # the asset library in a browser; keep / reject / accept
+    python3 prax.py serve PROJECT [--port 8765] [--minutes N]   # the asset library in a browser; keep / reject / accept; --minutes: stops by itself
     python3 prax.py explore PROJECT [--kind K] [--subject NAME="what it is" ...]   # every "## look: X" x subject
     uv run --with pillow prax.py matrix PROJECT OUT.png [--h 240]   # rows: looks, columns: subjects, gaps shown
     python3 prax.py narrow PROJECT LOOK[,LOOK] NEWDIR               # a chosen look -> a new style pack's start
@@ -1084,7 +1084,7 @@ def verdict(proj, aid, what, reason=""):
         f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\t{what}\t{reason}\n")
 
 
-def serve(proj, port=8765):
+def serve(proj, port=8765, minutes=0):
     import http.server, mimetypes, urllib.parse
     root = os.path.realpath(proj)
     page = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.html"), "rb").read()
@@ -1121,8 +1121,13 @@ def serve(proj, port=8765):
         def log_message(self, *a):
             pass
 
-    print(f"http://127.0.0.1:{port}/  ({proj}; Ctrl-C to stop)", flush=True)
-    http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
+    if minutes:  # a session that waits for its background jobs before its turn ends (coldstart 3) needs serve to end
+        t = threading.Timer(minutes * 60, srv.shutdown)
+        t.daemon = True  # Ctrl-C before then still ends the process
+        t.start()
+    print(f"http://127.0.0.1:{port}/  ({proj}; " + (f"stops after {minutes:g} min" if minutes else "Ctrl-C to stop") + ")", flush=True)
+    srv.serve_forever()
 
 
 def describe(proj, pictures, ask, effort="medium"):
@@ -1198,14 +1203,16 @@ def explore(proj, subjects=(), kind=None):
     """Write the exploration into the manifest: an entry <look>.<subject> with "look": <look> for every "## look:" in
     style.md and every subject. The look's paragraph is not copied into the entry: prompt() adds it after the subject,
     so editing one look makes only its row stale. subjects are NAME=text; with none, the subjects already in the
-    matrix (a new look gets its row). An existing entry only has its subject text and look brought up to date."""
+    matrix (a new look gets its row), each in the kind it already has (a wide scene stays wide). An existing entry
+    only has its subject text and look brought up to date."""
     blocks, _, assets, _ = load(proj)
     lks, old = looks(blocks), [a for a in assets.values() if a.get("look")]
     if not lks:
         sys.exit("explore: style.md has no '## look: NAME' sections")
-    subs = dict(s.split("=", 1) for s in subjects) or {a["id"][len(a["look"]) + 1:]: a["subject"] for a in old}
     kind = kind or next((a["kind"] for a in old), None)
-    if not subs or not kind or "kind: " + kind not in blocks:
+    subs = ({n: (t, kind) for n, t in (s.split("=", 1) for s in subjects)} or
+            {a["id"][len(a["look"]) + 1:]: (a["subject"], a["kind"]) for a in old})
+    if not subs or not all(k and "kind: " + k in blocks for _, k in subs.values()):
         sys.exit("explore: give --kind K (a '## kind: K' in style.md) and --subject NAME=\"text\" for each subject")
     bad = [n for n in lks + list(subs) if not re.fullmatch(r"[\w-]+", n)]
     assert not bad, f"look and subject names: letters, digits, _ and - only (they make the ids): {bad}"
@@ -1213,10 +1220,10 @@ def explore(proj, subjects=(), kind=None):
     entries = json.load(open(path))
     byid, added, changed = {a["id"]: a for a in entries}, 0, 0
     for lk in lks:
-        for name, text in subs.items():
+        for name, (text, k) in subs.items():
             a = byid.get(f"{lk}.{name}")
             if a is None:
-                entries.append({"id": f"{lk}.{name}", "kind": kind, "look": lk, "subject": text})
+                entries.append({"id": f"{lk}.{name}", "kind": k, "look": lk, "subject": text})
                 added += 1
             elif (a.get("subject"), a.get("look")) != (text, lk):
                 a.update(subject=text, look=lk)
@@ -1373,6 +1380,6 @@ if __name__ == "__main__":
     elif cmd == "narrow":
         narrow(proj, pos[2].split(","), pos[3])
     elif cmd == "serve":
-        serve(proj, int(opts.get("port", 8765)))
+        serve(proj, int(opts.get("port", 8765)), float(opts.get("minutes", 0)))
     else:
         sys.exit(__doc__)

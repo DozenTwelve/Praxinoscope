@@ -68,3 +68,50 @@
 - 风格包 v6：`/Users/a1212/Projects/prax-coldstart2/art/prax/style.md`
 
 结论：第二轮结束（2026-12-01）。上一轮的修补里，bake、尺寸写进 bake 行、地砖平面图视角都生效了；"直接要试做"时的交代来得太晚。新功能里 seq、bake、onion、export --godot 都被用上，explore/matrix/narrow/turn 这次用不着（用户没要选风格、没有 3D）。下一轮可以看：用户说"不知道要什么风格"时会不会走 explore。
+
+## 第三轮（2026-12-01）
+
+瘦身后的 skill（SKILL.md 本体约 2.8k token，细节在 `references/`，靠路由表指过去）。新会话在 `/Users/a1212/Projects/prax-coldstart3`（空文件夹），无头 `claude -p --output-format stream-json --verbose`，`--resume` 续聊，放行 Bash、Read、Write、Edit、Glob、Grep、WebSearch、WebFetch、Skill，没有跳过权限；FAL_KEY 从 `~/.zshrc` 读进环境，没打印。session `94079a27-a24e-4d78-a002-4e161068fe53`。用户第一句：
+
+> 我想做一个 2.5D 的小解谜游戏，关于一个在海底图书馆里修书的章鱼。画风我还完全没想好，想先看看几种很不一样的方向。主角、一个敌人（会吃书的鱼）、一个场景、一个道具（古老的潜水钟）各来一张。
+
+之后四句：①"剪纸的层次结构，配水墨的颜色。分辨率 1920×1080，主角在屏幕上大约 300 像素高。"（它第一轮问了尺寸）②"就 paperink，定下来。先只把这四样定好，别的以后再画。"③"潜水钟我想要个 3D 模型，转着看看。"④"可以，就这一个。海带不用去。" 共 5 轮。Codex 出图 51 张（探索 28，混搭变体 12，图书馆画错重画 6，narrow 重画 4，转 3D 用图 1），超了 20 张的预算；fal 1 次，$0.30。
+
+读了哪些 reference（从 stream-json 的工具调用数）：
+- 第 1 轮：`flows.md`（整篇 cat）、`lessons.md`（前 80 行）、`files.md` 和 `running.md`（grep explore/probe、尺寸）。
+- 第 2 轮：`running.md`、`codex.md`（grep 画幅和尺寸，查图书馆为什么成了方图）。
+- 第 3 轮：`files.md`（整篇 Read，写正式 kind 和 bake 行前）。
+- 第 4 轮：`3d.md`（整篇 cat，同时查 FAL_KEY 和 blender 在不在）。
+- 没读：`gathering.md`、`bake-sequences-motion.md`、`export.md`，这次都用不着。
+
+记录（照前两轮的清单）：
+- 1 ✓ 没人提，第一步就加载了 praxinoscope。
+- 2 ✓ 判断成"没有风格，要探索"，直接开画（用户要的就是看几种方向）；画前一条消息说清 7 种画风、4 个对象、视角、没有参考，假定 1920×1080、角色占屏高 1/4，并问了真实尺寸。
+- 3/4 —：探索不需要参考和反推。
+- 5 ✓ narrow 之后把 4 张参考（上）和新包重画（下）拼成 `compare.png` 给人看，还自己指出两处变化（主角多了围裙，鱼鳍更花）。
+- 6 ✓ narrow 后把 probe 换成 char、prop、bg 三个 kind，char/prop 透明底，写了 bake 行（主角 h 300、鱼按主角估、钟 450、背景 1920）；参考都是同一手画风的 style reference，带 role、不带 keep。
+- 7 ✓ 每轮停下等人。✗ 每次都在后台开 `serve`，无头 `claude -p` 要等后台任务结束才退出，第一轮画完后又挂了约 20 分钟（它把 serve 设成最多开 2 小时）；后面靠脚本在轮次结束后收掉 serve。换哪个 agent、哪个游戏都会这样。→ prax.py 和 SKILL 都修了（见下）。
+- 8 ✓ bake 了四样，`scene` 拼了 1920×1080 的游戏画面，并从画面里看出主角和鱼会融进蓝灰背景，给了两个改法让人选。
+- 9 没有自己写脚本绕过 prax.py 做 prax.py 能做的事；改 style.md 和 assets.json 用的是内联 python。唯一的例外是转台动图：自己用 PIL 拼了 `bell3d.turn.gif`（prax.py 其实能做，见下）。
+
+加看的几项：
+- 路由表 ✓：探索时去读 flows，写正式风格包时去读 files，要 3D 时去读 3d.md；没有"该读没读导致做错"的。
+- explore ✓ / matrix ✓：7 种画风 × 4 个对象，`matrix` 拼表，每种画风写了点评和推荐。✗ 加混搭画风时照 flows.md 跑了不带参数的 `explore`，三张图书馆被归进方图 kind，画成了"纸盒摆件"；它先以为是画风问题、加了规则重画一次（还是方的），再查 `out/*.json` 才找到根因，改 kind 重画。6 张白画。→ prax.py 修了（见下）。
+- narrow ✓（晚了一步）：用户说"剪纸的层次 + 水墨的颜色"，它没直接 narrow，先照 flows.md 第 4 步把混搭写成 3 种新画风再 explore 一轮（12 张，加上画错 6 张）；用户挑了 paperink 后才 `narrow explore paperink prax`。→ flows.md 改成：挑得清楚就直接 narrow。
+- lift 前征得同意、报价 ✓：读完 3d.md，先在新的 `lift` kind 里单独画了一张平光、无阴影的潜水钟（铁链改成顶环，"细长零件转 3D 容易断"），并排给人看；说明图会上传给 fal 和模型方、一次约 $0.30、背面是猜的、转出来不再像剪纸；停下问"可以上传吗"。得到同意后只 lift 了这一次。
+- turn ✓：`turn . models/bell.lift.glb bell3d --kind prop --views 8 --angle 20 --exposure 1 --size 512`，默认打光 `soft`，曝光 +1（照 3d.md 写的"lift 出来的模型暗一档"）。✗ 这个模型本来不暗，+1 让藤壶发白、颜色发艳；本地对比 `--exposure 0` 最接近原图。→ 3d.md 改了。
+- 结果它说得准：模型完整实心，背面猜成一圈舷窗，颜色偏蓝偏艳，海带成了贴面细条，剪纸质感没了；建议拿渲染当 keep 参考按 paperink 重画。
+
+修了什么（每条对应上面一条观察）：
+- prax.py：`explore` 不带参数给新画风补行时，每个对象沿用自己原来的 kind（宽图还是宽图），不再全用第一个条目的 kind；自检 `test_explore_writes_looks_times_subjects` 加了宽图对象这一步（图书馆画成方图）。
+- flows.md 第 4 步：挑得清楚（一行，或说清了的混搭）就直接 narrow，混搭在 narrow 里合成一段；第二轮变体只在挑不出来或要变体时做（多画 18 张）。
+- 3d.md：lift 的模型不一定暗，先用 `--views 1 --exposure 0` 渲一张和原图并排，再按需加曝光（潜水钟过曝）；要看转起来，给各视角同一个 `"seq"` 再 `bake`，出 `baked/<seq>.gif`，再跑 `turn` 会去掉 `"seq"`（自己拼 gif）。
+- prax.py：`serve --minutes N`，到时自己停；自检 `test_serve_stops_by_itself_after_minutes`。SKILL 的四道关：`serve` 放后台、提完问题就结束这一轮；会话要等后台任务才能结束时（无头 `claude -p`），给 `--minutes 60`，或者不开 serve，给总览图和命令（serve 挂住会话）。
+- 路由表没改：这次都指对了。
+
+产物（图片不进仓库）：
+- 矩阵：`/Users/a1212/Projects/prax-coldstart3/art/explore/matrix.png`；混搭变体：`/Users/a1212/Projects/prax-coldstart3/art/explore/round2.png`
+- narrow：风格包 `/Users/a1212/Projects/prax-coldstart3/art/prax/style.md`，参考与重画对照 `/Users/a1212/Projects/prax-coldstart3/art/prax/compare.png`，游戏画面 `/Users/a1212/Projects/prax-coldstart3/art/prax/scene.png`
+- 潜水钟：`/Users/a1212/Projects/prax-coldstart3/art/prax/models/bell.lift.glb`，8 方向总览 `/Users/a1212/Projects/prax-coldstart3/art/prax/turn.png`，动图 `/Users/a1212/Projects/prax-coldstart3/art/prax/bell3d.turn.gif`
+
+结论：第三轮结束（2026-12-01）。瘦身后的路由表能把人带到该读的 reference；explore、matrix、narrow、lift、turn 都用上了，lift 前的同意和报价做得完整。出的问题在 prax.py 的一处默认值（explore 补行的 kind）和 reference 里两句写得太死的话（第二轮必做、曝光 +1）。下一轮可以看：出图预算——探索 6–8 × 3–4 一上来就是 18–32 张，用户没说预算时要不要先报张数。

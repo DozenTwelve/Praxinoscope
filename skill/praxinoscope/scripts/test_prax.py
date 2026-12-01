@@ -262,9 +262,12 @@ def test_explore_writes_looks_times_subjects():
     assert "Black ink" not in p
     prax.explore(d)  # again, no subjects given: the ones already there; nothing new
     assert len(json.load(open(os.path.join(d, "assets.json")))) == 6
+    open(os.path.join(d, "style.md"), "a").write('\n## kind: wide\nspec: {"ar": "16:9"}\nA wide scene, landscape format 16:9.\n')
+    prax.explore(d, ["room=a library"], "wide")
     open(os.path.join(d, "style.md"), "a").write("\n## look: neon\nNeon glow.\n")
-    prax.explore(d)  # a new look gets its row
-    assert [a["id"] for a in json.load(open(os.path.join(d, "assets.json")))][-2:] == ["neon.hero", "neon.coin"]
+    prax.explore(d)  # a new look gets its row, each subject in its own kind (coldstart 3: the library came out square)
+    entries = json.load(open(os.path.join(d, "assets.json")))
+    assert [(a["id"], a["kind"]) for a in entries][-3:] == [("neon.hero", "probe"), ("neon.coin", "probe"), ("neon.room", "wide")]
     blocks, specs, assets, _ = prax.load(d)
     assert prax.lint(d, blocks, assets, specs) == ([], [])
     assets["pix.coin"]["look"] = "gone"
@@ -497,6 +500,22 @@ def test_lift_submits_once_keeps_the_key_secret_and_goes_stale_with_its_picture(
     finally:
         for k, v in env.items():
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
+def test_serve_stops_by_itself_after_minutes():
+    # coldstart 3: a headless session waits for its background jobs, and a serve that never ends hangs it
+    import threading, urllib.request
+    d = project('## style\nA game.\n', [])
+    t = threading.Thread(target=prax.serve, args=(d, 8797, 0.02), daemon=True)
+    t.start()
+    for _ in range(50):
+        try:
+            assert urllib.request.urlopen("http://127.0.0.1:8797/").status == 200
+            break
+        except OSError:
+            t.join(0.05)
+    t.join(10)
+    assert not t.is_alive(), "serve --minutes did not stop"
 
 
 if __name__ == "__main__":

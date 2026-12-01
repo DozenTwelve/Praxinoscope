@@ -42,7 +42,7 @@ Read the project: the art folders, how many pictures and what sizes, whether the
 
 ## Four gates
 
-The agent cannot tell whether something "belongs to this family" (doomer test: the drummer was drawn correctly, and the person saw at once it was "not this series"). At a gate, stop: start `serve` and let the person decide on the page (or show contact sheets and preview shots).
+The agent cannot tell whether something "belongs to this family" (doomer test: the drummer was drawn correctly, and the person saw at once it was "not this series"). At a gate, stop: start `serve` in the background, end your turn with the question, and let the person decide on the page (or show contact sheets and preview shots). If your session waits for its background jobs before the turn can end (headless `claude -p`), a plain `serve` hangs it: give `--minutes 60`, or skip `serve`, show the sheets and give the person the command.
 
 1. **Entry point**: the table above, confirmed by the person.
 2. **Style**: when exploring, the person picks; when reversing, the person confirms the anchors and the style pack.
@@ -117,7 +117,7 @@ The script is this skill's `scripts/prax.py`.
 python3 prax.py run PROJECT --par 2 --wait 1800      # draw everything not drawn yet; --only a,b for just those
 python3 prax.py run PROJECT --stale 1                  # move stale pictures to _rejected/<id>.stale.png and redraw
 python3 prax.py status PROJECT                         # drawn, blocked, stale, manifest mistakes
-python3 prax.py serve PROJECT                          # the asset library at http://127.0.0.1:8765: keep / reject / accept
+python3 prax.py serve PROJECT [--minutes 60]          # the asset library at http://127.0.0.1:8765: keep / reject / accept
 python3 prax.py take PROJECT ID [PICTURE]              # Codex drawing in its own session: the prompt, then file the picture
 python3 prax.py describe PROJECT refs/a.png refs/b.png --ask "…"   # Codex looks and writes, draws nothing
 uv run --with pillow prax.py ref PROJECT URL NAME --note "…"      # one reference from the web, source recorded
