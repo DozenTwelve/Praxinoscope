@@ -370,6 +370,16 @@ def test_turn_renders_are_entries_codex_never_draws_and_stale_follows_the_model(
     assert not os.path.exists(os.path.join(d, "log.tsv")) and os.path.exists(prax.out_png(d, "m.walk.e.01"))
 
 
+def test_scene_repeats_a_floor_tile():
+    d = project("## kind: k\nA.\n", [])
+    tile = Image.new("RGB", (16, 16), (10, 10, 10))
+    tile.putpixel((0, 0), (255, 0, 0))
+    tile.save(os.path.join(d, "tile.png"))
+    prax.scene(d, os.path.join(d, "s.png"), "40x20", "tile.png")
+    s = Image.open(os.path.join(d, "s.png")).convert("RGB")
+    assert s.size == (40, 20) and s.getpixel((16, 16)) == s.getpixel((32, 0)) == (255, 0, 0) and s.getpixel((8, 8)) == (10, 10, 10)
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

@@ -381,11 +381,16 @@ def scene(proj, out, size="1280x720", fill=None, puts=(), say=None, pixel=1):
     W, H = map(int, size.split("x"))
     frame = Image.new("RGB", (W, H), (0, 0, 0))
     rs = Image.NEAREST if pixel > 1 else Image.LANCZOS
-    if fill:  # cover the frame, centred
+    if fill:  # cover the frame, centred; a picture smaller than the frame both ways is a floor tile: repeat it
         im = Image.open(resolve(proj, assets, fill)).convert("RGB")
-        s = max(W / im.width, H / im.height)
-        im = im.resize((round(im.width * s), round(im.height * s)), rs)
-        frame.paste(im, ((W - im.width) // 2, (H - im.height) // 2))
+        if im.width < W and im.height < H:
+            for x in range(0, W, im.width):
+                for y in range(0, H, im.height):
+                    frame.paste(im, (x, y))
+        else:
+            s = max(W / im.width, H / im.height)
+            im = im.resize((round(im.width * s), round(im.height * s)), rs)
+            frame.paste(im, ((W - im.width) // 2, (H - im.height) // 2))
     for p in puts:  # ITEM:x:y:h, x the centre, y the foot, h the height, all in frame pixels
         item, x, y, h = p.rsplit(":", 3)
         im = Image.open(resolve(proj, assets, item)).convert("RGBA")
