@@ -11,6 +11,8 @@
     uv run --with pillow prax.py bake  PROJECT [--only ID,ID] [--force 1]   # sequences ("seq" in the manifest) as one
     uv run --with pillow prax.py motion PROJECT ID|SEQ NAME [--bob 0.05] [--frames 4] [--swap aaaaaa:bbbbbb,...] [--ms 125]
     uv run --with pillow prax.py export PROJECT [--out DIR] [--max 2048] [--pad 2] [--extrude 1] [--godot 1]
+    python3 prax.py turn  PROJECT MODEL.glb NAME --kind KIND [--views 8] [--angle 30] [--ortho 1] [--size 512]
+                                       [--action Walk] [--fps 12]          # Blender renders, not Codex drawings
     python3 prax.py describe PROJECT PIC [PIC ...] --ask "Write a style guide …"   # Codex looks, writes, draws nothing
     uv run --with pillow prax.py ref   PROJECT URL NAME [--note "what it is"]     # a reference from the web
     uv run --with pillow prax.py cut   PROJECT IMAGE --grid 6x4 [--box x0,y0,x1,y1] [--inset 0.03] [--name N]
@@ -140,6 +142,10 @@ def stale(proj, blocks, assets):
         if not os.path.exists(out_png(proj, aid)) or not os.path.exists(side):
             continue
         rec = json.load(open(side))
+        if a.get("render"):  # rendered by turn, not drawn: no prompt to compare
+            if turn_stale(proj, a, rec):
+                why[aid] = turn_stale(proj, a, rec)
+            continue
         ok = rec.get("accepted", {})
         since = max(str(rec.get("drawn", "")), str(ok.get("at", "")))
         if prompt(blocks, a) not in (rec.get("prompt"), ok.get("prompt")):
@@ -207,6 +213,8 @@ def run(proj, args):
         sys.exit("\n".join("lint: " + e for e in err) + "\nfix assets.json / style.md first")
     if args.get("stale"):  # move the stale ones aside (kept for comparison), then they are simply not drawn yet
         old = {k: v for k, v in stale(proj, blocks, assets).items() if only is None or k in only}
+        for k in [k for k in old if assets[k].get("render")]:  # Codex does not draw these
+            print(f"{k}\tstale ({old.pop(k)}), rendered: run turn again")
         os.makedirs(os.path.join(proj, "_rejected"), exist_ok=True)
         for aid, why in old.items():
             for ext in (".png", ".json"):
@@ -216,7 +224,7 @@ def run(proj, args):
         blocks, _, assets, version = load(proj)
         blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
         todo = [a for a in assets.values() if not os.path.exists(out_png(proj, a["id"])) and a["id"] not in blocked
-                and (only is None or a["id"] in only)]
+                and (only is None or a["id"] in only) and not a.get("render")]  # renders come from turn
         tries, fails, quota = {}, [0], threading.Event()
 
         def ready(a):
@@ -467,10 +475,12 @@ def bake(proj, args):
     only = set(args["only"].split(",")) if args.get("only") else None
     os.makedirs(os.path.join(proj, "baked"), exist_ok=True)
     n, groups = 0, seqs(assets)
+    # a render's frame is the camera's, the same for every view and frame: keep it whole, nothing to align
+    fixed = lambda a, b: {**b, "align": False, "crop": False} if a.get("render") and b is not None else b
     fresh = lambda aid: os.path.exists(os.path.join(proj, "baked", aid + ".png")) and \
         os.path.getmtime(os.path.join(proj, "baked", aid + ".png")) >= os.path.getmtime(out_png(proj, aid))
     for aid, a in assets.items():
-        b, src, dst = specs.get("kind: " + a["kind"], {}).get("bake"), out_png(proj, aid), os.path.join(proj, "baked", aid + ".png")
+        b, src, dst = fixed(a, specs.get("kind: " + a["kind"], {}).get("bake")), out_png(proj, aid), os.path.join(proj, "baked", aid + ".png")
         if a.get("seq") or b is None or not os.path.exists(src) or (only and aid not in only):
             continue
         if not args.get("force") and fresh(aid):
@@ -485,7 +495,7 @@ def bake(proj, args):
             continue
         if not args.get("force") and all(map(fresh, ids)) and os.path.exists(os.path.join(proj, "baked", name + ".sheet.json")):
             continue
-        bake_seq(proj, name, ids, assets, specs.get("kind: " + assets[ids[0]]["kind"], {}).get("bake") or {})
+        bake_seq(proj, name, ids, assets, fixed(assets[ids[0]], specs.get("kind: " + assets[ids[0]]["kind"], {}).get("bake") or {}))
         n += len(ids)
     print(f"baked {n}")
 
@@ -572,18 +582,21 @@ def bake_seq(proj, name, ids, assets, b):
         frames.append(f)
         print(f"{aid}\tscale {p[0]} shift {p[1]},{p[2]}\tpinned {share:.0%} of the drawing" +
               ("\tWARN little stays as in frame 0: redrawn, not moved? see the onion picture" if share < 0.2 else ""))
-    boxes = [ink(f).point(lambda v: 255 if v > b.get("alpha", 128) else 0).getbbox() for f in frames]
+    boxes = [ink(f).point(lambda v: 255 if v > b.get("alpha", 128) else 0).getbbox() for f in frames] if b.get("crop", True) else []
     boxes = [x for x in boxes if x] or [(0, 0, *ims[0].size)]
     box = (min(x[0] for x in boxes), min(x[1] for x in boxes), max(x[2] for x in boxes), max(x[3] for x in boxes))
     out = [bake_one(f.crop(box), {**b, "crop": False}) for f in frames]
     for aid, f in zip(ids, out):
         f.save(os.path.join(proj, "baked", aid + ".png"))
-    write_seq(proj, name, out, [assets[i].get("ms", 125) for i in ids], ids)
+    side = os.path.join(proj, "out", ids[0] + ".json")  # a render knows where the floor is, the same in every view
+    g = json.load(open(side)).get("ground") if assets[ids[0]].get("render") and os.path.exists(side) else None
+    write_seq(proj, name, out, [assets[i].get("ms", 125) for i in ids], ids,
+              g and [round(g[0] * out[0].width), round(g[1] * out[0].height)])
 
 
-def write_seq(proj, name, frames, ms, labels):
+def write_seq(proj, name, frames, ms, labels, anchor=None):
     """Frames of one size -> baked/<name>.sheet.png and .sheet.json (one row; each frame's rectangle, order and ms; the
-    anchor: bottom centre of frame 0's drawing, the same point in every frame), .gif to watch, .onion.png to see what
+    anchor, unless given: bottom centre of frame 0's drawing, the same point in every frame), .gif to watch, .onion.png to see what
     changes: the frames, and under each one in pink where it differs from frame 0."""
     from PIL import Image, ImageChops
     W, H = frames[0].size
@@ -594,7 +607,7 @@ def write_seq(proj, name, frames, ms, labels):
         sheet.paste(f, (i * W, 0))
     sheet.save(base + ".sheet.png")
     a = ink(frames[0]).getbbox() or (0, 0, W, H)
-    json.dump({"image": os.path.basename(base) + ".sheet.png", "size": [sheet.width, H], "anchor": [(a[0] + a[2]) // 2, a[3]],
+    json.dump({"image": os.path.basename(base) + ".sheet.png", "size": [sheet.width, H], "anchor": anchor or [(a[0] + a[2]) // 2, a[3]],
                "frames": [{"id": l, "x": i * W, "y": 0, "w": W, "h": H, "ms": m} for i, (l, m) in enumerate(zip(labels, ms))]},
               open(base + ".sheet.json", "w"), indent=1)
     k = max(1, 256 // H)  # watch small sprites enlarged, pixel for pixel
@@ -782,6 +795,85 @@ def godot_frames(path, image, anims, frames):
         f.write(f'[gd_resource type="SpriteFrames" load_steps={len(subs) + 2} format=3]\n\n'
                 f'[ext_resource type="Texture2D" path="{image}" id="1"]\n\n' + "\n".join(subs) +
                 f'\n[resource]\nanimations = [{", ".join(out)}]\n')
+
+
+# ---------- turn: sprites rendered from a 3D model with Blender, not drawn ----------
+
+COMPASS = ["s", "sw", "w", "nw", "n", "ne", "e", "se"]  # the way the model faces on screen; s is towards the viewer
+
+
+def turn_ids(name, views, action=None, frames=1):
+    """(view, frame, id) for every render: name.<dir>, or name.<action>.<dir>.<frame> (its sequence: the id without
+    the frame). dir is a compass point for 1, 2, 4 or 8 views, otherwise the camera's angle in degrees."""
+    dirs = [COMPASS[v * 8 // views] if 8 % views == 0 else f"{v * 360 // views:03d}" for v in range(views)]
+    act = re.sub(r"\W+", "-", action.lower()) if action else None
+    return [(v, k, f"{name}.{act}.{d}.{k:02d}" if act else f"{name}.{d}") for v, d in enumerate(dirs) for k in range(frames)]
+
+
+_sha = {}
+
+
+def file_sha1(path):
+    key = (path, os.path.getmtime(path), os.path.getsize(path))
+    if key not in _sha:
+        _sha[key] = hashlib.sha1(open(path, "rb").read()).hexdigest()[:12]
+    return _sha[key]
+
+
+def turn_stale(proj, a, rec):
+    """Why a rendered picture is stale, or "": the manifest's camera is not the one it was rendered with, or the
+    model file is not the same any more. No prompt: Codex never drew it."""
+    model = os.path.join(proj, a["render"]["model"])
+    return ("render settings changed" if rec.get("render") != a["render"] else
+            f"model missing: {a['render']['model']}" if not os.path.exists(model) else
+            "model changed" if file_sha1(model) != rec.get("model_sha1") else "")
+
+
+def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, action=None, fps=12):
+    """A glTF/glb model -> out/<id>.png + out/<id>.json for every view (and every frame of an action), rendered by
+    Blender (scripts/turn.py), and the entries in assets.json. Each entry carries "render": the model and the camera.
+    run never sends one to Codex; stale asks only whether the model or the camera changed (turn_stale). An action
+    gives one sequence per direction. Running it again with the same name and action replaces those entries."""
+    blocks, _, assets, version = load(proj)
+    if "kind: " + kind not in blocks:
+        sys.exit(f"turn: style.md has no '## kind: {kind}'; add one (its bake: line bakes the renders)")
+    src = os.path.abspath(model)
+    rel = os.path.relpath(src, os.path.abspath(proj)) if src.startswith(os.path.abspath(proj) + os.sep) else src
+    path = os.path.join(proj, "assets.json")
+    mine = lambda a: a.get("render") and a["render"]["action"] == action and a["id"].startswith(name + ".")
+    kept = [a for a in json.load(open(path)) if not mine(a)]
+    blender = os.environ.get("BLENDER") or shutil.which("blender") or "/Applications/Blender.app/Contents/MacOS/Blender"
+    job = {"model": src, "views": views, "angle": angle, "ortho": ortho, "size": size, "action": action, "fps": fps}
+    with tempfile.TemporaryDirectory() as tmp:
+        json.dump(job, open(os.path.join(tmp, "job.json"), "w"))
+        t = time.time()
+        p = subprocess.run([blender, "-b", "--factory-startup", "-P", os.path.join(os.path.dirname(os.path.abspath(__file__)), "turn.py"),
+                            "--", os.path.join(tmp, "job.json"), tmp], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if not os.path.exists(os.path.join(tmp, "result.json")):
+            sys.exit("turn: Blender did not finish\n" + "\n".join((p.stdout + p.stderr).strip().splitlines()[-8:]))
+        res = json.load(open(os.path.join(tmp, "result.json")))
+        renders = turn_ids(name, views, action, res["frames"])
+        clash = {aid for _, _, aid in renders} & {a["id"] for a in kept}
+        if clash:
+            sys.exit("turn: these ids are already in assets.json and not from this turn: " + ", ".join(sorted(clash)))
+        os.makedirs(os.path.join(proj, "out"), exist_ok=True)
+        sha, now, secs, new = file_sha1(src), time.strftime("%Y-%m-%d %H:%M:%S"), round((time.time() - t) / len(renders), 1), []
+        for v, k, aid in renders:
+            shutil.copy(os.path.join(tmp, f"v{v}_f{k}.png"), out_png(proj, aid))
+            render = {"model": rel, "action": action, "view": v, "views": views, "angle": angle, "ortho": ortho,
+                      "size": size, "fps": fps, "frame": k}
+            say = f"rendered by Blender from {rel}, view {v}/{views}, camera {angle} degrees down" + \
+                  (f", {action} frame {k}" if action else "")
+            a = {"id": aid, "kind": kind, "subject": say, "render": render}
+            if action:
+                a.update(seq=aid.rsplit(".", 1)[0], ms=res["ms"])
+            new.append(a)
+            json.dump({"id": aid, "kind": kind, "style": version, "refs": [], "render": render, "model_sha1": sha,
+                       "prompt": say, "drawn": now, "seconds": secs, "ground": res["ground"]},
+                      open(os.path.join(proj, "out", aid + ".json"), "w"), ensure_ascii=False, indent=1)
+    json.dump(kept + new, open(path, "w"), ensure_ascii=False, indent=1)
+    print(f"{len(renders)} renders ({views} views" + (f" x {res['frames']} frames of {action}, {res['ms']} ms each" if action else "")
+          + f") in out/, {res['engine']}; the model's actions: {', '.join(res['actions']) or 'none'}")
 
 
 # ---------- serve: the asset library, and where a person says yes / no ----------
@@ -1104,6 +1196,10 @@ if __name__ == "__main__":
     elif cmd == "export":
         export(proj, opts.get("out"), int(opts.get("max", 2048)), int(opts.get("pad", 2)), int(opts.get("extrude", 1)),
                opts.get("godot", "0") not in ("0", ""))
+    elif cmd == "turn":
+        turn(proj, pos[2], pos[3], opts.get("kind") or sys.exit("turn: --kind KIND (a '## kind:' in style.md)"),
+             int(opts.get("views", 8)), float(opts.get("angle", 30)), opts.get("ortho", "1") not in ("0", ""),
+             int(opts.get("size", 512)), opts.get("action"), float(opts.get("fps", 12)))
     elif cmd == "describe":
         describe(proj, pos[2:], opts["ask"], opts.get("effort", "medium"))
     elif cmd == "ref":

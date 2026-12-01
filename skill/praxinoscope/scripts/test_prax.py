@@ -312,6 +312,64 @@ def test_narrow_makes_a_pack_that_loads_and_lints():
     assert len(prax.load(d)[2]) == 6  # the exploration is untouched
 
 
+
+def fake_blender(d, frames):
+    """Stands in for Blender running turn.py: a picture per view and frame, and result.json."""
+    pic = os.path.join(d, "pic.png")
+    im = Image.new("RGBA", (64, 64))
+    ImageDraw.Draw(im).rectangle((20, 10, 43, 50), fill=(200, 90, 30, 255))
+    im.save(pic)
+    exe = os.path.join(d, "blender")
+    open(exe, "w").write(f"""#!{sys.executable}
+import json, shutil, sys
+job, out = sys.argv[sys.argv.index("--") + 1:][:2]
+job = json.load(open(job))
+n = {frames} if job["action"] else 1
+for v in range(job["views"]):
+    for k in range(n):
+        shutil.copy({pic!r}, f"{{out}}/v{{v}}_f{{k}}.png")
+json.dump({{"frames": n, "ms": 100, "actions": ["Walk"], "engine": "fake", "ground": [0.5, 0.8]}}, open(out + "/result.json", "w"))
+""")
+    os.chmod(exe, 0o755)
+    return exe
+
+
+def test_turn_renders_are_entries_codex_never_draws_and_stale_follows_the_model():
+    d = project('## kind: k\nbake: {"size": 32}\nA render.\n', [{"id": "hero", "kind": "k", "subject": "x"}])
+    os.makedirs(os.path.join(d, "models"))
+    os.makedirs(os.path.join(d, "out"))
+    blocks, _, assets, _ = prax.load(d)
+    Image.new("RGB", (4, 4)).save(prax.out_png(d, "hero"))  # drawn by Codex earlier
+    json.dump({"prompt": prax.prompt(blocks, assets["hero"]), "drawn": "2026-12-01 10:00:00"}, open(os.path.join(d, "out", "hero.json"), "w"))
+    model = os.path.join(d, "models", "m.glb")
+    open(model, "wb").write(b"glb one")
+    os.environ["BLENDER"] = fake_blender(d, 3)
+    try:
+        prax.turn(d, model, "m", "k", views=4, action="Walk")
+        prax.turn(d, model, "m", "k", views=4)
+        prax.turn(d, model, "m", "k", views=4, action="Walk")  # again: replaces its entries, adds none
+    finally:
+        del os.environ["BLENDER"]
+    blocks, specs, assets, _ = prax.load(d)
+    assert list(assets)[0] == "hero" and len(assets) == 1 + 4 + 4 * 3, list(assets)
+    assert [a for a in assets if a.startswith("m.walk.w.")] == ["m.walk.w.00", "m.walk.w.01", "m.walk.w.02"]
+    assert set(prax.seqs(assets)) == {"m.walk.s", "m.walk.w", "m.walk.n", "m.walk.e"} and {"m.s", "m.w", "m.n", "m.e"} < set(assets)
+    rec = json.load(open(os.path.join(d, "out", "m.walk.e.01.json")))
+    assert rec["render"] == assets["m.walk.e.01"]["render"] and rec["render"]["model"] == "models/m.glb" and rec["render"]["frame"] == 1
+    assert prax.lint(d, blocks, assets, specs)[0] == [] and prax.stale(d, blocks, assets) == {}
+    prax.bake(d, {})  # the camera's frame for every view and frame: not cropped to each drawing, so one size for all
+    assert {Image.open(os.path.join(d, "baked", a + ".png")).size for a in assets if a != "hero"} == {(32, 32)}
+    assert json.load(open(os.path.join(d, "baked", "m.walk.n.sheet.json")))["anchor"] == [16, 26]  # the floor, from Blender
+    open(model, "wb").write(b"glb two")
+    assets["m.s"]["render"]["angle"] = 45
+    why = prax.stale(d, blocks, assets)
+    assert why["m.s"] == "render settings changed" and why["m.walk.e.01"] == "model changed" and "hero" not in why, why
+    os.remove(prax.out_png(d, "m.n"))
+    json.dump(list(assets.values()), open(os.path.join(d, "assets.json"), "w"))
+    prax.run(d, {"stale": "1"})  # renders are neither moved aside nor sent to Codex, missing or stale
+    assert not os.path.exists(os.path.join(d, "log.tsv")) and os.path.exists(prax.out_png(d, "m.walk.e.01"))
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
