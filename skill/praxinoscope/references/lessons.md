@@ -12,6 +12,7 @@ Codex's habits and prompt-writing tricks that hold for any game. All of it was l
 ## Framing, size, viewpoint
 
 - Wide subjects get a landscape canvas; for bosses, say "the head is 1/N of the height".
+- A platform or ledge is its own wide kind, not a square one, and the kind's words say so: `"ar": "3:1"` and "Landscape format 3:1, three times as wide as tall: one long, flat platform piece". Asked for at 1:1, half of Tock's six came out 3:1 or 3:2, which suited them better. A piece as tall as it is wide (a gear to stand on) stays in a square kind.
 - Fix the viewpoint in words: for a top-down game write "like a floor plan, only the top surface visible", or tall things (arcade cabinets, fridges) come out in 3/4 view and mix with the rest.
 - A background that other things stand on (a map, a board, a room) must say where the empty space is and how much ("wide open grass on both sides of the path for towers"); otherwise the model fills every corner (cold-start test: towers had nowhere to stand).
 - Give sizes as ratios ("the body is about 1/3 of the picture's width"), not "small and clear"; things of one kind must share a size, which only shows in a scene. Bake a kind of tall and wide things by `size` (the long side): by `h` a low, wide one comes out far bigger.

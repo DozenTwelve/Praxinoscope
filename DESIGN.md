@@ -204,7 +204,7 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
 5. ~~帧序列做全~~（2026-12-01 做了，见下面"第 5 项的决定"）：对齐、钉住不动的部分、精灵表、动画预览，程序生成的动作（晃身体、换色）。
 6. ~~导出给引擎~~（2026-12-01 做了，见下面"第 6 项的决定"）：图集 + 元数据。
 7. 3D：Blender（本机已装，`/opt/homebrew/bin/blender`），2D 转 3D 多半要用外部 API（用户）。先查 GitHub 和各家 API。（2026-12-01 调研写在 `review/3d.md`；3D 转 2D 的 `turn` 做了，见下面"第 7 项的决定"；2D 转 3D 只有建议：先接 fal.ai。）
-   - 7b（用户 2026-12-01 定）：2D 转 3D 接 fal.ai，用户有密钥，回来给。密钥只走环境变量 `FAL_KEY`，不进仓库、不进日志、不写进 out/*.json。2026-12-01 实测：新账户充了 $10，后台显示余额，但网页和 API 都拒（"User is locked. Reason: Exhausted balance."），Discord 上别的新用户同时也报了，是 fal 那边的事。客户端遇到 locked 或余额不足：一次就停，不重试，告诉人去 billing 或找 fal 客服。默认的 API 密钥查不了余额（`/v1/account/billing` 要 BILLING 权限）。2026-12-01 做了 `lift PROJECT ID`（`0d333a8`）：`out/ID.png` 缩到 1024 后以 data URI 提交到 fal 队列，轮询完成后下载 `models/ID.glb`，`models/ID.json` 记端点、参数、request_id、源图 sha1 和估价；密钥用 `curl -K -` 从 stdin 传，不进命令行参数、文件和输出；只提交一次，被锁或余额不足就停；超时给出 `--resume`；源图重画后 `status` 报模型过时。还没做：`--resume` 记录的是续取时的源图 sha1；没有 `texture_size` 参数。
+   - 7b（用户 2026-12-01 定）：2D 转 3D 接 fal.ai，用户有密钥，回来给。密钥只走环境变量 `FAL_KEY`，不进仓库、不进日志、不写进 out/*.json。2026-12-01 实测：新账户充了 $10，后台显示余额，但网页和 API 都拒（"User is locked. Reason: Exhausted balance."），Discord 上别的新用户同时也报了，是 fal 那边的事。客户端遇到 locked 或余额不足：一次就停，不重试，告诉人去 billing 或找 fal 客服。默认的 API 密钥查不了余额（`/v1/account/billing` 要 BILLING 权限）。2026-12-01 做了 `lift PROJECT ID`（`0d333a8`）：`out/ID.png` 缩到 1024 后以 data URI 提交到 fal 队列，轮询完成后下载 `models/ID.glb`，`models/ID.json` 记端点、参数、request_id、源图 sha1 和估价；密钥用 `curl -K -` 从 stdin 传，不进命令行参数、文件和输出；只提交一次，被锁或余额不足就停；超时给出 `--resume`；源图重画后 `status` 报模型过时。`--resume` 现在按提交时记下的源图 sha1 和参数归档（`models/pending/<id>.json`）。还没做：没有 `texture_size` 参数。
    - 7c（用户 2026-12-01 定）：后面做 3D 要参考 Blender 官方的做法。官方的是 Blender Lab 的 MCP 服务（`projects.blender.org/lab/blender_mcp`，GPL3+，要 Blender 5.1+，本机是 5.3）：插件跑在开着的 Blender 里，MCP 服务经 TCP 转发；工具有查 API 文档、看场景、`render_thumbnail_to_path`/`render_viewport_to_path`、`execute_blender_code`（官方说是最后手段）。它的 `mcp/blmcp/data/prompts.yml` 是给模型的规矩（先看场景再改、不要猜缺的值、先设好 mode 和选中对象、bmesh 改完要写回），`data/api`、`data/manual` 是随包的 bpy 文档。照这些改 `turn.py` 的写法和 SKILL.md 的 3D 段落；GPL 代码只参考，不抄进来。没有官方 SKILL.md。用户另给了 [EL4CTEO/blender-skills](https://github.com/EL4CTEO/blender-skills)（社区的，不是 Blender 基金会出的；MIT，3.7k 星，28 个 skill，在 Blender 5.3 上测过；带 MCP 时在开着的 Blender 里干活，不带就后台跑）。MIT 许可，代码可以改了用，注明来源即可，是实际要照着做的参考：`blender-rendering`（色彩变换：AgX 是默认，要和像素值对得上的图形输出用 Standard；整体亮度靠 exposure 调，不靠灯光功率）、`blender-lighting-lookdev`、`blender-stylized-npr`（平涂和卡通）、`blender-core`（5.x 的 API 规矩）。以后接 fal 模型的绑骨和动作看 `blender-character-rigging`、`blender-animation`，减面看 `blender-game-optimization`，出引擎看 `blender-export-pipelines`、`blender-asset-qa`。（2026-12-01 `turn` 的打光和写法照这些改了，见"第 7 项的决定"的"打光"一条，实测在 `review/3d.md` 最后一节。）
 8. ~~探索~~（2026-12-01 做了，见下面"第 8 项的决定"）：画风 × 主体自动写清单、拼对比矩阵、收窄成风格包。
 9. ~~形态 B~~（2026-12-01 做了，见下面"第 9 项的决定"）：Codex 自己读 SKILL.md 跑。
@@ -273,7 +273,7 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
   - 默认改成 soft：三个 fal 模型和 Fox 上，studio 都比贴图本色暗（robot 86 对 98），主光从左上来，朝镜头的面偏暗；soft 和贴图本色差不多或略亮，游戏精灵要先看得清颜色。要更有立体感用 studio。
   - `--exposure 1`：lift 出来的模型比原图暗约一档，flat 加一档后 robot 132 对原图 130，chest 103 对 106（颜色也对得上）。不默认加：Fox 这种正常贴图会过曝；女站务员原图本身就暗（44），贴图 39。
   - 写法照官方规矩改的（只改相关的）：开头 `read_factory_settings(use_empty=True)` 建空场景，不删启动场景里的东西了；导入失败、模型里没有网格、渲染失败，都带上下文退出（模型路径、对象名、方向和帧、引擎），以前是 Python 报错栈。没改的：只用到导入和渲染两个算子，都不依赖选中和 mode，空场景本来就是 Object mode；读包围盒前 `frame_set` 已经更新 depsgraph，算地面点前有 `view_layer.update()`。
-- **没做**：卡通着色、描边、像素化（交给 bake 的色板或 Codex 重画）；flat 不带 glTF 的自发光（emissive），原图里发光的部分要靠贴图本身；模型正面不是 +Z 时的转向参数；单张静止图在 export 里没有 pivot（画面一样大，引擎默认 pivot 也一致）；2D 转 3D 的 API 客户端。
+- **没做**：卡通着色、描边、像素化（交给 bake 的色板或 Codex 重画）；flat 不带 glTF 的自发光（emissive），原图里发光的部分要靠贴图本身；模型正面不是 +Z 时的转向参数；单张静止图在 export 里没有 pivot（画面一样大，引擎默认 pivot 也一致）。2D 转 3D 的 API 客户端后来做了，就是 `lift`。
 
 12. ~~照 EL4CTEO/blender-skills 整理 skill 本身~~（2026-12-01 做了，见下面"第 12 项的决定"；用户："我们可以参考它们不少东西"）。
    - **体量**：它每个 SKILL.md 约 2.5k token，description 不超过 400 字符，细节放在 `references/*.md`，SKILL.md 指到才读。我们的 SKILL.md 约 7k token，description 521 字符。拆成核心 SKILL.md（进入点、四道关、变与不变、清单、命令一览）加 references（探索、帧序列和 bake、导出、3D、Codex 形态、测试里学到的规矩）。
@@ -307,7 +307,7 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
 - **不搬目录**：官方文档说 plugin.json 的 `skills` 字段是"加在默认 `skills/` 扫描之外"，写 `"skills": "./skill/"` 就行，所以 `skill/praxinoscope/` 原地不动，家目录的符号链接不用改。`claude plugin validate .` 通过，认出 `praxinoscope:praxinoscope`；临时 HOME 里从本地路径 `plugin marketplace add` + `plugin install` 装上了。从 GitHub 装要仓库能访问（现在私有）。
 - **install.sh**：默认符号链接到 `~/.claude/skills` 和 `~/.agents/skills`，`--copy` 复制，`--uninstall` 删；那里已有一个不是本 skill 的文件夹就跳过。
 - **仓库**：AGENTS.md（CLAUDE.md 只有 `@AGENTS.md`）、CHANGELOG 0.1.0、frontmatter 加 license（先写 proprietary）、compatibility、`metadata.version`（版本放 metadata 下，是 Agent Skills 规范允许的写法，和 blender-skills 一样）。CI 跑自检、两个校验和安装脚本，不调 Codex、fal、Blender。
-- **没做**：status/check/lint 的 `--json`；有 Blender 的机器上真跑 turn 的测试；plugin.json 没写 license（`claude plugin validate --strict` 的目录检查要 SPDX id 或 LICENSE 文件，等用户定是否公开）；没有插件图标。
+- **没做**：status/check/lint 的 `--json`；有 Blender 的机器上真跑 turn 的测试；没有插件图标。（license 后来定了 MIT，plugin.json 和 `LICENSE` 都有。）
 
 ### 多后端（用户 2026-12-17 定）
 
@@ -325,3 +325,14 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
 - **还没做：OpenRouter 和自架服务器的真模型实测**。这两个后端目前只对着本机的假服务器测过（用户暂时没有这笔预算，2026-12-17 推迟）。reference、README、CHANGELOG 都写明了这一点，请试过的人开 issue 说结果。
 - **等用户定**：抠色键（给不会透明底的模型用；OpenRouter 上 69 个模型里 13 个会透明底）；画质和分辨率参数（现在用模型的默认值，GPT Image 会自己挑画质，也就自己定了价钱）；`BLOCKED` 要不要按后端分开记（现在被一个后端拒过的，换了后端也不再画，要换个 id）。
 - **不做**：`stale` 盯 `ar`、`alpha` 的改动，`check` 已经会标出不合的图；改格式时把 kind 的文字一起改，旧图就过时了。读 `Retry-After`（按 `--wait` 的秒数等）。
+
+### 画两个游戏时发现的小缺口（2026-12-17）
+
+来源：2026-12-01 用 skill 画 Night Orchard（怪物）和 Tock（平台游戏的环境）。
+
+- **`narrow` 先挑单个东西的图，没有才用场景**：Orchard 的乌鸦拿到的参考是宽幅场景，里面本来就有乌鸦。脚本只看形状：kind 的 `ar`，没写就看图本身；4:3 及更宽、或像手机屏那样竖长的算场景，`alpha` 的 kind 不算（抠出来的宽平台还是一个东西）。两个主体像不像脚本不知道，所以把每条拿到的参考打印出来，让 agent 改。
+- **`explore --drop`，不加新命令**：所有画风一起删，图挪到 `_rejected/<id>.dropped.png`；还有别的条目拿它当参考就拒绝。先写清单再挪图：反过来的话，清单写不进去时条目还在、图没了，下次 `run` 会重画。挪到一半失败就全部退回，原样重来。
+- **`scene` 里 id 指烘好的图**：高度才是怪物自己的高度。没烘或比原图旧就用原图，并说一行；序列按整组判断，因为每帧都含第 0 帧的像素。要原图就写 `out/<id>.png`。透明的图拿来铺底时按 alpha 贴在黑底上，不露出透明处藏着的颜色。
+- **平台单独一个宽 kind**：只改文档，写在 lessons.md。
+- **id 和 `seq` 名里的 `/` 一律报错**（同一个检查；`seq` 里的 `../` 会写到 `baked/` 外面）：查过，没有项目用；子文件夹本来也不通（`take`、`bake` 都因为没有文件夹而失败）。同时拒绝 Windows 不收的字符和设备名、超过 190 字节的。
+- **`lift` 不上传项目外的图**：只在提交前查；`--resume` 不上传，所以不拦，已经付过钱的还能取回。

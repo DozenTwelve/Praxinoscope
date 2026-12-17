@@ -59,6 +59,20 @@ def test_lint_catches_manifest_mistakes():
         assert want in text, (want, text)
 
 
+def test_lint_refuses_ids_that_are_not_file_names():
+    # an id names out/<id>.png: "../x" would be written outside out/, "a/b" had no folder to go to
+    bad = ["../x", "/tmp/x", "..", "", "a/b", "a\\b", "a:b", "what?", "a\nb", "aux.lever", "CON", "com1.x", "COM\u00b9", "CONIN$", "x" * 191, "\u6708" * 64, 5]
+    good = ["girl.cry", "bg.gate.night", "a..b", "console", "auxiliary.x", "com10", "x" * 190, "\u6708", "with space", "-x"]
+    d = project("## kind: s\nx\n", [{"id": i, "kind": "s", "subject": "x"} for i in bad + good])
+    blocks, specs, assets, _ = prax.load(d)
+    err, _ = prax.lint(d, blocks, assets, specs)
+    assert [e.split(": the id ")[0] for e in err] == [str(i) for i in bad], err
+    d = project("## kind: s\nx\n", [{"id": f"f{n}", "kind": "s", "subject": "x", "seq": q} for n, q in enumerate(("../walk", "a/b", "hero.walk"))])
+    blocks, specs, assets, _ = prax.load(d)
+    err, _ = prax.lint(d, blocks, assets, specs)
+    assert [e.split(" has ")[0] for e in err] == ["f0: its seq '../walk'", "f1: its seq 'a/b'"], err  # baked/<seq>.* too
+
+
 def test_stale_follows_prompt_and_copied_refs_only():
     d = project("## kind: s\nx\n", [
         {"id": "base", "kind": "s", "subject": "x"},
@@ -418,6 +432,84 @@ def test_explore_writes_looks_times_subjects():
     assert "no '## look: gone'" in " ".join(prax.lint(d, blocks, assets, specs)[0])
 
 
+def test_explore_drops_a_subject_and_keeps_its_pictures():
+    # Night Orchard, Tock: a subject could only be taken out by editing assets.json by hand
+    import subprocess
+    d = explored()
+    path, read = os.path.join(d, "assets.json"), lambda f: open(os.path.join(d, f), "rb").read()
+    pic = read("out/pix.coin.png")
+    for ext in ("png", "json"):
+        os.remove(os.path.join(d, "out", "wash.coin." + ext))  # one not drawn
+    os.makedirs(os.path.join(d, "_rejected"))
+    open(os.path.join(d, "_rejected", "ink.coin.dropped.png"), "w").write("an earlier one")
+    entries = json.load(open(path))
+
+    def refused(names, *words):
+        before, there = json.load(open(path)), sorted(os.listdir(os.path.join(d, "out")))
+        try:
+            prax.drop(d, names)
+        except SystemExit as e:
+            assert all(w in str(e) for w in words), e
+        else:
+            assert False, "not refused"
+        assert json.load(open(path)) == before and sorted(os.listdir(os.path.join(d, "out"))) == there  # nothing half done
+
+    refused(["coin", "sword"], "'sword'", "hero, coin")
+    for ref in ("pix.coin", "out/pix.coin.png", "./out/../out/pix.coin.png"):  # by id or by path, it is the same picture
+        json.dump(entries + [{"id": "icon", "kind": "probe", "subject": "x", "refs": [{"from": ref}]}], open(path, "w"))
+        refused(["coin"], "icon uses " + ref)
+    os.link(prax.out_png(d, "pix.coin"), os.path.join(d, "twin.png"))  # one file under two names, as Crow.png and crow.png on macOS
+    json.dump(entries + [{"id": "icon", "kind": "probe", "subject": "x", "refs": [{"from": "twin.png"}]}], open(path, "w"))
+    refused(["coin"], "icon uses twin.png")
+    json.dump(entries, open(path, "w"))
+    real = prax.json.dump
+    prax.json.dump = lambda o, f, **kw: f.write("[") and (_ for _ in ()).throw(OSError("disk full"))
+    try:
+        prax.drop(d, ["coin"])
+        assert False
+    except OSError:
+        pass
+    finally:
+        prax.json.dump = real
+    assert json.load(open(path)) == entries and not os.path.exists(path + ".part")
+    assert os.path.exists(prax.out_png(d, "pix.coin"))  # a full disk costs neither the manifest nor a picture
+    open(os.path.join(d, "mine.png"), "w").write("mine")
+    json.dump(entries + [{"id": "../mine", "kind": "probe", "look": "pp", "subject": "x"}], open(path, "w"))
+    refused(["mine"], "no subject 'mine'")  # "mine" only by its length: nothing outside out/ is moved
+    assert os.path.exists(os.path.join(d, "mine.png"))
+    os.link(prax.out_png(d, "pix.coin"), prax.out_png(d, "pix.Coin2"))  # two entries, one file: pix.Coin and pix.coin on macOS
+    json.dump(entries + [{"id": "pix.Coin2", "kind": "probe", "look": "pix", "subject": "x"}], open(path, "w"))
+    refused(["coin"], "pix.Coin2 uses pix.Coin2")
+    os.remove(prax.out_png(d, "pix.Coin2"))
+    json.dump(entries, open(path, "w"))
+    real, calls = prax.put_aside, []
+
+    def second_fails(proj, aid, slug):
+        calls.append(aid)
+        if len(calls) == 2:
+            raise PermissionError("no room")
+        return real(proj, aid, slug)
+    prax.put_aside = second_fails
+    try:
+        refused(["hero"], "nothing dropped", "no room")  # one was moved already: it goes back, with its json
+    finally:
+        prax.put_aside = real
+    assert len(calls) == 2 and json.load(open(path)) == entries
+    entries[1]["refs"] = [{"from": "pix.coin"}]  # between two that both go: no reason to refuse
+    json.dump(entries, open(path, "w"))
+    prax.drop(d, ["coin"])
+    assert list(prax.load(d)[2]) == ["ink.hero", "pix.hero", "wash.hero"]
+    assert sorted(os.listdir(os.path.join(d, "out"))) == [f"{lk}.hero.{e}" for lk in ("ink", "pix", "wash") for e in ("json", "png")]
+    assert read("_rejected/pix.coin.dropped.png") == pic and os.path.exists(os.path.join(d, "_rejected", "pix.coin.dropped.json"))
+    assert read("_rejected/ink.coin.dropped.png") == b"an earlier one" and os.path.exists(os.path.join(d, "_rejected", "ink.coin.dropped2.png"))
+    prax.explore(d)
+    assert list(prax.load(d)[2]) == ["ink.hero", "pix.hero", "wash.hero"]  # it does not come back
+    run = lambda *a: subprocess.run([sys.executable, prax.__file__, "explore", d, *a], capture_output=True, text=True)
+    p = run("--drop", "hero", "--subject", "bell=a bell")
+    assert p.returncode and "--drop goes alone" in p.stderr and len(prax.load(d)[2]) == 3, p
+    assert run("--drop", "hero").returncode == 0 and prax.load(d)[2] == {}
+
+
 def test_editing_one_look_stales_only_its_row():
     d = explored()
     blocks, _, assets, _ = prax.load(d)
@@ -458,6 +550,36 @@ def test_narrow_makes_a_pack_that_loads_and_lints():
     assert prax.lint(dest, blocks, assets, specs) == ([], [])
     assert len(prax.load(d)[2]) == 6  # the exploration is untouched
 
+
+def test_narrow_takes_one_thing_before_a_scene():
+    # Night Orchard: the crow's style reference was the wide field, which holds crows and ghouls itself
+    import contextlib, io
+    style = ('## style\nA game.\n\n## kind: probe\nspec: {"ar": "1:1"}\nSquare format 1:1.\n\n## kind: wide\nspec: {"ar": "16:9"}\n'
+             'Landscape format 16:9.\n\n## kind: cutout\nspec: {"ar": "3:1", "alpha": true}\nLandscape format 3:1.\n\n'
+             '## kind: free\nAny format.\n\n## look: toon\nToon.\n')
+
+    def narrowed(*subjects):  # (name, kind, size of the picture)
+        d = project(style, [{"id": f"toon.{n}", "kind": k, "look": "toon", "subject": n} for n, k, _ in subjects])
+        os.makedirs(os.path.join(d, "out"))
+        for n, _, size in subjects:
+            Image.new("RGB", size).save(prax.out_png(d, f"toon.{n}"))
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            prax.narrow(d, ["toon"], os.path.join(d, "pack"))
+        refs = {a["id"]: [r["from"][len("anchors/toon."):-4] for r in a.get("refs", [])] for a in prax.load(os.path.join(d, "pack"))[2].values()}
+        return refs, said.getvalue()
+
+    refs, said = narrowed(("ghoul", "probe", (64, 64)), ("crow", "probe", (64, 64)), ("field", "wide", (64, 36)), ("brute", "probe", (64, 64)))
+    assert refs == {"ghoul": ["crow"], "crow": ["brute"], "field": ["brute"], "brute": ["ghoul"]}, refs
+    assert "crow\tref anchors/toon.brute.png\n" in said and "a scene" not in said, said  # every choice is shown
+    refs, said = narrowed(("crow", "probe", (64, 64)), ("field", "wide", (64, 36)))
+    assert refs == {"crow": ["field"], "field": ["crow"]} and "crow\tref anchors/toon.field.png\ta scene" in said, (refs, said)
+    refs, _ = narrowed(("a", "free", (64, 64)), ("b", "free", (64, 36)), ("c", "free", (36, 64)), ("d", "free", (48, 64)))
+    assert refs == {"a": ["d"], "b": ["d"], "c": ["d"], "d": ["a"]}, refs  # no "ar": the picture's shape; a phone screen is tall
+    refs, _ = narrowed(("a", "probe", (64, 64)), ("ledge", "cutout", (96, 32)), ("b", "probe", (64, 64)))
+    assert refs["a"] == ["ledge"], refs  # cut out: wide, but one thing
+    refs, said = narrowed(("a", "probe", (64, 64)))
+    assert refs == {"a": []} and "another anchor" not in said, (refs, said)
 
 
 def fake_blender(d, frames):
@@ -723,6 +845,70 @@ def test_scene_repeats_a_floor_tile():
     prax.scene(d, os.path.join(d, "s.png"), "40x20", "tile.png", tile=True)
     s = Image.open(os.path.join(d, "s.png")).convert("RGB")
     assert s.size == (40, 20) and s.getpixel((16, 16)) == s.getpixel((32, 0)) == (255, 0, 0) and s.getpixel((8, 8)) == (10, 10, 10)
+
+
+def test_scene_places_what_the_game_uses():
+    # Night Orchard, Tock: an id meant the drawing, so a creature placed at 110 px was smaller by its empty margins
+    import contextlib, io
+    d = project('## kind: c\nbake: {"h": 20}\nA.\n\n## kind: t\nbake: {"size": 8, "resample": "box"}\nA.\n',
+                [{"id": "crow", "kind": "c", "subject": "x"}, {"id": "floor", "kind": "t", "subject": "x"}, {"id": "gone", "kind": "c", "subject": "x"}])
+    os.makedirs(os.path.join(d, "out"))
+    im = Image.new("RGBA", (80, 80))
+    ImageDraw.Draw(im).rectangle((20, 20, 59, 59), fill=(250, 0, 0, 255))  # 40x40 in a margin of 20
+    im.save(prax.out_png(d, "crow"))
+    im = Image.new("RGB", (64, 64), (0, 0, 200))
+    ImageDraw.Draw(im).rectangle((0, 0, 31, 63), fill=(0, 200, 0))  # left half green
+    im.save(prax.out_png(d, "floor"))
+
+    def shot(**kw):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            prax.scene(d, os.path.join(d, "s.png"), "80x40", **kw)
+        return Image.open(os.path.join(d, "s.png")), said.getvalue()
+
+    red = lambda im: im.getchannel("R").point(lambda v: 255 if v > 125 else 0).getbbox()
+    drawn, said = shot(fill="floor", tile=True, puts=["crow:40:40:20", "crow:10:40:20"])
+    assert red(drawn)[3] == 35 and drawn.getpixel((40, 5)) == (0, 0, 200), red(drawn)  # its feet float by the margin
+    assert said.count("\n") == 1 and "floor (not baked), crow (not baked)" in said, said
+    with contextlib.redirect_stdout(io.StringIO()):
+        prax.bake(d, {})
+    im, said = shot(puts=["crow:40:40:20"])
+    assert red(im) == (30, 20, 50, 40) and said == "", (red(im), said)  # 20 px high, standing on its foot line
+    im, said = shot(fill="floor", tile=True)
+    assert [im.getpixel((x, 0)) for x in (1, 6, 9, 14)] == [(0, 200, 0), (0, 0, 200)] * 2 and said == ""  # the 8 px tile, repeated
+    im, _ = shot(fill="floor")
+    assert im.getpixel((5, 5)) == (0, 200, 0) and im.getpixel((75, 35)) == (0, 0, 200)  # covers the frame
+    im, said = shot(puts=["out/crow.png:40:40:20"])
+    assert red(im) == red(shot(puts=["./out/crow.png:40:40:20"])[0]) and red(im)[3] == 35 and said == ""  # a path is that file
+    im, _ = shot(fill="crow")
+    assert im.getpixel((40, 20)) == (250, 0, 0)
+    os.utime(prax.out_png(d, "crow"), (2e9, 2e9))  # drawn again after the bake
+    im, said = shot(puts=["crow:40:40:20"])
+    assert red(im)[3] == 35 and "crow (bake older than the drawing)" in said and said.count("\n") == 1, said
+    halo = Image.new("RGBA", (80, 40), (255, 0, 0, 0))  # the model's hidden colour under its transparency
+    halo.save(os.path.join(d, "halo.png"))
+    assert red(shot(fill="halo.png")[0]) is None and red(shot(fill="halo.png", tile=True)[0]) is None
+
+
+def test_scene_does_not_use_a_frame_of_an_outdated_sequence():
+    import contextlib, io
+    d = project('## kind: c\nbake: {"h": 20, "align": false}\nA.\n',
+                [{"id": f"walk.{i}", "kind": "c", "subject": "x", "seq": "walk"} for i in (0, 1)])
+    os.makedirs(os.path.join(d, "out"))
+    for i in (0, 1):
+        Image.new("RGBA", (40, 40), (250, 0, 0, 255)).save(prax.out_png(d, f"walk.{i}"))
+
+    def said():
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            prax.scene(d, os.path.join(d, "s.png"), "80x40", puts=["walk.1:40:40:20"])
+        return out.getvalue()
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        prax.bake(d, {})
+    assert said() == ""
+    os.utime(prax.out_png(d, "walk.0"), (2e9, 2e9))  # only frame 0 is drawn again
+    assert "walk.1 (bake older than its sequence)" in said()
 
 
 def test_take_files_a_session_picture_like_run():
@@ -1623,6 +1809,35 @@ def test_serve_takes_verdicts_only_from_its_own_page():
     assert not prax.ours("POST", {"Host": "localhost:9000", "Origin": "http://localhost:9001", "Content-Type": "application/json"})
     assert 'headers:{"Content-Type":"application/json"}' in open(os.path.join(os.path.dirname(prax.__file__), "page.html")).read()
 
+
+
+def test_lift_uploads_nothing_from_outside_the_project():
+    import contextlib, io
+    d, other = project("## kind: lift\nx\n", [{"id": "chest", "kind": "lift", "subject": "x"}]), tempfile.mkdtemp()
+    os.makedirs(os.path.join(d, "out"))
+    Image.new("RGBA", (8, 8)).save(os.path.join(other, "private.png"))
+    Image.new("RGBA", (8, 8)).save(os.path.join(d, "own.png"))
+    sent, real, key = [], prax.http, os.environ.get("FAL_KEY")
+    prax.http, os.environ["FAL_KEY"] = lambda url, *a, **kw: sent.append(url) or (403, "no"), "k"
+
+    def lift(target, **kw):
+        if os.path.lexists(prax.out_png(d, "chest")):
+            os.remove(prax.out_png(d, "chest"))
+        os.symlink(target, prax.out_png(d, "chest"))
+        sent.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                prax.lift(d, "chest", **kw)
+            except SystemExit as e:
+                return str(e)
+
+    try:
+        assert "outside the project" in lift(os.path.join(other, "private.png")) and sent == []
+        assert "submit failed" in lift(os.path.join(d, "own.png")) and len(sent) == 1  # a link inside the project may go
+        assert "status failed" in lift(os.path.join(other, "private.png"), resume="r1")  # paid for already, and uploads nothing
+    finally:
+        prax.http = real
+        os.environ.pop("FAL_KEY") if key is None else os.environ.__setitem__("FAL_KEY", key)
 
 
 def test_lift_resume_keeps_what_was_submitted():

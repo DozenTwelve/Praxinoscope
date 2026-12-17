@@ -9,7 +9,7 @@
     uv run --with pillow prax.py check PROJECT [ID ...]
     uv run --with pillow prax.py sheet PROJECT OUT.png ITEM [ITEM ...] [--h 300] [--bg #808080]
     uv run --with pillow prax.py scene PROJECT OUT.png --size 1280x720 [--fill ITEM [--tile 1]] [--put ITEM:x:y:h ...]
-                                       [--say "NAME|LINE"] [--pixel N]
+                                       [--say "NAME|LINE"] [--pixel N]   # an id: its baked picture; out/ID.png: the drawing
     uv run --with pillow prax.py bake  PROJECT [--only ID,ID] [--force 1]   # sequences ("seq" in the manifest) as one
     uv run --with pillow prax.py motion PROJECT ID|SEQ NAME [--bob 0.05] [--frames 4] [--swap aaaaaa:bbbbbb,...] [--ms 125]
     uv run --with pillow prax.py export PROJECT [--out DIR] [--max 2048] [--pad 2] [--extrude 1] [--godot 1]
@@ -24,6 +24,7 @@
     uv run --with pillow prax.py cut   PROJECT IMAGE --grid 6x4 [--box x0,y0,x1,y1] [--inset 0.03] [--name N]
     python3 prax.py serve PROJECT [--port 8765] [--minutes N]   # the asset library in a browser; keep / reject / accept; --minutes: stops by itself
     python3 prax.py explore PROJECT [--kind K] [--subject NAME="what it is" ...]   # every "## look: X" x subject
+    python3 prax.py explore PROJECT --drop NAME[,NAME]   # take subjects out of every look; their pictures move to _rejected/
     uv run --with pillow prax.py matrix PROJECT OUT.png [--h 240]   # rows: looks, columns: subjects, gaps shown
     python3 prax.py narrow PROJECT LOOK[,LOOK] NEWDIR               # a chosen look -> a new style pack's start
 
@@ -107,10 +108,29 @@ def prompt(blocks, a, backend="codex"):
     return text if backend == "codex" else asked(text)
 
 
+def bad_name(aid):
+    """Why an id or a sequence's name cannot name its files (out/<id>.png, baked/<seq>.sheet.png ...) on macOS, Linux
+    and Windows, or "". "../x" would be written outside its folder; an id with a "/" never worked, as nothing makes
+    the subfolder."""
+    if not isinstance(aid, str) or not aid.strip("."):
+        return "is not a name"
+    if re.search(r'[<>:"/\\|?*\x00-\x1f]', aid):
+        return "has a character file names cannot have (one of / \\ : * ? \" < > | or a control character); use dots, bg.gate.night"
+    if re.fullmatch(r"(?i)con|conin\$|conout\$|prn|aux|nul|(com|lpt)[1-9\u00b9\u00b2\u00b3]", aid.split(".")[0].rstrip()):
+        return f"starts with {aid.split('.')[0]}, a name Windows keeps for a device"
+    if len(aid.encode(errors="replace")) > 190:  # 255 bytes less the longest ending, _rejected/'s reason and number
+        return "is too long for a file name (190 bytes at most)"
+    return ""
+
+
 def lint(proj, blocks, assets, specs=None):
     """Mistakes in the manifest that would waste a drawing. Returns (errors, warnings)."""
     err, warn = [], []
     for aid, a in assets.items():
+        if bad_name(aid):
+            err.append(f"{aid}: the id {bad_name(aid)}")
+        if a.get("seq") and bad_name(a["seq"]):
+            err.append(f"{aid}: its seq {a['seq']!r} {bad_name(a['seq'])}")
         if not a.get("subject"):
             err.append(f"{aid}: no subject")
         if "kind: " + a.get("kind", "") not in blocks:
@@ -759,7 +779,8 @@ def api_error(how, code, got, ans):
 
 
 def put_aside(proj, aid, slug):
-    """out/<id>.png and .json -> _rejected/<id>.<slug>.png and .json, or <slug>2, <slug>3...: never over an earlier one."""
+    """out/<id>.png and .json -> _rejected/<id>.<slug>.png and .json, or <slug>2, <slug>3...: never over an earlier one.
+    Returns where, without the ending."""
     os.makedirs(os.path.join(proj, "_rejected"), exist_ok=True)
     dst, n = os.path.join(proj, "_rejected", f"{aid}.{slug}"), 2
     while os.path.exists(dst + ".png") or os.path.exists(dst + ".json"):
@@ -767,6 +788,7 @@ def put_aside(proj, aid, slug):
     for ext in (".png", ".json"):
         if os.path.exists(os.path.join(proj, "out", aid + ext)):
             os.replace(os.path.join(proj, "out", aid + ext), dst + ext)
+    return dst
 
 
 RUN_GIVE_UP = 6 * 3600  # seconds of --wait in a row with nothing drawn: past the 5-hour limit, so not the limit
@@ -1014,22 +1036,33 @@ def sheet(proj, out, items, h=300, bg="#808080", maxw=2400, pad=12):
 def scene(proj, out, size="1280x720", fill=None, puts=(), say=None, pixel=1, tile=False):
     from PIL import Image, ImageDraw
     _, _, assets, _ = load(proj)
+    unbaked = {}  # id -> why its drawing is used
+
+    def pick(item):  # an id is what the game shows: the baked picture, cropped, so h is the creature's own height
+        name = assets.get(item, {}).get("seq")  # a sequence is baked as one: each frame holds pixels of frame 0
+        ids = seqs(assets)[name] if name else [item]
+        if item in assets and all(bake_fresh(proj, i) for i in ids) and (not name or sheet_matches(proj, name, assets, ids)):
+            return baked_png(proj, item)
+        if item in assets and os.path.exists(out_png(proj, item)):
+            unbaked[item] = "not baked" if not os.path.exists(baked_png(proj, item)) else \
+                "bake older than its sequence" if bake_fresh(proj, item) else "bake older than the drawing"
+        return resolve(proj, assets, item)
     W, H = map(int, size.split("x"))
     frame = Image.new("RGB", (W, H), (0, 0, 0))
     rs = Image.NEAREST if pixel > 1 else Image.LANCZOS
     if fill:  # cover the frame, centred; or, with tile, repeat it unscaled (a baked floor tile)
-        im = Image.open(resolve(proj, assets, fill)).convert("RGB")
+        im = Image.open(pick(fill)).convert("RGBA")  # pasted by its alpha: the colour bake bleeds under it must not show
         if tile:
             for x in range(0, W, im.width):
                 for y in range(0, H, im.height):
-                    frame.paste(im, (x, y))
+                    frame.paste(im, (x, y), im)
         else:
             s = max(W / im.width, H / im.height)
             im = im.resize((round(im.width * s), round(im.height * s)), rs)
-            frame.paste(im, ((W - im.width) // 2, (H - im.height) // 2))
+            frame.paste(im, ((W - im.width) // 2, (H - im.height) // 2), im)
     for p in puts:  # ITEM:x:y:h, x the centre, y the foot, h the height, all in frame pixels
         item, x, y, h = p.rsplit(":", 3)
-        im = Image.open(resolve(proj, assets, item)).convert("RGBA")
+        im = Image.open(pick(item)).convert("RGBA")
         im = im.resize((max(1, round(im.width * int(h) / im.height)), int(h)), rs)
         frame.paste(im, (int(x) - im.width // 2, int(y) - im.height), im)
     if pixel > 1:
@@ -1043,6 +1076,8 @@ def scene(proj, out, size="1280x720", fill=None, puts=(), say=None, pixel=1, til
         d.text((70, F[1] - box.height - 5), name, fill=(240, 200, 120), font=font(F[1] // 26))
         d.text((70, F[1] - box.height + F[1] // 16), line, fill=(235, 235, 235), font=font(F[1] // 28))
     frame.save(out)
+    if unbaked:
+        print("scene: the drawing, with any empty margin, stands in for " + ", ".join(f"{i} ({why})" for i, why in unbaked.items()))
 
 
 # ---------- bake ----------
@@ -1110,6 +1145,16 @@ def bleed(im):
     return out
 
 
+def baked_png(proj, aid):
+    return os.path.join(proj, "baked", aid + ".png")
+
+
+def bake_fresh(proj, aid):
+    """Whether baked/<id>.png is there and not older than the drawing it was made from."""
+    src, dst = out_png(proj, aid), baked_png(proj, aid)
+    return os.path.exists(src) and os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(src)
+
+
 def bake(proj, args):
     from PIL import Image
     _, specs, assets, _ = load(proj)
@@ -1118,13 +1163,11 @@ def bake(proj, args):
     n, groups = 0, seqs(assets)
     # a render's frame is the camera's, the same for every view and frame: keep it whole, nothing to align
     fixed = lambda a, b: {**b, "align": False, "crop": False} if a.get("render") and b is not None else b
-    fresh = lambda aid: os.path.exists(os.path.join(proj, "baked", aid + ".png")) and \
-        os.path.getmtime(os.path.join(proj, "baked", aid + ".png")) >= os.path.getmtime(out_png(proj, aid))
     for aid, a in assets.items():
-        b, src, dst = fixed(a, specs.get("kind: " + a["kind"], {}).get("bake")), out_png(proj, aid), os.path.join(proj, "baked", aid + ".png")
+        b, src, dst = fixed(a, specs.get("kind: " + a["kind"], {}).get("bake")), out_png(proj, aid), baked_png(proj, aid)
         if a.get("seq") or b is None or not os.path.exists(src) or (only and aid not in only):
             continue
-        if not args.get("force") and fresh(aid):
+        if not args.get("force") and bake_fresh(proj, aid):
             continue
         bake_one(Image.open(src), b).save(dst)
         n += 1
@@ -1134,7 +1177,7 @@ def bake(proj, args):
         if not all(os.path.exists(out_png(proj, i)) for i in ids):
             print(f"{name}\tnot every frame is drawn yet")
             continue
-        if not args.get("force") and all(map(fresh, ids)) and sheet_matches(proj, name, assets, ids):
+        if not args.get("force") and all(bake_fresh(proj, i) for i in ids) and sheet_matches(proj, name, assets, ids):
             continue
         bake_seq(proj, name, ids, assets, fixed(assets[ids[0]], specs.get("kind: " + assets[ids[0]]["kind"], {}).get("bake") or {}))
         n += len(ids)
@@ -1620,6 +1663,10 @@ def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed
             print(f"lift: no record of submitting {rid}; filing it with out/{aid}.png as it is now and these parameters")
         status_url, response_url = f"{base}/requests/{rid}/status", f"{base}/requests/{rid}"
     else:
+        src = os.path.realpath(src)
+        if outside(proj, src):  # a project from someone else must not get a picture from elsewhere on this disk uploaded
+            sys.exit(f"lift: out/{aid}.png is really {src}, outside the project, and lift would upload it. If it belongs "
+                     "to this game, put a copy in its place")
         im = Image.open(src)
         im.thumbnail((1024, 1024))
         buf = io.BytesIO()
@@ -1901,6 +1948,50 @@ def explore(proj, subjects=(), kind=None):
     print(f"{len(lks)} looks x {len(subs)} subjects: {added} added, {changed} changed")
 
 
+def drop(proj, names):
+    """Take subjects out of the exploration, across all looks: their entries leave assets.json, so a later explore does
+    not bring them back, and their pictures go to _rejected/<id>.dropped.png. Nothing happens when a name is not in the
+    matrix or an entry that stays uses one of the pictures as a reference."""
+    _, _, assets, _ = load(proj)
+    subject = {aid: aid[len(a["look"]) + 1:] for aid, a in assets.items()  # only ids explore would write
+               if a.get("look") and not bad_name(aid) and aid.startswith(a["look"] + ".")}
+    missing = [n for n in names if n not in subject.values()]
+    if missing:
+        sys.exit(f"explore: no subject {', '.join(map(repr, missing))} to drop; there are: {', '.join(dict.fromkeys(subject.values()))}")
+    gone = [aid for aid, name in subject.items() if name in names]
+    same = lambda p, q: os.path.realpath(p) == os.path.realpath(q) or \
+        os.path.exists(p) and os.path.exists(q) and os.path.samefile(p, q)  # macOS: out/Crow.png is out/crow.png
+    used = [f"{aid} uses {f}" for aid, a in assets.items() if aid not in gone for f in [aid] + [r.get("from") for r in a.get("refs", [])]
+            if f and any(same(resolve(proj, assets, f), out_png(proj, g)) for g in gone)]
+    if used:
+        sys.exit(f"explore: nothing dropped, other entries use these pictures: {'; '.join(used)}. Change those first")
+    path = os.path.realpath(os.path.join(proj, "assets.json"))
+    entries = json.load(open(path))
+
+    def save(entries):  # whole or not at all: a full disk must not cost the manifest
+        try:
+            with open(path + ".part", "w") as f:
+                json.dump(entries, f, ensure_ascii=False, indent=1)
+            shutil.copymode(path, path + ".part")
+            os.replace(path + ".part", path)
+        except OSError:
+            discard(path + ".part")
+            raise
+    save([a for a in entries if a["id"] not in gone])  # before the pictures: an entry without its picture would be drawn, and paid for, again
+    drawn, moved = [aid for aid in gone if os.path.exists(out_png(proj, aid))], []
+    try:
+        for aid in drawn:
+            moved.append((aid, put_aside(proj, aid, "dropped")))
+    except OSError as e:
+        for aid, dst in moved:  # all or nothing, so the same command works once the cause is gone
+            for ext in (".png", ".json"):
+                if os.path.exists(dst + ext):
+                    os.replace(dst + ext, out_png(proj, aid)[:-4] + ext)
+        save(entries)
+        sys.exit(f"explore: nothing dropped, cannot move pictures to _rejected/ ({e})")
+    print(f"dropped {', '.join(names)}: {len(gone)} entries" + (f", {len(drawn)} pictures moved to _rejected/<id>.dropped.png" if drawn else ""))
+
+
 def matrix(proj, out, h=240, pad=10):
     """The exploration as one picture: a row per look (style.md order), a column per subject, look names on the left,
     subject names on top. A cell with no picture says why (not drawn, BLOCKED, no entry) so nothing after it shifts.
@@ -1946,12 +2037,29 @@ def matrix(proj, out, h=240, pad=10):
     print(f"{out}\t{len(rows)} looks x {len(cols)} subjects, {len(rows) * len(cols) - len(pics)} without a picture")
 
 
+def is_scene(proj, a, spec):
+    """Whether a picture is more likely a place with many things in it than one thing alone, by its shape: the kind's
+    "ar", else the picture's own. Screen-shaped (4:3 and wider, or tall like a phone) is a scene, unless the kind is
+    cut out ("alpha"): a wide platform on nothing is still one thing."""
+    if spec.get("alpha"):
+        return False
+    if spec.get("ar"):
+        shape = ratio(spec["ar"])
+    else:
+        with open(out_png(proj, a["id"]), "rb") as f:
+            head = f.read(24)
+        shape = int.from_bytes(head[16:20], "big") / int.from_bytes(head[20:24], "big") if picture_type(head) == "png" else 1
+    return not 0.6 < shape < 1.3
+
+
 def narrow(proj, picks, dest):
     """The look(s) the person picked -> the start of a style pack in a new folder; the exploration stays as it is.
     dest/style.md: "## style" is the exploration's style paragraph plus each picked look's paragraph, the other
     sections (kinds, setting) are copied. The picked rows' pictures go to dest/anchors/<look>.<subject>.png. The
-    manifest redraws the row's subjects with the new pack, each with another subject's anchor as a style reference
-    (unlike its subject, so no content leaks), to set beside the anchors at the style gate."""
+    manifest redraws the row's subjects with the new pack, each with another subject's anchor as a style reference, to
+    set beside the anchors at the style gate: the next one in the row that is no scene (is_scene), because what is in
+    a reference leaks, and a scene may hold the subject itself (Night Orchard: the crow got the field full of crows).
+    Whether two subjects are alike the script cannot know, so it prints who got what."""
     blocks, specs, assets, version = load(proj)
     missing = [lk for lk in picks if "look: " + lk not in blocks]
     if missing:
@@ -1977,16 +2085,22 @@ def narrow(proj, picks, dest):
         for aid in row[lk]:
             subs.setdefault(aid[len(lk) + 1:], (assets[aid]["kind"], assets[aid]["subject"]))
     entries = []
+    scenes = {aid for aid in sum(row.values(), []) if is_scene(proj, assets[aid], specs.get("kind: " + assets[aid]["kind"], {}))}
     for name, (kind, text) in subs.items():
         refs = []
         for lk in picks:
             me = f"{lk}.{name}"
-            nxt = row[lk][(row[lk].index(me) + 1) % len(row[lk])] if me in row[lk] else (row[lk] or [me])[0]
-            if nxt != me:  # the next subject's picture in this row
+            at = row[lk].index(me) + 1 if me in row[lk] else 0
+            others = [aid for aid in row[lk][at:] + row[lk][:at] if aid != me]  # the next subject's picture first
+            if others:
+                nxt = min(others, key=lambda aid: aid in scenes)
                 refs.append({"from": f"anchors/{nxt}.png", "role": f"style anchor, look {lk}"})
+                print(f"{name}\tref {refs[-1]['from']}" + ("\ta scene: the row has no other picture of one thing" if nxt in scenes else ""))
         entries.append({"id": name, "kind": kind, "subject": text, **({"refs": refs} if refs else {})})
     json.dump(entries, open(os.path.join(dest, "assets.json"), "w"), ensure_ascii=False, indent=1)
     print(f"{dest}/style.md, {len(entries)} check entries in assets.json, {len(sum(row.values(), []))} anchors")
+    if any("refs" in e for e in entries):
+        print("where a ref is like its subject (two monsters), or shows it, point \"from\" at another anchor in assets.json before run")
 
 
 if __name__ == "__main__":
@@ -2043,7 +2157,12 @@ if __name__ == "__main__":
     elif cmd == "cut":
         cut(proj, pos[2], opts["grid"], opts.get("box"), opts.get("name"), float(opts.get("inset", 0)))
     elif cmd == "explore":
-        explore(proj, puts, opts.get("kind"))
+        if "drop" in opts:
+            if puts or "kind" in opts:
+                sys.exit("explore: --drop goes alone; add subjects in a second call")
+            drop(proj, opts["drop"].split(","))
+        else:
+            explore(proj, puts, opts.get("kind"))
     elif cmd == "matrix":
         matrix(proj, pos[2], int(opts.get("h", 240)))
     elif cmd == "narrow":

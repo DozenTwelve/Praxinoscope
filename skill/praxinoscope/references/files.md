@@ -69,11 +69,11 @@ How `bake` treats a sequence: [bake-sequences-motion.md](bake-sequences-motion.m
 ]
 ```
 
-Frames of one animation share `"seq": "girl.walk"` (frame order is manifest order, frame 0 first; optional `"ms"` per frame, default 125) and one kind. Every frame keeps the same picture (the still, or frame 0).
+Frames of one animation share `"seq": "girl.walk"` (frame order is manifest order, frame 0 first; optional `"ms"` per frame, default 125) and one kind; the name follows the same rule as an id (below). Every frame keeps the same picture (the still, or frame 0).
 
 Exploration entries carry `"look": "NAME"` (a `## look: NAME` in `style.md`) and are written by `explore`, not by hand; `lint` reports a look that is not there.
 
-`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix. To redraw one: move it to `_rejected/<id>.<reason>.png`, change `subject` or `style.md`, `run`. When the old picture should guide its redraw ("same key, older shape"), copy it into `anchors/` and point `from` there, not into `_rejected/`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1` redraws it.
+`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix; they name files, so `lint` refuses one with a slash or anything else a file name cannot have on macOS, Linux or Windows. To redraw one: move it to `_rejected/<id>.<reason>.png`, change `subject` or `style.md`, `run`. When the old picture should guide its redraw ("same key, older shape"), copy it into `anchors/` and point `from` there, not into `_rejected/`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1` redraws it.
 
 Entries made by `turn` carry `"render"` instead of being drawn: [3d.md](3d.md).
 
