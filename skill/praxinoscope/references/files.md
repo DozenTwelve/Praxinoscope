@@ -8,8 +8,8 @@ One folder per project (inside the game's repo, e.g. `art/prax/`):
 style.md        the style pack
 assets.json     the manifest
 anchors/        anchor pictures, references from the person
-out/<id>.png    the model's picture; out/<id>.json holds its exact prompt, refs, style version, time and tokens
-log.tsv         one line per call: time, id, ok/FAIL/BLOCKED, seconds, tokens, error tail
+out/<id>.png    the model's picture; out/<id>.json holds its exact prompt, refs, style version, backend, model, time, tokens and cost
+log.tsv         one line per call: time, id, ok/FAIL/BLOCKED, seconds, tokens, error tail, backend (not Codex: also model, cost)
 review.tsv      the person's verdicts from serve: time, id, keep/reject/accept, reason
 baked/<id>.png  the picture as the game uses it (bake)
 baked/<seq>.*   a sequence: .sheet.png + .sheet.json (for the engine), .gif and .onion.png (for people)
@@ -40,9 +40,11 @@ Only while exploring: one look's paragraph, added as "Art style: …" after the 
 
 Start the file with: version, which kind of consistency, where it is seen (display size, background), and each change with its reason.
 
-**The model reads only the text.** `spec` is never sent: state the format in the kind's words too ("Portrait format 3:4, taller than wide"); `lint` warns when a kind has `ar` and the text does not say it (cards test: 6 of 30 came out landscape or square).
+A `spec:` line under `## style` names the backend and model that draw the project, when that is not Codex: [backends.md](backends.md).
 
-`spec` is for `check`: `ar` aspect ratio (±5%), `alpha` must have a transparent background, `touch` edges it may touch, `tile` must tile seamlessly.
+**State the format in the kind's words too** ("Portrait format 3:4, taller than wide"). Codex never sees `spec`, and for the other backends only `ar` and `alpha` become settings; `lint` warns when a kind has `ar` and the text does not say it (cards test: 6 of 30 came out landscape or square).
+
+A kind's `spec` is for `check`: `ar` aspect ratio (±5%), `alpha` must have a transparent background, `touch` edges it may touch, `tile` must tile seamlessly.
 
 `bake` is for `bake`, which turns the model's picture into the game's, written to `baked/<id>.png` (`out/` always keeps the original). Pictures with transparency are first cropped to the subject, then scaled keeping their shape:
 - `ar`: crop the middle to a fixed frame first (cards: `"5:7"`); Codex picks its own size near the one asked

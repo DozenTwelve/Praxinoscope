@@ -1,6 +1,6 @@
 # Rules from testing
 
-Codex's habits and prompt-writing tricks that hold for any game. A rule about one game's taste belongs in that game's `style.md`, not here. The keep/change rules (restate what must stay; a `role` per reference) are in SKILL.md; frame-sequence and pixel-art rules in [bake-sequences-motion.md](bake-sequences-motion.md); a reversed description that is wrong in [flows.md](flows.md); lift pictures in [3d.md](3d.md).
+Codex's habits and prompt-writing tricks that hold for any game. All of it was learned with Codex drawing; another model may have other habits. A rule about one game's taste belongs in that game's `style.md`, not here. The keep/change rules (restate what must stay; a `role` per reference) are in SKILL.md; frame-sequence and pixel-art rules in [bake-sequences-motion.md](bake-sequences-motion.md); a reversed description that is wrong in [flows.md](flows.md); lift pictures in [3d.md](3d.md).
 
 ## Words
 

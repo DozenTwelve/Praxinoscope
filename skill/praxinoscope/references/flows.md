@@ -15,7 +15,7 @@ Ask the genre, games they like, what matters most on screen, the display size. T
 
 ## Reverse a style pack (art exists)
 
-Pick 3–6 anchors (the agent picks, the person confirms); measure the hard specs (canvas, background, margins, display size); have Codex describe the anchors (`prax.py describe`) and cut it down; decide which kind of consistency it is (SKILL.md, "Two kinds of consistency"); redraw 2–3 existing pictures with the new pack next to the originals. It is locked when you can't tell them apart.
+Pick 3–6 anchors (the agent picks, the person confirms); measure the hard specs (canvas, background, margins, display size); have Codex describe the anchors (`prax.py describe`; without Codex, describe them yourself) and cut it down; decide which kind of consistency it is (SKILL.md, "Two kinds of consistency"); redraw 2–3 existing pictures with the new pack next to the originals. It is locked when you can't tell them apart.
 
 A reversed description can be wrong in a way you won't notice (cards test: Codex called the portraits' palette "sallow ochre, grey olive"; the references are far bolder, and the person saw it at once). Before locking, draw 2–3 new subjects and show them next to the references.
 

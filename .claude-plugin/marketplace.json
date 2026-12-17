@@ -1,6 +1,6 @@
 {
   "name": "praxinoscope",
-  "description": "Praxinoscope: game art in bulk with Codex, kept consistent",
+  "description": "Praxinoscope: game art in bulk with Codex or another image model, kept consistent",
   "owner": { "name": "DozenTwelve" },
   "plugins": [
     {

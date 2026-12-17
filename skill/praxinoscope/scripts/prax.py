@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Praxinoscope: draw a game's art with Codex's built-in image tool, keeping fixed what must stay fixed.
+"""Praxinoscope: draw a game's art in bulk with an image model, keeping fixed what must stay fixed.
 
     python3 prax.py run   PROJECT [--par 3] [--only ID,ID] [--wait 1800] [--stale 1]
+                                       [--backend codex|openrouter|fal|openai] [--model M] [--edit M]   # for this run only
+    uv run --with pillow prax.py run PROJECT ...   # the same; every backend but codex may need Pillow to make a PNG
     python3 prax.py status PROJECT
     python3 prax.py lint  PROJECT
     uv run --with pillow prax.py check PROJECT [ID ...]
@@ -30,8 +32,13 @@ out/<id>.json (the exact prompt, refs and style version behind the picture) and 
 (the picture at the size and palette the game uses, per the kind's bake: line); a sequence also gets
 baked/<seq>.sheet.png, .sheet.json, .gif and .onion.png. An ITEM is an asset id, a
 path inside PROJECT, or "/" to start a new row of a sheet. The skill's SKILL.md says how to write the two files.
+
+run draws with Codex unless style.md has, under "## style", spec: {"backend": "openrouter", "model": "..."}.
+openrouter: key in OPENROUTER_API_KEY. fal: key in FAL_KEY; "model" draws entries without references, "edit" (--edit)
+names the endpoint for those with them. openai: any server with the OpenAI images API, its address in PRAX_IMAGE_URL
+(http://localhost:8000/v1), a key in PRAX_IMAGE_KEY if it wants one. Keys and the address come only from the environment.
 """
-import glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time
+import errno, glob, hashlib, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 GEN = ("Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save "
@@ -69,7 +76,21 @@ def resolve(proj, assets, item):
     return out_png(proj, item) if item in assets else os.path.join(proj, item)
 
 
-def prompt(blocks, a):
+def outside(proj, path):
+    """Whether a path really lies outside the project: absolute, through .., or through a symlink."""
+    home = os.path.realpath(proj)
+    return os.path.commonpath([home, os.path.realpath(path)]) != home
+
+
+def asked(text):
+    """A prompt without the words only Codex gets (GEN, TAIL). stale compares these, so neither switching the backend
+    nor drawing one picture through another makes anything stale."""
+    text = text or ""
+    text = text[len(GEN):] if text.startswith(GEN) else text
+    return (text[:-len(TAIL)] if text.endswith(TAIL) else text).strip()
+
+
+def prompt(blocks, a, backend="codex"):
     kind = blocks.get("kind: " + a["kind"], "")
     kind = re.sub(r"\{(\w[\w ]*)\}", lambda m: blocks.get(m.group(1), m.group(0)), kind)
     lines = []
@@ -81,8 +102,9 @@ def prompt(blocks, a):
             what += ": " + STYLE_REF + "."
         lines.append(what)
     subject = a["subject"] + (" Art style: " + blocks.get("look: " + a["look"], "") if a.get("look") else "")
-    return " ".join(x for x in [GEN + kind, "Subject: " + subject, "Style: " + blocks.get("style", ""),
+    text = " ".join(x for x in [GEN + kind, "Subject: " + subject, "Style: " + blocks.get("style", ""),
                                 " ".join(lines)] if x.strip()) + TAIL
+    return text if backend == "codex" else asked(text)
 
 
 def lint(proj, blocks, assets, specs=None):
@@ -143,13 +165,13 @@ def dep_state(proj, blocks, assets, aid, memo, seen=()):
         a, seen = assets[aid], seen + (aid,)
         if a.get("render"):  # a render is asked for by its camera and its model file
             model = os.path.join(proj, a["render"].get("model", ""))
-            asked = json.dumps([a["render"], file_sha1(model) if os.path.isfile(model) else None], sort_keys=True)
+            want = json.dumps([a["render"], file_sha1(model) if os.path.isfile(model) else None], sort_keys=True)
         else:
-            asked = prompt(blocks, a)
+            want = prompt(blocks, a)
         up = [dep_state(proj, blocks, assets, r["from"], memo, seen) for r in a.get("refs", [])
               if r.get("keep") and r["from"] in assets and r["from"] not in seen]  # not round a circle lint reports
         refs = [r.get("from") for r in a.get("refs", [])]
-        memo[aid] = [drawn_at(proj, aid), hashlib.sha1(json.dumps([asked, refs, up]).encode()).hexdigest()[:8]]
+        memo[aid] = [drawn_at(proj, aid), hashlib.sha1(json.dumps([want, refs, up]).encode()).hexdigest()[:8]]
     return memo[aid]
 
 
@@ -174,7 +196,7 @@ def stale(proj, blocks, assets):
         ok = rec.get("accepted", {})
         since = max(str(rec.get("drawn", "")), str(ok.get("at", "")))
         refs = [r["from"] for r in a.get("refs", [])]
-        if prompt(blocks, a) not in (rec.get("prompt"), ok.get("prompt")):
+        if asked(prompt(blocks, a)) not in (asked(rec.get("prompt")), asked(ok.get("prompt"))):
             why[aid] = "prompt changed"
         elif "refs" in rec and refs not in (rec["refs"], ok.get("refs")):  # older jsons may not say
             why[aid] = "refs changed"
@@ -194,15 +216,79 @@ def stale(proj, blocks, assets):
     return why
 
 
+# ---------- one HTTP request ----------
+
+def picture_type(data):
+    """png, jpeg or webp by the first bytes (a file's name may lie), or None."""
+    return "png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "jpeg" if data[:3] == b"\xff\xd8\xff" else \
+        "webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None
+
+
+def hide(secret, text):
+    """A text for the terminal or a file, without the key in it."""
+    return str(text).replace(secret, "***") if secret else str(text)
+
+
+class Scratch(tempfile.TemporaryDirectory):
+    """A temporary folder that never fails to go away: around a paid request, an OSError must mean it was not sent."""
+    def cleanup(self):
+        try:
+            super().cleanup()
+        except OSError:
+            pass
+
+
+def http(url, auth=None, body=None, out=None, form=None, pictures=(), timeout=300, heads=None):
+    """One request with curl (Python's urllib has failed SSL checks under uv's Python): (http code, body text); code 0
+    and curl's words when there was no answer. body: sent as JSON. form: sent as multipart, with pictures (bytes) as
+    "image" fields. heads: a dict that gets the answer's headers, names in lower case. auth, the Authorization header ("Key ...", "Bearer ..."), goes in through curl's config on stdin,
+    never on the command line, so ps never shows it. -q comes first: no ~/.curlrc, where a trace would write the key to
+    a file and a retry would send a paid request twice; a proxy goes in HTTPS_PROXY. The body comes back as it is: hide() the key in what is shown."""
+    with Scratch() as tmp:
+        cmd = ["curl", "-q", "-sS", "-g", "--proto", "=http,https", "--max-time", str(timeout), "-w", "\n%{http_code}", "-K", "-"]
+        if body is not None:
+            with open(os.path.join(tmp, "body.json"), "w") as f:
+                json.dump(body, f)
+            cmd += ["-H", "Content-Type: application/json", "--data-binary", "@" + os.path.join(tmp, "body.json")]
+        for k, v in (form or {}).items():
+            cmd += ["--form-string", f"{k}={v}"]
+        for i, data in enumerate(pictures):
+            kind = picture_type(data) or "png"
+            path = os.path.join(tmp, f"ref{i + 1}.{kind}")
+            with open(path, "wb") as f:
+                f.write(data)
+            cmd += ["-F", f'image=@"{path}";type=image/{kind}']
+        if out:
+            cmd += ["-L", "-o", out]
+        if heads is not None:
+            cmd += ["-D", os.path.join(tmp, "heads")]
+        conf = f'header = "Authorization: {auth}"\n' if auth else ""
+        # the address too: a server's link to a picture may have a key in it. Escaped, or it could add options of its own
+        for raw, safe in (("\\", "\\\\"), ('"', '\\"'), ("\n", "\\n"), ("\r", "\\r")):
+            url = url.replace(raw, safe)
+        p = subprocess.run(cmd, input=f'{conf}url = "{url}"\n', capture_output=True, encoding="utf-8", errors="replace")
+        try:
+            if heads is not None:
+                with open(os.path.join(tmp, "heads"), errors="replace") as f:
+                    heads.update((k.strip().lower(), v.strip()) for k, _, v in (l.partition(":") for l in f) if v)
+        except OSError:
+            pass  # no answer, or unreadable: the request is out all the same
+    text, _, code = p.stdout.rpartition("\n")
+    if p.returncode or not code.isdigit():
+        return 0, hide((auth or "").partition(" ")[2].strip(), p.stderr).strip()[:200] or "curl failed"
+    return int(code), text
+
+
 # ---------- run ----------
 
 def record(proj, a, version, src, text, secs=0, usage=None, **extra):
     """File a picture as out/<id>.png with the json that status, stale, bake and serve read."""
     os.makedirs(os.path.join(proj, "out"), exist_ok=True)
     shutil.copy(src, out_png(proj, a["id"]))
-    json.dump({"id": a["id"], "kind": a["kind"], "style": version, "refs": [r["from"] for r in a.get("refs", [])],
-               "prompt": text, "drawn": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": secs, "usage": usage or {},
-               **extra}, open(os.path.join(proj, "out", a["id"] + ".json"), "w"), ensure_ascii=False, indent=1)
+    with open(os.path.join(proj, "out", a["id"] + ".json"), "w") as f:  # closed here, or a full disk would go unnoticed
+        json.dump({"id": a["id"], "kind": a["kind"], "style": version, "refs": [r["from"] for r in a.get("refs", [])],
+                   "prompt": text, "drawn": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": secs, "usage": usage or {},
+                   **extra}, f, ensure_ascii=False, indent=1)
 
 
 def take(proj, aid, image=None):
@@ -220,9 +306,9 @@ def take(proj, aid, image=None):
         return
     if open(image, "rb").read(8) != b"\x89PNG\r\n\x1a\n":
         sys.exit(f"{image}: not a PNG")
-    record(proj, a, version, image, prompt(blocks, a), by="session")
+    record(proj, a, version, image, prompt(blocks, a), by="session", backend="codex")
     with open(os.path.join(proj, "log.tsv"), "a") as f:
-        f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\tok\t0s\t{{}}\ttaken from {image}\n")
+        f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\tok\t0s\t{{}}\ttaken from {image}\tcodex\n")
     print(out_png(proj, aid))
 
 
@@ -256,10 +342,420 @@ def draw(proj, blocks, assets, version, a, args):
             got = drawn[-1] if drawn else got
         ok = os.path.exists(got)
         if ok:
-            record(proj, a, version, got, text, round(time.time() - t), usage)
+            record(proj, a, version, got, text, round(time.time() - t), usage, backend="codex")
     blob = (stderr + stdout)[-2000:]
     state = "ok" if ok else "BLOCKED" if re.search(r"moderation|safety_violations", blob) else "FAIL"
     return state, round(time.time() - t), usage, "" if ok else blob[-300:].replace("\n", " ").replace("\t", " ")
+
+
+# The other backends. Their calls cost money, so: everything that can be checked is checked before the first one
+# (connect), one request per try, and a request that may have been charged is never sent again by itself.
+
+BACKENDS = ("codex", "openrouter", "fal", "openai")
+OPENROUTER = "https://openrouter.ai/api/v1"
+FAL_RUN = "https://fal.run"  # one request, one answer; fal does not retry these (its queue does)
+FAL_SCHEMA = "https://fal.ai/api/openapi/queue/openapi.json"
+FAL_API = "https://api.fal.ai/v1"
+API_TIMEOUT = 1200  # seconds for one picture, as for Codex
+USE_PILLOW = "uv run --with pillow prax.py run ..."
+# curl's exit codes for a request that never left: bad address, no such host, nobody listening, no TLS
+NOT_SENT = r"curl: \((3|5|6|7|35|60)\)"
+REFUSED = (r"(?i:moderat(ion|ed)|content[ _-]?(policy|filter)|safety[ _-]?(system|violation|filter|check)|\bflagged|"
+           r"SensitiveContent|error_type\W+refusal)|SAFETY|PROHIBITED_CONTENT")
+NUMBER = r"\d+(\.\d+)?(e-?\d+)?"
+USAGE = ("prompt_tokens", "completion_tokens", "input_tokens", "output_tokens", "total_tokens", "cost")
+
+
+def backend_of(specs, args):
+    """(backend, model, edit) for this run: --backend, --model and --edit, else the "spec:" line under "## style", else
+    Codex. The project's models go only with the project's backend, and its edit only with its model."""
+    spec = specs.get("style", {})
+    own = spec.get("backend") or "codex"
+    backend = args.get("backend") or own
+    spec = spec if backend == own else {}
+    model = args.get("model") or spec.get("model")
+    edit = args.get("edit") or (None if args.get("model") else spec.get("edit"))
+    if backend not in BACKENDS:
+        sys.exit(f"run: no backend '{backend}'; there are {', '.join(BACKENDS)}")
+    if backend == "codex" and (model or edit):
+        sys.exit(f"run: Codex picks its own image model; to draw with {model or edit} name the backend too (openrouter, fal or openai)")
+    if edit and backend != "fal":
+        sys.exit(f"run: only fal has a second model for entries with references (edit); {backend} uses one for both")
+    return backend, model, edit
+
+
+def has_pillow():
+    import importlib.util
+    return importlib.util.find_spec("PIL") is not None
+
+
+def fal_model(name):
+    """What a fal endpoint takes, from its public schema, put the way OpenRouter puts it."""
+    nope = f"run: fal has no image model '{name}'; look at https://fal.ai/models"
+    if not re.fullmatch(r"[\w.-]+(/[\w.-]+)+", name):
+        sys.exit(nope)
+    code, text = http(f"{FAL_SCHEMA}?endpoint_id={name}", timeout=60)
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        sys.exit(f"run: cannot read what {name} takes from fal (HTTP {code}): {text[:200]}")
+    try:
+        kind = doc["info"].get("x-fal-metadata", {}).get("category", "text-to-image")
+        body = doc["paths"]["/" + name]["post"]["requestBody"]["content"]["application/json"]["schema"]
+        body = doc["components"]["schemas"][body["$ref"].split("/")[-1]]
+        props = body["properties"]
+    except (KeyError, TypeError, AttributeError):
+        sys.exit(nope)
+    if kind not in ("text-to-image", "image-to-image") or "prompt" not in props:
+        sys.exit(f"run: {name} on fal does not draw a picture from a prompt")
+    can = {"needs": [f for f in body.get("required", []) if f not in ("prompt", "image_urls")]}
+    for field in ("aspect_ratio", "output_format", "background"):
+        ways = [props[field], *props[field].get("anyOf", [])] if field in props else []
+        if field in props:
+            can[field] = {"values": next((w["enum"] for w in ways if "enum" in w), [])}
+    if "ImageSize" in json.dumps(props.get("image_size", "")):  # takes a width and a height, not only names
+        can["image_size"] = True
+    if "image_urls" in props:
+        refs = props["image_urls"]
+        most = re.search(r"(?i)(?:maximum of|up to) (\d+)", refs.get("description", ""))  # often only said in words
+        can["input_references"] = {"min": int("image_urls" in body.get("required", [])), "least": refs.get("minItems") or 0,  # least: when there are any
+                                   "max": refs.get("maxItems") or (int(most.group(1)) if most else 99)}
+    return can
+
+
+def aimed(how, refs):
+    """fal has one endpoint for entries without references and another for those with them: how to reach the right one."""
+    return {**how, **how["ends"][bool(refs)]} if "ends" in how else how
+
+
+def connect(proj, assets, specs, backend, model, edit, todo):
+    """What drawing `todo` through this backend needs, checked with free requests only; stops with what to do about it
+    when something is missing. Returns how to reach it, for draw_api."""
+    how = {"backend": backend, "model": model}
+    if not todo:
+        return how
+    if backend == "codex":
+        if not shutil.which("codex"):
+            sys.exit("run: no `codex` command. Install the Codex CLI and log in, or choose another backend: references/backends.md")
+        return how
+    for a in todo:  # a project from someone else must not get a picture from elsewhere on this disk uploaded
+        for r in a.get("refs", []):
+            path = resolve(proj, assets, r["from"])
+            if outside(proj, path):
+                sys.exit(f"run: {a['id']}: its reference '{r['from']}' is outside the project ({os.path.realpath(path)}), and {backend} would "
+                         "upload it. If it belongs to this game, copy it into the project's refs/")
+    env = {"openrouter": "OPENROUTER_API_KEY", "fal": "FAL_KEY", "openai": "PRAX_IMAGE_KEY"}[backend]
+    key = os.environ.get(env, "").strip()
+    if re.search(r'[^\x21-\x7e]|["\\]', key):
+        sys.exit(f"run: {env} does not look like a key (it has a space, a quote or a line break in it)")
+    how.update(env=env, key=key, auth=("Key " if backend == "fal" else "Bearer ") + key if key else None, can=None)
+    if backend == "openrouter":
+        if not key:
+            sys.exit(f"run: {env} is not set. Make a key at https://openrouter.ai/settings/keys and export it in your "
+                     "shell profile; it is never written to the project.")
+        how["url"] = OPENROUTER
+        code, text = http(OPENROUTER + "/images/models", timeout=60)
+        try:
+            models = {m["id"]: m.get("supported_parameters") or {} for m in json.loads(text)["data"]}
+        except (ValueError, KeyError, TypeError):
+            sys.exit(f"run: cannot read OpenRouter's list of image models (HTTP {code}): {text[:200]}")
+        if not model:
+            sys.exit('run: name a model, --model M or spec: {"backend": "openrouter", "model": "M"} under "## style". '
+                     f"The list: {OPENROUTER}/images/models")
+        if model not in models:
+            import difflib
+            near = difflib.get_close_matches(model, models, 5, 0.4)
+            sys.exit(f"run: OpenRouter has no image model '{model}'" + (f"; close: {', '.join(near)}" if near else "")
+                     + f". The list: {OPENROUTER}/images/models")
+        code, text = http(OPENROUTER + "/key", how["auth"], timeout=60)  # the list is public, this is not
+        if code in (401, 403):
+            sys.exit(f"run: OpenRouter refused the key (HTTP {code}): check {env}")
+        if code != 200:
+            sys.exit(f"run: OpenRouter could not check the key just now ({f'HTTP {code}' if code else text}). Nothing was "
+                     "drawn or moved; try again later")
+        how["can"] = models[model]
+    elif backend == "fal":
+        if not key:
+            sys.exit(f"run: {env} is not set. Make a key at https://fal.ai/dashboard/keys and export it in your shell "
+                     "profile; it is never written to the project.")
+        how["ends"] = {}
+        for refs, name, field in ((False, model, "model"), (True, edit or model, "edit")):
+            some = [a["id"] for a in todo if bool(a.get("refs")) == refs]
+            if some and not name:
+                sys.exit(f'run: name the fal model for entries with{"" if refs else "out"} references ({", ".join(some)}): '
+                         f'--{field} M or spec: {{"backend": "fal", "{field}": "M"}} under "## style". They are at https://fal.ai/models')
+            if some:
+                how["ends"][refs] = {"model": name, "can": fal_model(name)}
+        names = list(dict.fromkeys(e["model"] for e in how["ends"].values()))
+        code, text = http(f"{FAL_API}/models/pricing?endpoint_id={','.join(names)}", how["auth"], timeout=60)  # free, but not without the key
+        if code in (401, 403):
+            sys.exit(f"run: fal refused the key (HTTP {code}): check {env}")
+        if not code or code == 429 or code >= 500:  # any other answer: maybe no price, but nothing against the key
+            sys.exit(f"run: fal could not check the key just now ({f'HTTP {code}' if code else text}). Nothing was drawn or "
+                     "moved; try again later")
+        try:
+            prices = {p["endpoint_id"]: p for p in json.loads(text)["prices"]}
+        except (ValueError, KeyError, TypeError):
+            prices = {}
+        for end in how["ends"].values():
+            p = prices.get(end["model"], {})
+            end["price"] = p.get("unit_price") if p.get("currency") == "USD" else None
+            print(f"{end['model']}: " + (f"${p['unit_price']} per {p.get('unit')}" if end["price"] is not None else "price not known"))
+        how["model"] = " and ".join(names)
+    else:
+        how["url"] = url = os.environ.get("PRAX_IMAGE_URL", "").strip().rstrip("/")
+        if not url:
+            sys.exit("run: PRAX_IMAGE_URL is not set: the address of a server with the OpenAI images API, for example "
+                     "http://localhost:8000/v1")
+        if not re.fullmatch(r"https?://[^\s@?#]+", url):
+            sys.exit("run: PRAX_IMAGE_URL must look like http://localhost:8000/v1; a key goes in PRAX_IMAGE_KEY, not in the address")
+        code, text = http(url + "/models", how["auth"], timeout=60)
+        if code in (401, 403):
+            sys.exit(f"run: the server refused the key (HTTP {code}): check PRAX_IMAGE_KEY")
+        if not code:
+            sys.exit(f"run: nothing answers at {url} (PRAX_IMAGE_URL): {text}")
+        if code in (402, 429) or code >= 500 and code != 501:  # 501: no such route, like 404
+            sys.exit(f"run: the server is not ready (HTTP {code} from {url}/models). Nothing was drawn or moved; "
+                     + ("top up the account behind PRAX_IMAGE_KEY" if code == 402 else "try again later"))
+        try:
+            models = [m["id"] for m in json.loads(text)["data"]]
+        except (ValueError, KeyError, TypeError):
+            models = []
+            print(f"run: {url}/models gives no list of models (HTTP {code}), so the model is not checked; does the address end in /v1?")
+        if models and not model and len(models) > 1:
+            sys.exit(f"run: name one of the server's models with --model: {', '.join(models[:20])}")
+        if models and model and model not in models:
+            sys.exit(f"run: the server has no model '{model}', only {', '.join(models[:20])}")
+        how["model"] = model or (models[0] if models else None)
+    for refs in (False, True):  # the same for every API that says what its models take
+        some = [a for a in todo if bool(a.get("refs")) == refs]
+        end = aimed(how, refs) if some else {}
+        if end.get("can") is None:
+            continue
+        name, takes, formats = end["model"], end["can"].get("input_references"), (end["can"].get("output_format") or {}).get("values", [])
+        lo, hi = (max(takes.get("min", 0), takes.get("least", 0) if refs else 0), takes.get("max", 16)) if takes else (0, 0)
+        bad = [f"{a['id']} ({len(a.get('refs', []))})" for a in some if not lo <= len(a.get("refs", [])) <= hi]
+        if bad:
+            sys.exit(f"run: {name} takes " + (f"{lo} to {hi} reference pictures" if hi else "no reference pictures") + f"; not so: {', '.join(bad)}"
+                     + (". Name the endpoint that takes them, often the same name with /edit: --edit M, or \"edit\" in the spec" if backend == "fal" and refs and not edit else ""))
+        if formats and not set(formats) & {"png", "jpeg", "webp"}:
+            sys.exit(f"run: {name} answers only with {', '.join(formats)}; choose one that draws pixels")
+        if "png" not in formats and not has_pillow():
+            sys.exit(f"run: {name} does not promise a PNG, and converting needs Pillow: {USE_PILLOW}")
+    for path in sorted({resolve(proj, assets, r["from"]) for a in todo for r in a.get("refs", [])}):
+        if os.path.exists(path) and not picture_type(open(path, "rb").read(12)):
+            sys.exit(f"run: {os.path.relpath(path, proj)} is not a PNG, JPEG or WebP picture, so it cannot be a reference")
+    print(f"drawing {len(todo)} with {backend}, {how['model'] or 'the model the server runs'}")
+    for kind, refs in sorted({(a["kind"], bool(a.get("refs"))) for a in todo}):
+        end = aimed(how, refs)
+        send, lacks = api_fields(end, specs.get("kind: " + kind, {}))
+        more = [f for f in (end["can"] or {}).get("needs", []) if f not in send]
+        if more:
+            sys.exit(f"run: {end['model']} also needs {', '.join(more)}, which run does not send for kind {kind}"
+                     + (' (an "ar" in its spec may do)' if set(more) <= {"aspect_ratio", "image_size"} and not specs.get("kind: " + kind, {}).get("ar") else "") + "; choose another endpoint")
+        for lack in lacks:
+            print(f"warn: kind {kind}: {lack}")
+    return how
+
+
+def ratio(s):
+    w, h = map(float, s.split(":"))
+    return w / h
+
+
+def pixels(want):
+    """About one megapixel in this shape, sides in steps of 16."""
+    h = math.sqrt(1024 * 1024 / ratio(want))
+    return [max(1, round(side / 16)) * 16 for side in (h * ratio(want), h)]
+
+
+def api_fields(how, spec):
+    """A kind's spec in the API's words: (the fields to send, what this model cannot do or does not say it can)."""
+    can, send, lack = how["can"], {}, []
+    want, clear = spec.get("ar"), spec.get("alpha")
+    if can is None:  # the OpenAI images API: a size in pixels
+        send["output_format"] = "png"
+        if want:
+            send["size"] = "x".join(map(str, pixels(want)))
+        if clear:
+            send["background"] = "transparent"
+            lack.append("wants a transparent background, and the server does not say whether its model can draw one; "
+                        "run `check` on the pilot")
+        return send, lack
+    values = lambda field: (can.get(field) or {}).get("values", [])
+    fmt = next((f for f in ("png", "webp") if f in values("output_format")), None)
+    if fmt:
+        send["output_format"] = fmt
+    if clear and "transparent" in values("background") and (fmt or not values("output_format")):
+        send["background"] = "transparent"
+    elif clear:
+        lack.append(f"wants a transparent background and {how['model']} cannot make one: `check` will fail these pictures")
+    if want and can.get("image_size"):
+        send["image_size"] = dict(zip(("width", "height"), pixels(want)))
+    elif want:
+        near = min((v for v in values("aspect_ratio") if re.fullmatch(r"[\d.]+:[\d.]+", v)),
+                   key=lambda v: abs(math.log(ratio(v) / ratio(want))), default=None)
+        if near:
+            send["aspect_ratio"] = near
+        if not near or abs(ratio(near) - ratio(want)) > 0.05 * ratio(want):  # check's tolerance
+            lack.append(f"wants {want}; {how['model']} " + (f"has {near} at the nearest" if near else "takes no aspect ratio")
+                        + ", so `check` may fail these pictures")
+    return send, lack
+
+
+def draw_api(proj, blocks, specs, assets, version, a, how):
+    """One picture through an images API: one request, never sent again from here. Returns what draw does. Besides ok,
+    BLOCKED and FAIL (nothing was charged, worth another try) the state is LIMIT (too many requests, or busy: wait),
+    STOP (the key or the credit: a person must act) or UNSURE (may have been charged, and there is no picture)."""
+    import base64
+    how, heads = aimed(how, a.get("refs")), {}
+    t, text = time.time(), prompt(blocks, a, how["backend"])
+    send = {"prompt": text, **api_fields(how, specs.get("kind: " + a["kind"], {}))[0]}
+    if how["model"] and how["backend"] != "fal":  # fal has it in the address
+        send["model"] = how["model"]
+    refs = []
+    for r in a.get("refs", []):
+        path = os.path.realpath(resolve(proj, assets, r["from"]))  # looked up again: a link may have changed since connect
+        if outside(proj, path):
+            return "STOP", 0, {}, f"its reference '{r['from']}' now points outside the project: {path}"
+        with open(path, "rb") as f:
+            refs.append(f.read())
+    staging = Scratch()  # before the request: with no room for it, nothing is paid
+    links = [f"data:image/{picture_type(d) or 'png'};base64,{base64.b64encode(d).decode()}" for d in refs]
+    if how["backend"] == "openrouter":
+        if refs:
+            send["input_references"] = [{"type": "image_url", "image_url": {"url": link}} for link in links]
+        code, got = http(how["url"] + "/images", how["auth"], send, timeout=API_TIMEOUT)
+    elif how["backend"] == "fal":
+        if refs:
+            send["image_urls"] = links
+        code, got = http(f"{FAL_RUN}/{how['model']}", how["auth"], send, timeout=API_TIMEOUT, heads=heads)
+    elif refs:
+        code, got = http(how["url"] + "/images/edits", how["auth"], form=send, pictures=refs, timeout=API_TIMEOUT)
+    else:
+        code, got = http(how["url"] + "/images/generations", how["auth"], send, timeout=API_TIMEOUT)
+    try:
+        ans = json.loads(got)
+    except ValueError:
+        ans = None
+    ans = ans if isinstance(ans, dict) else {"error": ans} if ans else {}
+    usage = ans["usage"] if isinstance(ans.get("usage"), dict) else {}
+    usage = {k: float(v) if k == "cost" else int(float(v)) for k, v in usage.items()  # only numbers under known names, no words
+             if k in USAGE and re.fullmatch(NUMBER, str(v))}
+    units = heads.get("x-fal-billable-units", "")
+    if re.fullmatch(NUMBER, units):
+        usage["billable_units"] = float(units)
+        if how.get("price") is not None:
+            usage["cost"] = round(float(units) * how["price"], 6)
+    items = ans.get("data") or ans.get("images") or [ans.get("image")]
+    items = [d for d in items if isinstance(d, dict)] if isinstance(items, list) else []
+    item = next((d for d in items if d.get("b64_json") or d.get("url")), None)
+    if not 200 <= code < 300 or not item:
+        state, err = api_error(how, code, got, ans)
+        if state in ("FAIL", "LIMIT") and (usage.get("cost") or usage.get("billable_units")):  # it failed and was charged all the same
+            state = "UNSURE" if state == "FAIL" else "STOP"  # waiting for a limit that charges would go on paying
+    elif isinstance(ans.get("has_nsfw_concepts"), list) and any(ans["has_nsfw_concepts"]):
+        state, err = "BLOCKED", "fal's safety checker flagged the picture and sent a black one"
+    else:
+        state, err, data, filing = "ok", "", None, False
+        with staging as tmp:
+            png = os.path.join(tmp, "out.png")
+            try:
+                data = base64.b64decode(item["b64_json"].split(",")[-1]) if item.get("b64_json") else fetched(item["url"], tmp)
+                if picture_type(data) == "png":
+                    if b"IEND" not in data[-64:]:
+                        raise ValueError("the PNG is cut off")
+                    with open(png, "wb") as f:
+                        f.write(data)
+                else:
+                    converted(data, png)
+                filing = True
+                extra = {"cost": usage["cost"]} if usage.get("cost") is not None else {}
+                record(proj, a, version, png, text, round(time.time() - t), usage, backend=how["backend"], model=how["model"], **extra)
+            except Exception as e:  # it is drawn and paid for: keep what came, and do not draw it again unasked
+                usage["unfiled"] = 1  # run warns that it may be charged twice, also when the batch stops
+                state, err = "UNSURE", f"the picture came but cannot be filed ({type(e).__name__}: {e})"
+                if isinstance(e, ImportError):  # every other picture would end the same way
+                    state, err = "STOP", f"the server sent a picture that is not a PNG, and converting needs Pillow: {USE_PILLOW}"
+                if filing or getattr(e, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
+                    state = "STOP"  # the disk: the next picture could not be filed either
+                if filing:  # half a record must not look drawn
+                    discard(out_png(proj, a["id"]), out_png(proj, a["id"])[:-4] + ".json")
+                if data:
+                    keep = f"_rejected/{a['id']}.unfiled-{time.strftime('%m%d-%H%M%S')}.{picture_type(data) or 'bin'}"
+                    try:
+                        os.makedirs(os.path.join(proj, "_rejected"), exist_ok=True)
+                        with open(os.path.join(proj, keep), "wb") as f:
+                            f.write(data)
+                        err += f"; what came is in {keep}"
+                    except OSError as no:
+                        discard(os.path.join(proj, keep))
+                        err += f"; nor could it be kept in _rejected/ ({no})"
+    return state, round(time.time() - t), usage, " ".join(hide(how["key"], err).split())[:500]
+
+
+def discard(*paths):
+    """Remove half-written files, as far as the disk lets us."""
+    for path in paths:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def fetched(url, tmp):
+    """The picture behind a link in the answer. Fetching is free, so it gets three tries; the key does not go along."""
+    for _ in range(3):
+        code, why = http(url, out=os.path.join(tmp, "fetched"))
+        if code == 200:
+            return open(os.path.join(tmp, "fetched"), "rb").read()
+    raise ConnectionError(f"its link gave HTTP {code} {why}".strip())  # without the link: what signs it is as good as a key
+
+
+def converted(data, png):
+    import io
+    from PIL import Image
+    im = Image.open(io.BytesIO(data))
+    im.convert("RGBA" if "A" in im.getbands() or "transparency" in im.info else "RGB").save(png, "PNG")
+
+
+def api_error(how, code, got, ans):
+    """(state, words for the log) for an answer without a picture."""
+    err = ans.get("error") or ans.get("detail") or ans.get("message") or ans or got.strip() or "an empty answer"  # decoded first: hide() misses an escaped key
+    if isinstance(err, list):  # fal: a list of what is wrong, each with the whole input in it
+        err = "; ".join(f"{d.get('type')}: {d.get('msg')}" if isinstance(d, dict) and "msg" in d else
+                        str({k: v for k, v in d.items() if k != "input"} if isinstance(d, dict) else d) for d in err)
+    e = err if isinstance(err, dict) else {}
+    meta = e["metadata"] if isinstance(e.get("metadata"), dict) else {}
+    late = 200 <= code < 300
+    if late and re.fullmatch(r"[45]\d\d", str(e.get("code"))):
+        code = int(e["code"])  # OpenRouter: an error after the headers went out comes as 200
+    show = lambda x, n: hide(how["key"], x)[:n]  # before it is cut, or half a key could stay
+    says = show(e.get("message") or err, 300) + (f" ({show(meta['raw'], 150)})" if meta.get("raw") else "")
+    limit, words = meta.get("limit_source"), f"HTTP {code}: {says}"
+    if not code:
+        return ("FAIL", got) if re.search(NOT_SENT, got) else ("UNSURE", "no answer, " + got)
+    if code in (408, 504, 524):
+        return "UNSURE", words
+    if code == 401:
+        return "STOP", f"{words}. The key was refused: check {how['env']}"
+    if how["backend"] == "fal" and (code == 402 or re.search(FAL_BROKE, says)):
+        return "STOP", f"{words}. {FAL_ACCOUNT}"
+    if code == 402 and limit == "openrouter_in_flight_budget":
+        return "STOP", f"{words}. Too much is running at once for the balance: run again in a minute with a lower --par, or add credit"
+    if code == 402 or "insufficient_quota" in str(err):
+        return "STOP", f"{words}. No credit left: " + ("add some at https://openrouter.ai/settings/credits" if how["backend"] == "openrouter"
+                                                       else "top up the account behind PRAX_IMAGE_KEY") + ", then run again"
+    if code in (429, 503, 529):
+        return "UNSURE" if late else "LIMIT", words
+    if code < 500 and not limit and re.search(REFUSED, json.dumps(err)):  # a 5xx is trouble, not a refusal of this picture
+        return "BLOCKED", words
+    if code == 403:
+        return "STOP", f"{words}. The key may not do this, or its own spending limit is used up"
+    # What is never charged, so may be sent again. fal's docs: 500 and up (but maybe wrong input, 422). OpenRouter's: 502,
+    # and what is refused before the model starts; not what breaks off inside a 200 (late). Another server's 5xx may come from a gateway, after the picture was drawn.
+    free = code >= 500 if how["backend"] == "fal" else 400 <= code < 500 or code == 502 and how["backend"] == "openrouter"
+    return "FAIL" if free and not late else "UNSURE", words
 
 
 def put_aside(proj, aid, slug):
@@ -280,14 +776,22 @@ def run(proj, args):
     par, wait_s = int(args.get("par", 3)), int(args.get("wait", 0))
     only = set(args["only"].split(",")) if args.get("only") else None
     lock = threading.Lock()
-    blocks, specs, assets, _ = load(proj)
+    blocks, specs, assets, version = load(proj)
     err, warn = lint(proj, blocks, assets, specs)
     for w in warn:
         print("lint:", w)
     if err:
         sys.exit("\n".join("lint: " + e for e in err) + "\nfix assets.json / style.md first")
+
+    def wanted(assets, also=()):
+        blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
+        return [a for a in assets.values() if (not os.path.exists(out_png(proj, a["id"])) or a["id"] in also)
+                and a["id"] not in blocked and (only is None or a["id"] in only) and not a.get("render")]  # renders come from turn
+    old = {k: v for k, v in stale(proj, blocks, assets).items() if only is None or k in only} if args.get("stale") else {}
+    first = wanted(assets, old)
+    how = connect(proj, assets, specs, *backend_of(specs, args), first)  # before anything is moved or paid
+    api, checked = how["backend"] != "codex", {a["id"] for a in first}
     if args.get("stale"):  # move the stale ones aside (kept for comparison), then they are simply not drawn yet
-        old = {k: v for k, v in stale(proj, blocks, assets).items() if only is None or k in only}
         for k in [k for k in old if assets[k].get("render")]:  # Codex does not draw these
             print(f"{k}\tstale ({old.pop(k)}), rendered: run turn again")
         for aid, why in old.items():
@@ -297,26 +801,56 @@ def run(proj, args):
                 and (only is None or k in only)]:  # rejected in serve, or deleted: Codex does not draw these
         print(f"{aid}\tnot rendered: run turn again")
     idle = 0  # seconds waited since the last picture was drawn
+    settled, unsure, costs = set(), [], []  # over all rounds: blocked or maybe charged, so not tried again; maybe charged; USD
+    tries, fails = {}, [0]  # for an API over all rounds too: an entry gets two tries, not two after every limit
     while True:
-        blocks, _, assets, version = load(proj)
-        blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
-        todo = [a for a in assets.values() if not os.path.exists(out_png(proj, a["id"])) and a["id"] not in blocked
-                and (only is None or a["id"] in only) and not a.get("render")]  # renders come from turn
-        tries, fails, quota, got = {}, [0], threading.Event(), []
+        if not api:  # connect checked the project as it was: what is edited or rejected during a --wait is for the next run
+            blocks, specs, assets, version = load(proj)
+            tries, fails = {}, [0]
+        todo = [a for a in wanted(assets) if a["id"] not in settled and (not api or a["id"] in checked)]
+        quota, got, said = threading.Event(), [], {}
 
-        def ready(a):
-            return all(os.path.exists(resolve(proj, assets, r["from"])) for r in a.get("refs", []))
+        def ready(a):  # a picture still being drawn may be there already, half written
+            half = {out_png(proj, i) for i in running.values()}
+            return all(os.path.exists(p) and p not in half for p in (resolve(proj, assets, r["from"]) for r in a.get("refs", [])))
 
         def one(a):
-            state, secs, usage, err = draw(proj, blocks, assets, version, a, args)
+            try:
+                state, secs, usage, err = draw_api(proj, blocks, specs, assets, version, a, how) if api else \
+                    draw(proj, blocks, assets, version, a, args)
+            except OSError as no:  # no room for the request's files, no curl: stop, but still with the totals below
+                if not api:
+                    raise
+                state, secs, usage, err = "STOP", 0, {}, f"cannot send the request ({type(no).__name__}: {no})"
+            cost = (usage or {}).get("cost")
             with lock:
                 got.append(state)
-                fails[0] = 0 if state != "FAIL" else fails[0] + 1
-                if fails[0] >= 3:
-                    quota.set()  # three plain failures in a row: almost always the usage limit
-                with open(os.path.join(proj, "log.tsv"), "a") as f:
-                    f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{a['id']}\t{state}\t{secs}s\t{json.dumps(usage)}\t{err}\n")
-            print(f"{a['id']}\t{state}\t{secs}s", flush=True)
+                if state == "LIMIT":  # turned away, not tried
+                    tries[a["id"]] -= 1
+                said["FAIL" if state == "UNSURE" else state] = err
+                paid = state == "UNSURE" or state not in ("ok", "BLOCKED") and any((usage or {}).get(k) for k in ("cost", "billable_units", "unfiled"))
+                if state == "BLOCKED" or paid or (api and state == "ok"):  # ok too: rejected during a --wait, it waits for
+                    settled.add(a["id"])                                  # the next run instead of being paid for again as it was
+                if paid:
+                    unsure.append(a["id"])
+                if isinstance(cost, (int, float)):
+                    costs.append(cost)
+                if not (api and state == "LIMIT"):  # being turned away does not end a row of failures
+                    fails[0] = fails[0] + 1 if state in ("FAIL", "UNSURE") else 0
+                if api and fails[0] >= 3:  # also when another request met a limit: waiting would not help
+                    said["STOP"] = said.get("STOP") or f"three failures in a row, the last one: {err}"
+                if fails[0] >= 3 or state in ("LIMIT", "STOP"):
+                    quota.set()  # three plain failures in a row: from Codex, almost always the usage limit
+                try:
+                    with open(os.path.join(proj, "log.tsv"), "a") as f:
+                        f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{a['id']}\t{state}\t{secs}s\t{json.dumps(usage)}\t{err}\t{how['backend']}"
+                                + (f"\t{aimed(how, a.get('refs'))['model'] or ''}\t{'' if cost is None else cost}" if api else "") + "\n")
+                except OSError as no:
+                    if not api:
+                        raise
+                    quota.set()  # stop paying, but still say below what was paid for
+                    said["STOP"] = said.get("STOP") or f"log.tsv cannot be written: {no}"
+            print(f"{a['id']}\t{state}\t{secs}s" + (f"\t{err}" if api and err else ""), flush=True)
             return a["id"], state
 
         running = {}
@@ -333,22 +867,35 @@ def run(proj, args):
                 for fut in done:
                     aid, state = fut.result()
                     del running[fut]
-                    if state != "FAIL":
+                    if state not in ("FAIL", "LIMIT", "STOP"):
                         todo = [a for a in todo if a["id"] != aid]
-        left = [a["id"] for a in todo]
+        # those still running when the round was stopped have ended by now
+        left = [a["id"] for a in todo if a["id"] not in settled and not os.path.exists(out_png(proj, a["id"]))]
         if got and set(got) == {"FAIL"}:
             quota.set()  # every try failed: with one or two left there are never three failures in a row
         idle = 0 if "ok" in got else idle
-        if quota.is_set() and wait_s and idle < RUN_GIVE_UP:
+        # an API says when it is the limit; from Codex a row of failures is all there is to go by
+        limit = quota.is_set() and (not api or "LIMIT" in said and "STOP" not in said)
+        if limit and wait_s and idle < RUN_GIVE_UP:
             s = min(wait_s, RUN_GIVE_UP - idle)  # the last wait only up to the limit, then one more try
-            print(f"usage limit? waiting {s}s, {len(left)} left", flush=True)
+            print((f"{said['LIMIT']}; " if api else "usage limit? ") + f"waiting {s}s, {len(left)} left", flush=True)
             time.sleep(s)
             idle += s
             continue
-        why = f"nothing drawn after waiting {idle / 3600:.1f} h: not the usage limit, see log.tsv" if quota.is_set() and wait_s \
-            else "only failures: usage limit?"
+        if api:
+            why = said.get("STOP") or (said["LIMIT"] + (f"; still so after waiting {idle / 3600:.1f} h" if wait_s else
+                                                        "; run again later, or with --wait SECONDS") if limit else
+                                       f"only failures, the last one: {said.get('FAIL')}")
+        else:
+            why = f"nothing drawn after waiting {idle / 3600:.1f} h: not the usage limit, see log.tsv" if quota.is_set() and wait_s \
+                else "only failures: usage limit?"
         print((f"STOPPED ({why}) " if quota.is_set() else "finished ") + (f"- not drawn: {', '.join(left)}" if left else ""),
               flush=True)
+        if unsure:
+            print(f"may have been charged, but no picture was filed, so not sent again: {', '.join(unsure)}. Look at the "
+                  "account's activity page or the server's log; running again draws, and pays for, them once more: the person decides")
+        if costs:
+            print(f"cost: ${sum(costs):.4f}, as reported for {len(costs)} calls")
         return
 
 
@@ -1028,24 +1575,8 @@ def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, act
 FAL_PRICE = {"fal-ai/trellis-2": {512: 0.25, 1024: 0.30, 1536: 0.35}}  # USD a call, fal's model page, 2026-12-01
 FAL_POLL = 5
 FAL_BILLING = "https://fal.ai/dashboard/billing"
-
-
-def fal_http(url, key=None, body=None, out=None):
-    """One request with curl (Python's urllib has failed SSL checks under uv's Python): (http code, body text).
-    The key goes in through curl's config on stdin, never on the command line, so ps and errors never show it."""
-    with tempfile.TemporaryDirectory() as tmp:
-        cmd = ["curl", "-sS", "--max-time", "300", "-w", "\n%{http_code}", "-K", "-"]
-        if body is not None:
-            json.dump(body, open(os.path.join(tmp, "body.json"), "w"))
-            cmd += ["-H", "Content-Type: application/json", "--data-binary", "@" + os.path.join(tmp, "body.json")]
-        if out:
-            cmd += ["-L", "-o", out]
-        conf = f'header = "Authorization: Key {key}"\n' if key else ""
-        p = subprocess.run(cmd + [url], input=conf, capture_output=True, text=True)
-    text, _, code = p.stdout.rpartition("\n")
-    if p.returncode or not code.isdigit():
-        return 0, (p.stderr.strip()[-200:] or "curl failed").replace(key or "\0", "***")
-    return int(code), text
+FAL_BROKE = r"(?i)\blocked\b|\bbalance\b"
+FAL_ACCOUNT = f"Check the account at {FAL_BILLING}, or ask fal support (a new account can stay locked for a while after a top-up)."
 
 
 def fal_fail(what, code, text, rid=None, model=None, aid=None):
@@ -1053,9 +1584,9 @@ def fal_fail(what, code, text, rid=None, model=None, aid=None):
         detail = json.loads(text).get("detail", text)
     except (ValueError, AttributeError):
         detail = text
-    msg = f"lift: {what} failed (HTTP {code}): {str(detail)[:400]}"
-    if code in (401, 402, 403) or re.search(r"locked|balance", str(detail), re.I):
-        msg += f"\nNot retried. Check the account at {FAL_BILLING}, or ask fal support (a new account can stay locked for a while after a top-up)."
+    msg = f"lift: {what} failed (HTTP {code}): {hide(os.environ.get('FAL_KEY', '').strip(), detail)[:400]}"
+    if code in (401, 402, 403) or re.search(FAL_BROKE, str(detail)):
+        msg += f"\nNot retried. {FAL_ACCOUNT}"
     if rid:
         msg += f"\nNothing more is charged by fetching it later: lift PROJECT {aid} --model {model} --resume {rid}"
     sys.exit(msg)
@@ -1094,7 +1625,7 @@ def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed
         buf = io.BytesIO()
         im.save(buf, "PNG")
         body = {"image_url": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(), **params}
-        code, text = fal_http("https://queue.fal.run/" + model, key, body)  # the one call that costs money
+        code, text = http("https://queue.fal.run/" + model, "Key " + key, body)  # the one call that costs money
         if code != 200:
             fal_fail("submit", code, text)
         sub = json.loads(text)
@@ -1103,7 +1634,7 @@ def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed
         json.dump({"request_id": rid, "endpoint": model, "params": params, "source_sha1": sha}, open(pending, "w"), indent=1)
         print(f"lift: submitted {aid} to {model}, request {rid}", flush=True)
     while True:
-        code, text = fal_http(status_url, key)
+        code, text = http(status_url, "Key " + key)
         if code not in (200, 202):
             fal_fail("status", code, text, rid, model, aid)
         state = json.loads(text).get("status")
@@ -1113,11 +1644,11 @@ def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed
             sys.exit(f"lift: still {state} after {timeout} s; fetch it later without paying again:\n"
                      f"  lift PROJECT {aid} --model {model} --resume {rid}")
         time.sleep(FAL_POLL)
-    code, text = fal_http(response_url, key)
+    code, text = http(response_url, "Key " + key)
     if code != 200 or "model_glb" not in text:
         fal_fail("result", code, text, rid, model, aid)
     os.makedirs(os.path.join(proj, "models"), exist_ok=True)
-    code, err = fal_http(json.loads(text)["model_glb"]["url"], out=glb + ".part")  # a public file: no key
+    code, err = http(json.loads(text)["model_glb"]["url"], out=glb + ".part")  # a public file: no key
     if code != 200:
         fal_fail("download", code, err, rid, model, aid)
     os.replace(glb + ".part", glb)
@@ -1164,7 +1695,7 @@ def library(proj):
             "refs": a.get("refs", []), "png": f"out/{aid}.png" if drawn else None,
             "baked": f"baked/{aid}.png" if os.path.exists(os.path.join(proj, "baked", aid + ".png")) else None,
             "state": "blocked" if aid in blocked and not drawn else "stale" if aid in old else "ok" if drawn else "todo",
-            "why": old.get(aid, ""), "prompt": rec.get("prompt", prompt(blocks, a)), "drawn": rec.get("drawn"),
+            "why": old.get(aid, ""), "prompt": rec.get("prompt", prompt(blocks, a, specs.get("style", {}).get("backend", "codex"))), "drawn": rec.get("drawn"),
             "seconds": rec.get("seconds"), "rejected": [f"_rejected/{f}" for f in rej if f.startswith(aid + ".")
                                                         and f.endswith(".png") and f[len(aid) + 1:].count(".") == 1],
             "review": [r for r in review if len(r) > 2 and r[1] == aid]})
@@ -1269,6 +1800,8 @@ def serve(proj, port=8765, minutes=0):
 def describe(proj, pictures, ask, effort="medium"):
     """Codex looks at pictures and writes (no drawing): the style guide when reversing a style pack, or any question.
     The answer is printed and saved to describe.txt in the project."""
+    if not shutil.which("codex"):
+        sys.exit("describe: no `codex` command. An agent that can see pictures does this itself: look at them and write the answer")
     with tempfile.TemporaryDirectory() as tmp:
         cmd = ["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", f'model_reasoning_effort="{effort}"']
         for i, pic in enumerate(pictures):
@@ -1419,7 +1952,7 @@ def narrow(proj, picks, dest):
     sections (kinds, setting) are copied. The picked rows' pictures go to dest/anchors/<look>.<subject>.png. The
     manifest redraws the row's subjects with the new pack, each with another subject's anchor as a style reference
     (unlike its subject, so no content leaks), to set beside the anchors at the style gate."""
-    blocks, _, assets, version = load(proj)
+    blocks, specs, assets, version = load(proj)
     missing = [lk for lk in picks if "look: " + lk not in blocks]
     if missing:
         sys.exit(f"narrow: style.md has no look {', '.join(missing)}; looks: {', '.join(looks(blocks))}")
@@ -1438,7 +1971,7 @@ def narrow(proj, picks, dest):
                 f"{' + '.join(picks)} (exploration style.md {version}). Same hand: anchors/ are style references.\n"
                 "To do before the style gate: " + ("cut the looks' paragraphs in ## style into one (what to take from "
                 "each); " if len(picks) > 1 else "") + "write the display size; turn the copied exploration kind(s) "
-                "into the game's kinds.\n\n## style\n" + style + "\n\n" + "\n".join(rest))
+                "into the game's kinds.\n\n## style\n" + (f"spec: {json.dumps(specs['style'])}\n" if specs.get("style") else "") + style + "\n\n" + "\n".join(rest))
     subs = {}  # subject -> (kind, text), from the picked rows
     for lk in picks:
         for aid in row[lk]:

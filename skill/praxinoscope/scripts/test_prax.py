@@ -96,6 +96,21 @@ def test_stale_sees_a_ref_swapped_for_another():
     assert prax.stale(d, *prax.load(d)[::2]) == {}  # accepted with base2
 
 
+def test_stale_ignores_what_only_codex_is_told():
+    # the other backends get the prompt without Codex's own instructions; neither drawing through them nor switching
+    # a project over may make a picture stale
+    d = project("## kind: s\nA card.\n", [{"id": "a", "kind": "s", "subject": "x"}, {"id": "b", "kind": "s", "subject": "x"}])
+    blocks, _, assets, version = prax.load(d)
+    pic, sent = os.path.join(d, "p.png"), prax.prompt(blocks, assets["b"], "openrouter")
+    Image.new("RGB", (4, 4)).save(pic)
+    assert prax.GEN not in sent and prax.TAIL not in sent and sent.startswith("A card."), sent
+    prax.record(d, assets["a"], version, pic, prax.prompt(blocks, assets["a"]))  # drawn by Codex
+    prax.record(d, assets["b"], version, pic, sent)
+    assert prax.stale(d, blocks, assets) == {}
+    assets["b"]["subject"] = "y"
+    assert prax.stale(d, blocks, assets) == {"b": "prompt changed"}
+
+
 def test_accepting_an_inherited_stale_holds_until_the_base_changes_again():
     # review: "accept as is" on a copy whose base is stale changed nothing: propagation marked it stale again
     d = project("## kind: s\nx\n", [{"id": "base", "kind": "s", "subject": "x"},
@@ -813,7 +828,7 @@ FAKE_CURL = r'''#!%s
 # a stand-in for curl that answers like fal's queue; it logs each call's command line and whether a key came in
 import json, os, sys
 args, conf = sys.argv[1:], sys.stdin.read() if "-K" in sys.argv else ""
-url, mode = args[-1], open(os.environ["FAKE_MODE"]).read()
+url, mode = conf.split('url = "')[1].split('"')[0], open(os.environ["FAKE_MODE"]).read()
 call = {"url": url, "argv": args, "key": "Authorization: Key " in conf}
 if "--data-binary" in args:
     import base64, io
@@ -899,6 +914,652 @@ def test_lift_submits_once_keeps_the_key_secret_and_goes_stale_with_its_picture(
     finally:
         for k, v in env.items():
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
+class FakeImages:
+    """A local server with both image APIs (OpenRouter's /images, OpenAI's /images/edits and /images/generations) and
+    their lists of models. `answer` says what a picture request gets: (code, body) or a function of the request."""
+
+    MODELS = {"g/full": {"input_references": {"min": 0, "max": 2}, "background": {"values": ["auto", "transparent"]},
+                         "aspect_ratio": {"values": ["auto", "1:1", "2:3", "3:4"]}, "output_format": {"values": ["jpeg", "png"]}},
+              "g/plain": {"aspect_ratio": {"values": ["1:1"]}, "output_format": {"values": ["png"]}},
+              "g/edit": {"input_references": {"min": 1, "max": 1}, "output_format": {"values": ["png"]}},
+              "g/any": {"input_references": {"min": 0, "max": 4}},
+              "g/vector": {"output_format": {"values": ["svg"]}}}
+
+    SIZES = {"anyOf": [{"$ref": "#/components/schemas/ImageSize"}, {"type": "string", "enum": ["square"]}]}
+    PNG = {"type": "string", "enum": ["jpeg", "png"]}
+    FAL = {"f/klein": ("text-to-image", {"image_size": SIZES, "output_format": PNG}, []),
+           "f/klein/edit": ("image-to-image", {"image_size": SIZES, "output_format": PNG, "image_urls": {
+               "type": "array", "description": "A maximum of 2 images are allowed."}}, ["image_urls"]),
+           "f/banana": ("text-to-image", {"aspect_ratio": {"anyOf": [{"type": "string", "enum": ["auto", "3:4", "1:1"]}, {"type": "null"}]},
+                                          "background": {"type": "string", "enum": ["auto", "transparent"]}, "output_format": PNG}, []),
+           "f/video": ("text-to-video", {}, []), "f/bare": ("text-to-image", {}, []),
+           "f/shape": ("text-to-image", {"aspect_ratio": {"enum": ["2:3"]}}, ["aspect_ratio"]),
+           "f/one": ("image-to-image", {"image_url": {"type": "string"}}, ["image_url"]),
+           "f/pair": ("image-to-image", {"image_urls": {"type": "array", "minItems": 3}, "output_format": PNG}, ["output_format"])}
+
+    def schema(self, name, category, props, need):
+        return {"info": {"x-fal-metadata": {"category": category}}, "paths": {"/" + name: {"post": {"requestBody": {"content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/In"}}}}}}},
+            "components": {"schemas": {"In": {"properties": {"prompt": {"type": "string"}, **props}, "required": ["prompt", *need]}}}}
+
+    def __init__(self):
+        import http.server, threading
+        me, self.calls, self.answer, self.charge = self, [], None, False  # charge: failures are billed too
+        self.key, self.listing = (200, {"data": {}}), (200, {"data": [{"id": "qwen/edit"}]})
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def reply(self, code, body):
+                data = body if isinstance(body, bytes) else json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(data)))
+                if code == 200 or me.charge:
+                    self.send_header("X-Fal-Billable-Units", "1.5")
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                if self.path == "/or/images/models":
+                    return self.reply(200, {"data": [{"id": k, "supported_parameters": v} for k, v in me.MODELS.items()]})
+                if self.path.startswith("/schema?endpoint_id="):
+                    name = self.path.split("=")[1]
+                    return self.reply(200, me.schema(name, *me.FAL[name]) if name in me.FAL else None)
+                if self.path.startswith("/api/models/pricing"):
+                    if self.headers.get("Authorization") != "Key " + SECRET:
+                        return self.reply(401, {"error": {"message": "no key"}})
+                    return self.reply(200, {"prices": [{"endpoint_id": n, "unit_price": 0.01, "unit": "megapixels", "currency": "USD"}
+                                                       for n in self.path.split("=")[1].split(",")]})
+                if self.path == "/or/key":
+                    return self.reply(*me.key)
+                if self.path.startswith("/pic"):
+                    me.calls.append({"path": self.path, "auth": self.headers.get("Authorization")})
+                    return self.reply(200, png_bytes())
+                self.reply(*me.listing)
+
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers["Content-Length"]))
+                call = {"path": self.path, "auth": self.headers.get("Authorization"), "raw": raw}
+                if "json" in self.headers["Content-Type"]:
+                    call["json"] = json.loads(raw)
+                me.calls.append(call)
+                got = me.answer(call) if callable(me.answer) else me.answer
+                try:
+                    self.reply(*got)
+                except OSError:
+                    pass  # the client hung up (the timeout test)
+
+            def log_message(self, *a):
+                pass
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.httpd.server_port}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+
+def png_bytes(fmt="PNG", size=(8, 12)):
+    import io
+    b = io.BytesIO()
+    Image.new("RGB", size, (200, 30, 30)).save(b, fmt)
+    return b.getvalue()
+
+
+def picture(data=None, **usage):
+    import base64
+    return 200, {"data": [{"b64_json": base64.b64encode(data or png_bytes()).decode()}], **({"usage": usage} if usage else {})}
+
+
+SECRET = "sk-or-SECRET-key-123"
+
+
+def with_images(f):
+    """Runs f(server, run) where run(project, **options) is prax.run with everything it prints, or exits with, returned."""
+    import contextlib, io
+    srv = FakeImages()
+    env = {"OPENROUTER_API_KEY": SECRET, "FAL_KEY": SECRET, "PRAX_IMAGE_URL": srv.url + "/v1", "PRAX_IMAGE_KEY": SECRET, "no_proxy": "127.0.0.1",
+           "CURL_HOME": tempfile.mkdtemp()}
+    trace = os.path.join(env["CURL_HOME"], "trace")  # a ~/.curlrc that would write the key to a file and hide what errors say
+    open(os.path.join(env["CURL_HOME"], ".curlrc"), "w").write(f'trace-ascii = "{trace}"\nfail\n')
+    old, base, limit, pillow = {k: os.environ.get(k) for k in env}, prax.OPENROUTER, prax.API_TIMEOUT, prax.has_pillow
+    os.environ.update(env)
+    prax.OPENROUTER = srv.url + "/or"
+    fal = prax.FAL_RUN, prax.FAL_SCHEMA, prax.FAL_API
+    prax.FAL_RUN, prax.FAL_SCHEMA, prax.FAL_API = srv.url + "/run", srv.url + "/schema", srv.url + "/api"
+    spawn, argvs = prax.subprocess.run, []
+    prax.subprocess.run = lambda cmd, **kw: argvs.append(" ".join(cmd)) or spawn(cmd, **kw)
+
+    def run(d, **opts):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            try:
+                prax.run(d, {"par": "1", **opts})
+            except SystemExit as e:
+                said.write("EXIT " + str(e))
+        for root, _, files in os.walk(d):  # after every run: the key is in no file and no output
+            for n in files:
+                assert SECRET.encode() not in open(os.path.join(root, n), "rb").read(), n
+        assert SECRET not in said.getvalue(), said.getvalue()
+        assert not os.path.exists(trace)
+        assert not any(SECRET in c for c in argvs)  # nor on a command line, where ps shows it
+        return said.getvalue()
+    try:
+        f(srv, run)
+    finally:
+        prax.FAL_RUN, prax.FAL_SCHEMA, prax.FAL_API = fal
+        prax.OPENROUTER, prax.API_TIMEOUT, prax.has_pillow, prax.subprocess.run = base, limit, pillow, spawn
+        srv.httpd.shutdown()
+        for k, v in old.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
+SPRITES = '## style\n%sink.\n\n## kind: s\nspec: {"ar": "2:3", "alpha": true}\nPortrait format 2:3.\n'
+BASE_AND_COPY = [{"id": "a", "kind": "s", "subject": "x"},
+                 {"id": "b", "kind": "s", "subject": "y", "refs": [{"from": "a", "role": "r", "keep": "all"}, {"from": "ref.jpg", "role": "hand"}]}]
+
+
+def sprites(spec="", assets=BASE_AND_COPY):
+    d = project(SPRITES % (f"spec: {json.dumps(spec)}\n" if spec else ""), assets)
+    open(os.path.join(d, "ref.jpg"), "wb").write(png_bytes("JPEG"))
+    return d
+
+
+def side(d, aid):
+    return json.load(open(os.path.join(d, "out", aid + ".json")))
+
+
+def test_run_draws_through_openrouter():
+    def f(srv, run):
+        srv.answer = picture(cost=0.04, total_tokens=9)
+        d = sprites({"backend": "openrouter", "model": "g/full"})
+        said = run(d)
+        a, b = srv.calls
+        assert a["path"] == b["path"] == "/or/images" and a["auth"] == "Bearer " + SECRET
+        assert {k: v for k, v in a["json"].items() if k != "prompt"} == {
+            "model": "g/full", "aspect_ratio": "2:3", "background": "transparent", "output_format": "png"}, a["json"]
+        assert prax.GEN not in a["json"]["prompt"] and prax.TAIL not in a["json"]["prompt"]
+        refs = [r["image_url"]["url"].split(",")[0] for r in b["json"]["input_references"]]
+        assert refs == ["data:image/png;base64", "data:image/jpeg;base64"] and b["json"]["input_references"][0]["type"] == "image_url"
+        rec = side(d, "b")
+        assert (rec["backend"], rec["model"], rec["cost"]) == ("openrouter", "g/full", 0.04) and rec["prompt"] == b["json"]["prompt"]
+        assert "cost: $0.0800, as reported for 2 calls" in said and "warn" not in said, said
+        assert open(os.path.join(d, "log.tsv")).read().splitlines()[0].split("\t")[6:] == ["openrouter", "g/full", "0.04"]
+        blocks, _, assets, _ = prax.load(d)
+        assert prax.stale(d, blocks, assets) == {}
+        open(os.path.join(d, "style.md"), "w").write(SPRITES % "")  # the project goes back to Codex
+        assert prax.stale(d, *prax.load(d)[::2]) == {}
+        assert prax.library(d)["items"][0]["state"] == "ok"
+    with_images(f)
+
+
+def test_run_draws_through_an_openai_server():
+    def f(srv, run):
+        srv.answer = picture()
+        d = sprites()
+        said = run(d, backend="openai")
+        a, b = srv.calls
+        assert a["path"] == "/v1/images/generations" and a["auth"] == "Bearer " + SECRET
+        assert {k: v for k, v in a["json"].items() if k != "prompt"} == {
+            "model": "qwen/edit", "size": "832x1248", "background": "transparent", "output_format": "png"}, a["json"]
+        assert b["path"] == "/v1/images/edits" and b["raw"].count(b'name="image"; filename=') == 2, b["raw"][:2000]
+        assert b"Content-Type: image/png" in b["raw"] and b"Content-Type: image/jpeg" in b["raw"] and png_bytes("JPEG") in b["raw"]
+        for field, value in (("model", "qwen/edit"), ("size", "832x1248"), ("prompt", side(d, "b")["prompt"])):
+            assert f'name="{field}"\r\n\r\n{value}\r\n'.encode() in b["raw"], field
+        assert "does not say whether its model can draw one" in said and "cost:" not in said and "cost" not in side(d, "a"), said
+        assert side(d, "a")["model"] == "qwen/edit"
+        os.environ.pop("PRAX_IMAGE_KEY")  # a server without a key, that lists no models and answers with a link
+        srv.listing, srv.answer, srv.calls[:] = (404, {"detail": "Not Found"}), (200, {"data": [{"url": srv.url + "/pic"}]}), []
+        d = sprites(assets=BASE_AND_COPY[:1])
+        assert "the model is not checked" in run(d, backend="openai") and "model" not in srv.calls[0]["json"]
+        assert side(d, "a")["model"] is None and [c["auth"] for c in srv.calls] == [None, None]
+        srv.listing = (501, b"Unsupported method")
+        assert "the model is not checked" in run(sprites(assets=BASE_AND_COPY[:1]), backend="openai", model="m") and srv.calls[2]["json"]["model"] == "m"
+        os.environ["PRAX_IMAGE_KEY"], srv.calls[:] = "e", []  # a one-letter dummy key must not eat the picture
+        srv.listing, srv.answer = (200, {"data": [{"id": "q"}]}), picture()
+        d = sprites(assets=BASE_AND_COPY[:1])
+        assert "finished" in run(d, backend="openai") and open(prax.out_png(d, "a"), "rb").read() == png_bytes()
+    with_images(f)
+
+
+def test_run_stops_before_the_first_paid_call():
+    def f(srv, run):
+        srv.answer = picture()
+        d = sprites()
+        for opts, want in (({"model": "g/full"}, "Codex picks its own"), ({"backend": "x"}, "no backend 'x'"),
+                           ({"backend": "openrouter"}, "name a model"),
+                           ({"backend": "openrouter", "model": "g/ful"}, "no image model 'g/ful'; close: g/full"),
+                           ({"backend": "openrouter", "model": "g/plain"}, "g/plain takes no reference pictures; not so: b (2)"),
+                           ({"backend": "openrouter", "model": "g/edit"}, "g/edit takes 1 to 1 reference pictures; not so: a (0)"),
+                           ({"backend": "openrouter", "model": "g/vector", "only": "a"}, "only with svg"),
+                           ({"backend": "openai", "model": "nope"}, "has no model 'nope', only qwen/edit")):
+            said = run(d, **opts)
+            assert "EXIT" in said and want in said, (opts, said)
+        prax.has_pillow = lambda: False
+        assert "converting needs Pillow: uv run" in run(d, backend="openrouter", model="g/any")
+        assert "EXIT" not in run(d, backend="openrouter", model="g/plain", only="a")  # a PNG for sure: plain python3 is enough
+        assert len(srv.calls) == 1
+        d = sprites()
+        open(os.path.join(d, "ref.jpg"), "w").write("<html>")
+        assert "ref.jpg is not a PNG, JPEG or WebP" in run(d, backend="openrouter", model="g/full")
+        srv.listing = (401, {"error": "bad key " + SECRET})
+        assert "refused the key (HTTP 401): check PRAX_IMAGE_KEY" in run(d, backend="openai")
+        os.environ["PRAX_IMAGE_URL"] = "http://me:pass@127.0.0.1/v1"
+        assert "not in the address" in run(d, backend="openai")
+        os.environ["PRAX_IMAGE_URL"] = "http://127.0.0.1:9/v1"
+        assert "nothing answers at http://127.0.0.1:9/v1" in run(d, backend="openai")
+        for k, opts in (("PRAX_IMAGE_URL", {"backend": "openai"}), ("OPENROUTER_API_KEY", {"backend": "openrouter", "model": "g/full"})):
+            os.environ.pop(k)
+            assert k + " is not set" in run(d, **opts)
+        os.environ["OPENROUTER_API_KEY"] = 'x"\nurl = "http://evil.example'  # must not reach curl's config
+        assert "does not look like a key" in run(d, backend="openrouter", model="g/full")
+        assert len(srv.calls) == 1 and not os.path.exists(os.path.join(d, "log.tsv"))
+        path, os.environ["PATH"] = os.environ["PATH"], d  # neither is a missing Codex a reason to use something else
+        try:
+            assert "no `codex` command" in run(d)
+        finally:
+            os.environ["PATH"] = path
+    with_images(f)
+
+
+def test_the_key_is_hidden_where_an_answer_is_shown_and_nowhere_else():
+    # review: cutting it out of the raw answer missed a JSON-escaped key, and a dummy key broke pictures, links and states
+    def f(srv, run):
+        opts = {"backend": "openai"}
+        for key in ("aB/7c6", "e", "localhost"):
+            os.environ["PRAX_IMAGE_KEY"] = key
+            srv.answer = (500, json.dumps({"error": {"message": "x" * 296 + key}}).replace("/", "\\/").encode())
+            d = sprites(assets=BASE_AND_COPY[:1])
+            run(d, **opts)
+            line = open(os.path.join(d, "log.tsv")).read().splitlines()[0].split("\t")[5]
+            assert key not in line and line.endswith("***"), line
+        os.environ["PRAX_IMAGE_KEY"] = "demo/key"  # under a name nobody expected, or under none
+        for code, body in ((500, {"errors": ["bad demo/key"]}), (500, ["bad demo/key"]), (500, "bad demo/key"), (200, {"error": {"code": 0, "message": "bad demo/key"}})):
+            srv.answer, d = (code, json.dumps(body).replace("/", "\\/").encode()), sprites(assets=BASE_AND_COPY[:1])
+            assert "bad ***" in run(d, **opts) and "demo" not in open(os.path.join(d, "log.tsv")).read(), body
+        os.environ["PRAX_IMAGE_KEY"] = SECRET  # a link with the key in it: with_images looks for it on the command line
+        listing, srv.listing = srv.listing, (404, {})
+        bad = "its link gave HTTP 404)"  # and not the link: it can be signed, or have the key percent-encoded
+        for link, want in (("/pic?key=" + SECRET, "finished"), ("/gone?" + "x" * 260 + SECRET, bad), ("/gone?key=" + SECRET.replace("-", "%2D"), bad),
+                           ('/pic"\noutput = "injected', "a\tUNSURE")):
+            srv.answer, d = (200, {"data": [{"url": srv.url + link}]}), sprites(assets=BASE_AND_COPY[:1])
+            assert want in run(d, **opts), link
+            assert SECRET[:6] not in open(os.path.join(d, "log.tsv")).read()
+        srv.listing = listing
+        assert not [n for n in os.listdir(".") if "injected" in n]  # nor can a link add an option to curl's config
+        os.environ["PRAX_IMAGE_KEY"] = "e"
+        srv.answer = (200, {"data": [], "error": {"code": 400, "message": "Your input was flagged"}})
+        assert "BLOCKED" in run(sprites(assets=BASE_AND_COPY[:1]), **opts)
+        os.environ["PRAX_IMAGE_KEY"] = "127.0.0.1"
+        srv.answer = (200, {"data": [{"url": srv.url + "/pic"}], "usage": {"cost": 1, "note": "127.0.0.1"}})
+        d = sprites(assets=BASE_AND_COPY[:1])
+        assert "finished" in run(d, **opts) and side(d, "a")["usage"] == {"cost": 1}
+        try:
+            prax.fal_fail("result", 200, json.dumps({"detail": "bad " + SECRET}))
+        except SystemExit as e:
+            assert "bad ***" in str(e) and SECRET not in str(e)
+    with_images(f)
+
+
+def test_run_stale_moves_nothing_when_the_backend_is_not_ready():
+    def f(srv, run):
+        srv.answer = picture()
+        d = sprites(assets=BASE_AND_COPY[:1])
+        run(d, backend="openrouter", model="g/full")
+        json.dump([{"id": "a", "kind": "s", "subject": "other"}], open(os.path.join(d, "assets.json"), "w"))
+        assert "EXIT" in run(d, backend="openrouter", model="nope", stale="1") and os.path.exists(prax.out_png(d, "a"))
+        srv.key = (401, {"error": {"message": "User not found"}})
+        assert "refused the key" in run(d, backend="openrouter", model="g/full", stale="1") and os.path.exists(prax.out_png(d, "a"))
+        for srv.key in ((500, json.dumps({"error": {"message": SECRET}}).replace("-", "\\u002d").encode()), (429, {}), (302, {})):
+            said = run(d, backend="openrouter", model="g/full", stale="1")
+            assert "SECRET" not in said and "EXIT run: OpenRouter could not check the key just now" in said and "try again later" in said, said
+            assert os.path.exists(prax.out_png(d, "a")) and len(srv.calls) == 1
+        for code in (402, 429, 500, 503):
+            srv.listing = (code, {})
+            said = run(d, backend="openai", stale="1")
+            assert f"EXIT run: the server is not ready (HTTP {code}" in said and os.path.exists(prax.out_png(d, "a")) and len(srv.calls) == 1, said
+        srv.key = (200, {})
+        assert "redrawing" in run(d, backend="openrouter", model="g/full", stale="1") and len(srv.calls) == 2
+    with_images(f)
+
+
+def test_references_outside_the_project_are_not_uploaded():
+    def f(srv, run):
+        srv.answer = picture()
+        away = tempfile.mkdtemp()
+        private = os.path.join(away, "private.png")
+        open(private, "wb").write(png_bytes())
+
+        def with_ref(name):
+            d = sprites(assets=[THREE[0], {**THREE[1], "refs": [{"from": name, "role": "r"}]}])
+            os.symlink(private, os.path.join(d, "link.png"))
+            os.symlink(away, os.path.join(d, "dir"))
+            os.symlink("ref.jpg", os.path.join(d, "inside.jpg"))
+            return d
+        for backend in ({"backend": "openrouter", "model": "g/full"}, {"backend": "openai"}, {"backend": "fal", "model": "f/klein", "edit": "f/klein/edit"}):
+            for name in (private, "link.png", "dir/private.png", os.path.relpath(private, os.path.realpath(with_ref("x")))):
+                said = run(with_ref(name), **backend)
+                assert f"EXIT run: b: its reference '{name}' is outside the project" in said and not srv.calls, said
+        d = with_ref("a")  # a drawn picture can be a link too
+        os.makedirs(os.path.join(d, "out"))
+        os.symlink(private, prax.out_png(d, "a"))
+        assert "its reference 'a' is outside" in run(d, backend="openai") and not srv.calls
+        assert "finished" in run(with_ref("inside.jpg"), backend="openai") and len(srv.calls) == 2
+        d = with_ref("inside.jpg")  # inside when it was checked, outside by the time it is sent
+        srv.calls[:], path = [], os.path.join(d, "inside.jpg")
+        srv.answer = lambda call: (os.remove(path), os.symlink(private, path), picture())[2]
+        said = run(d, backend="openai")
+        assert "b\tSTOP" in said and "now points outside the project" in said and "not drawn: b" in said and len(srv.calls) == 1, said
+        which, prax.shutil.which = prax.shutil.which, lambda name: name
+        try:  # Codex runs are as before
+            _, specs, assets, _ = prax.load(d)
+            assert prax.connect(d, assets, specs, "codex", None, None, list(assets.values()))["backend"] == "codex"
+        finally:
+            prax.shutil.which = which
+    with_images(f)
+
+
+def test_run_warns_of_what_the_model_cannot_do():
+    def f(srv, run):
+        srv.answer = picture()
+        d = sprites(assets=BASE_AND_COPY[:1])
+        said = run(d, backend="openrouter", model="g/plain")
+        assert "kind s: wants a transparent background and g/plain cannot make one" in said and "has 1:1 at the nearest" in said, said
+        assert "background" not in srv.calls[0]["json"] and srv.calls[0]["json"]["aspect_ratio"] == "1:1"
+    with_images(f)
+
+
+THREE = [{"id": i, "kind": "s", "subject": "x"} for i in "abc"]
+
+
+def test_api_refusals_stop_wait_or_block():
+    openrouter = {"backend": "openrouter", "model": "g/full"}
+
+    def f(srv, run):
+        for code, body, want in (
+                (401, {"error": {"code": 401, "message": "User not found, key " + SECRET}}, "The key was refused: check OPENROUTER_API_KEY"),
+                (402, {"error": {"code": 402, "message": "Insufficient credits"}}, "openrouter.ai/settings/credits"),
+                (402, {"error": {"code": 402, "message": "busy", "metadata": {"limit_source": "openrouter_in_flight_budget"}}}, "lower --par"),
+                (429, {"error": {"message": "limited and charged"}, "usage": {"cost": 0.1}}, "cost: $0.1000"),
+                (403, {"error": {"code": 403, "message": "Key limit exceeded", "metadata": {"limit_source": "openrouter_key_limit"}}}, "spending limit")):
+            srv.answer, srv.calls[:] = (code, body), []
+            d = sprites(assets=THREE)
+            said = run(d, wait="1", **openrouter)  # also under --wait: at once
+            assert len(srv.calls) == 1 and want in said and "STOPPED" in said, said
+            assert ("not drawn: b, c" in said and "not sent again: a." in said) if "usage" in body else "not drawn: a, b, c" in said, said
+            assert "\tSTOP\t" in open(os.path.join(d, "log.tsv")).read()
+        # 429: without --wait it stops, with it it waits and goes on
+        n = []
+        srv.answer, srv.calls[:] = (lambda call: n.append(1) or ((429, {"error": {"message": "Rate limit"}}) if len(n) < 3 else picture())), []
+        d = sprites(assets=THREE)
+        said = run(d, **openrouter)
+        assert "run again later, or with --wait" in said and len(srv.calls) == 1, said
+        said = run(d, wait="1", **openrouter)
+        assert said.count("waiting 1s, 3 left") == 1 and "finished" in said and len(srv.calls) == 5, said
+        # an entry added during the wait was never checked against the model: it is for the next run
+        d, n = sprites(assets=THREE[:1]), []
+        os.makedirs(os.path.join(d, "out"))
+        open(prax.out_png(d, "c"), "wb").write(png_bytes())  # drawn before, and rejected by a person during the wait
+        json.dump(THREE[:1] + THREE[2:], open(os.path.join(d, "assets.json"), "w"))
+        more = lambda: os.remove(prax.out_png(d, "c")) or json.dump(THREE[:1] + [{**BASE_AND_COPY[1], "refs": []}],
+                                 open(os.path.join(d, "assets.json"), "w"))
+        srv.answer, srv.calls[:] = (lambda call: n.append(1) or ((more(), (429, {}))[1] if len(n) < 2 else picture())), []
+        said = run(d, wait="1", **openrouter)
+        assert "finished" in said and len(srv.calls) == 2 and not os.path.exists(prax.out_png(d, "b")), said
+        # drawn, then rejected during the wait: not paid for a second time by the same run
+        d, n = sprites(assets=THREE[:2]), []
+        srv.answer, srv.calls[:] = (lambda call: n.append(1) or ((os.remove(prax.out_png(d, "a")), (429, {}))[1] if len(n) == 2 else picture())), []
+        assert "finished" in run(d, wait="1", **openrouter) and len(srv.calls) == 3 and not os.path.exists(prax.out_png(d, "a"))
+        # moderation that is down is not a refusal
+        srv.answer = (500, {"error": {"message": "Moderation service unavailable"}})
+        assert "BLOCKED" not in run(sprites(assets=THREE[:1]), **openrouter)
+        # moderation: logged BLOCKED, never asked again
+        srv.answer = lambda call: (403, {"error": {"code": 403, "message": "Your input was flagged", "metadata": {"flagged_input": "x"}}}) \
+            if len(srv.calls) == 1 else picture()
+        srv.calls[:] = []
+        d = sprites(assets=THREE)
+        said = run(d, **openrouter) + run(d, **openrouter)
+        assert "a\tBLOCKED" in said and len(srv.calls) == 3 and "finished" in said, said
+        assert prax.os.path.exists(prax.out_png(d, "c")) and not prax.os.path.exists(prax.out_png(d, "a"))
+        # a plain failure is tried twice, and is no usage limit: --wait does not wait it out
+        srv.answer, srv.calls[:] = (502, {"error": {"message": "boom"}}), []
+        said = run(sprites(assets=THREE[:1]), wait="60", **openrouter)
+        assert len(srv.calls) == 2 and "only failures, the last one: HTTP 502: boom" in said, said
+        # two tries over the whole run, not two after every limit; being turned away is not a try
+        for codes, count, sent in (([502, 502, 429, 200], 2, 4), ([429, 429, 502, 429, 502, 502], 1, 5), ([429, 502, 200], 1, 3)):
+            left = list(codes)
+            srv.answer, srv.calls[:] = (lambda call: picture() if left[0] == 200 else (left.pop(0), {"error": {"message": "no"}})), []
+            d = sprites(assets=THREE[:count])
+            said = run(d, wait="1", **openrouter)
+            assert len(srv.calls) == sent and "waiting 1s" in said, (codes, said)
+            assert os.path.exists(prax.out_png(d, "ab"[count - 1])) == (200 in codes) and (count == 1 or "not drawn: a" in said), said
+    with_images(f)
+
+
+def test_a_request_that_may_have_been_charged_is_not_sent_again():
+    import time
+    openrouter = {"backend": "openrouter", "model": "g/any"}
+
+    def f(srv, run):
+        prax.API_TIMEOUT = 1
+        srv.answer = lambda call: (time.sleep(2.5), picture())[1] if len(srv.calls) == 1 else picture()
+        d = sprites(assets=THREE)
+        said = run(d, wait="1", **openrouter)
+        assert "a\tUNSURE" in said and "may have been charged" in said and "not sent again: a." in said and len(srv.calls) == 3, said
+        prax.API_TIMEOUT = 30
+        for answer, want in (((524, {"error": {"message": "timed out"}}), "HTTP 524"), ((200, b"<html>"), "<html>"),
+                             ((200, {"data": []}), "HTTP 200"), ((500, {"error": {"message": "failed late"}, "usage": {"cost": "0.1"}}), "failed late"), (picture(png_bytes()[:30]), "cut off"),
+                             (picture(b"not a picture", cost=0.5), "cannot be filed")):
+            srv.answer, srv.calls[:] = answer, []
+            d = sprites(assets=THREE[:1])
+            said = run(d, wait="1", **openrouter)
+            assert "a\tUNSURE" in said and want in said and len(srv.calls) == 1, said
+        assert "cost: $0.5000" in said and [open(p, "rb").read() for p in glob.glob(os.path.join(d, "_rejected", "a.unfiled-*.bin"))] == [b"not a picture"]
+        # sent again only when the docs say it is free; a gateway's 5xx may come after the picture was drawn
+        own, fal = {"backend": "openai"}, {"backend": "fal", "model": "f/klein"}
+        for opts, code, state in ((openrouter, 502, "FAIL"), (openrouter, 400, "FAIL"), (openrouter, 500, "UNSURE"), (openrouter, 520, "UNSURE"),
+                                  (own, 500, "UNSURE"), (own, 502, "UNSURE"), (own, 520, "UNSURE"), (own, 400, "FAIL"), (own, 503, "LIMIT"), (own, 529, "LIMIT"),
+                                  (fal, 500, "FAIL"), (fal, 502, "FAIL"), (fal, 400, "UNSURE"), (fal, 504, "UNSURE")):
+            srv.answer, srv.calls[:] = (code, b"oh no"), []
+            assert f"a\t{state}\t" in run(sprites(assets=THREE[:1]), **opts) and len(srv.calls) == (2 if state == "FAIL" else 1), (opts, code)
+        srv.answer, srv.calls[:] = (200, {"error": {"code": 400, "message": "broke off"}}), []  # after the model had started
+        assert "a\tUNSURE" in run(sprites(assets=THREE[:1]), **openrouter) and len(srv.calls) == 1
+        for opts in (openrouter, own, fal):
+            for code in (429, 500, 502, 503):
+                srv.answer, srv.calls[:] = (200, {"error": {"code": code, "message": "moderation broke off"}}), []
+                assert "a\tUNSURE" in run(sprites(assets=THREE[:1]), wait="1", **opts) and len(srv.calls) == 1, (opts, code)
+        # no room for the next request's files: it is not sent, and the totals still come
+        room, srv.answer, srv.calls[:], d = prax.Scratch, picture(cost=0.5), [], sprites(assets=THREE)
+
+        def no_room():
+            if srv.calls:
+                raise OSError(28, "No space left on device")
+            return room()
+        prax.Scratch = no_room
+        try:
+            said = run(d, **openrouter)
+        finally:
+            prax.Scratch = room
+        clean, srv.calls[:] = prax.tempfile.TemporaryDirectory.cleanup, []
+        prax.tempfile.TemporaryDirectory.cleanup = lambda self: (clean(self), no_room())  # after the request: it was sent
+        try:
+            assert "a\tok" in run(sprites(assets=THREE[:1]), **openrouter)
+        finally:
+            prax.tempfile.TemporaryDirectory.cleanup = clean
+        assert "a\tok" in said and "b\tSTOP" in said and "cost: $0.5000" in said and len(srv.calls) == 1, said
+        assert "\tSTOP\t" in open(os.path.join(d, "log.tsv")).read()
+        # three failures in a row end the run, also when a fourth request met a limit before or after them
+        give_up, prax.RUN_GIVE_UP = prax.RUN_GIVE_UP, 1
+        for first in ("limit", "failures"):
+            def mixed(call):
+                limit = "who3" in call["json"]["prompt"]
+                time.sleep(0 if limit == (first == "limit") else 0.5)
+                return (429, {}) if limit else (500, {"error": {"message": "boom"}})
+            srv.answer, srv.calls[:] = mixed, []
+            said = run(sprites(assets=[{"id": f"n{i}", "kind": "s", "subject": f"who{i}"} for i in range(6)]), wait="1", par="4", **openrouter)
+            assert "STOPPED (three failures in a row" in said and "waiting" not in said and "n3\tLIMIT" in said, (first, said)
+        prax.RUN_GIVE_UP = give_up
+        # no log, no more paying, but the totals still come
+        srv.calls[:], d = [], sprites(assets=THREE)
+        srv.answer = lambda call: (os.mkdir(os.path.join(d, "log.tsv")), picture(cost=0.5))[1]
+        said = run(d, **openrouter)
+        assert "STOPPED (log.tsv cannot be written" in said and "cost: $0.5000" in said and len(srv.calls) == 1, said
+        record, srv.answer, srv.calls[:] = prax.record, picture(cost=0.5), []
+        d, full = sprites(assets=THREE), sprites(assets=THREE)
+        open(os.path.join(full, "_rejected"), "w")  # nothing can be kept there either
+        prax.record = lambda proj, a, *rest, **kw: (os.makedirs(os.path.join(proj, "out")), open(prax.out_png(proj, "a"), "w"),
+                                                   open(prax.out_png(proj, "a")[:-4] + ".json", "w").write("{"), 1 / 0)
+        try:
+            said = run(d, **openrouter)
+            srv.calls[:] = []
+            worse = run(full, **openrouter)
+        finally:
+            prax.record = record
+        assert "STOPPED" in worse and "nor could it be kept" in worse and "not sent again: a." in worse and not os.listdir(os.path.join(full, "out")), worse
+        assert "STOPPED" in said and "not sent again: a." in said and len(srv.calls) == 1 and "cost: $0.5000" in said and not os.listdir(os.path.join(d, "out")), said
+        assert open(glob.glob(os.path.join(d, "_rejected", "a.unfiled-*.png"))[0], "rb").read() == png_bytes()
+        def full(*_):
+            raise OSError(28, "No space left on device")
+        conv, prax.converted, srv.answer, srv.calls[:] = prax.converted, full, picture(png_bytes("JPEG")), []
+        try:
+            said = run(sprites(assets=THREE), **openrouter)  # the temporary folder's disk
+        finally:
+            prax.converted = conv
+        assert "a\tSTOP" in said and "not sent again: a." in said and "what came is in _rejected/" in said and len(srv.calls) == 1, said
+        srv.answer, srv.calls[:] = (200, {"data": []}), []
+        run(sprites(assets=[{**THREE[0], "id": f"n{i}"} for i in range(9)]), **openrouter)
+        assert len(srv.calls) == 3  # three in a row: something is wrong, do not pay for the other six
+    with_images(f)
+
+
+def test_a_reference_is_not_sent_half_written():
+    import base64, time
+
+    def f(srv, run):
+        srv.answer = picture()
+        whole = png_bytes()
+        record = prax.record
+
+        def slow(proj, a, version, src, *rest, **kw):
+            if a["id"] == "a":
+                open(prax.out_png(proj, "a"), "wb").write(whole[:20])
+                time.sleep(1)
+            return record(proj, a, version, src, *rest, **kw)
+        d = sprites(assets=[THREE[0], THREE[2], {**THREE[1], "refs": [{"from": "a", "role": "r"}]}])
+        os.makedirs(os.path.join(d, "out"))
+        prax.record = slow
+        try:
+            run(d, par="2", backend="openrouter", model="g/full")  # c is done first, and leaves room for b
+        finally:
+            prax.record = record
+        sent = [c["json"]["input_references"][0]["image_url"]["url"] for c in srv.calls if "input_references" in c["json"]]
+        assert [base64.b64decode(u.split(",")[1]) for u in sent] == [whole]
+    with_images(f)
+
+
+def test_record_notices_a_full_disk():
+    import resource
+    d, src = sprites(), os.path.join(tempfile.mkdtemp(), "x.png")
+    open(src, "wb").write(b"x" * 100)
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (300, hard))  # the picture fits, its json does not
+    try:
+        prax.record(d, BASE_AND_COPY[0], "v", src, "p" * 400)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("a cut-off json passed for a whole one")
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+
+
+def test_an_api_picture_is_always_filed_as_png():
+    def f(srv, run):
+        srv.answer = picture(png_bytes("WEBP"))
+        d = sprites(assets=BASE_AND_COPY[:1])
+        assert "finished" in run(d, backend="openrouter", model="g/any")
+        assert open(prax.out_png(d, "a"), "rb").read(8) == b"\x89PNG\r\n\x1a\n" and Image.open(prax.out_png(d, "a")).size == (8, 12)
+    with_images(f)
+
+
+def test_run_draws_through_fal():
+    klein = {"backend": "fal", "model": "f/klein", "edit": "f/klein/edit"}
+
+    def f(srv, run):
+        srv.answer = (200, {"images": [{"url": srv.url + "/pic"}], "has_nsfw_concepts": [False]})
+        d = sprites(klein)
+        said = run(d)
+        a, b = [c for c in srv.calls if c["path"] != "/pic"]
+        assert (a["path"], b["path"]) == ("/run/f/klein", "/run/f/klein/edit") and a["auth"] == b["auth"] == "Key " + SECRET
+        assert {k: v for k, v in a["json"].items() if k != "prompt"} == {"image_size": {"width": 832, "height": 1248}, "output_format": "png"}, a["json"]
+        assert [u.split(",")[0] for u in b["json"]["image_urls"]] == ["data:image/png;base64", "data:image/jpeg;base64"]
+        assert all(c["auth"] is None for c in srv.calls if c["path"] == "/pic")  # the key does not go to the file host
+        assert (side(d, "a")["model"], side(d, "b")["model"], side(d, "b")["cost"]) == ("f/klein", "f/klein/edit", 0.015)
+        assert [l.split("\t")[6:] for l in open(os.path.join(d, "log.tsv")).read().splitlines()] == [["fal", "f/klein", "0.015"], ["fal", "f/klein/edit", "0.015"]]
+        assert "f/klein/edit: $0.01 per megapixels" in said and "cost: $0.0300" in said and "wants a transparent background" in said, said
+        # before paying: the second endpoint, its limit, what is no image model, the key
+        n, d = len(srv.calls), sprites()
+        for opts, want in (({"model": "f/klein"}, "f/klein takes no reference pictures; not so: b (2). Name the endpoint"),
+                           ({}, "name the fal model for entries without references (a)"), ({"model": "f/nope"}, "fal has no image model 'f/nope'"),
+                           ({"model": "../x"}, "no image model"),
+                           ({"model": "f/one", "only": "a"}, "also needs image_url"), ({"model": "f/klein", "edit": "f/pair"}, "f/pair takes 3 to 99"),
+                           ({"model": "f/bare"}, "f/bare takes no reference pictures"), ({"model": "f/video", "only": "a"}, "does not draw a picture from a prompt")):
+            assert want in run(d, backend="fal", **opts), (opts, want)
+        assert "only fal has a second model" in run(d, backend="openrouter", model="g/full", edit="g/full")
+        more = {**BASE_AND_COPY[1], "refs": [{"from": "a", "role": "1"}, {"from": "ref.jpg", "role": "2"}, {"from": "r2.jpg", "role": "3"}]}
+        d = sprites(klein, [BASE_AND_COPY[0], more])
+        open(os.path.join(d, "r2.jpg"), "wb").write(png_bytes("JPEG"))
+        assert "takes 1 to 2 reference pictures; not so: b (3)" in run(d)
+        os.environ["FAL_KEY"] = "wrong"
+        assert "fal refused the key (HTTP 401): check FAL_KEY" in run(d, only="a")
+        os.environ["FAL_KEY"] = SECRET
+        assert len(srv.calls) == n
+        assert "finished" in run(sprites(assets=BASE_AND_COPY[:1]), backend="fal", model="f/pair")  # no refs at all is fine there
+        for style, want in ((SPRITES % "", "finished"), ("## kind: s\nx\n", 'needs aspect_ratio, which run does not send for kind s (an "ar"')):
+            assert want in run(project(style, BASE_AND_COPY[:1]), backend="fal", model="f/shape")
+        # a model with named shapes and a real alpha channel
+        d, srv.calls[:] = sprites(assets=BASE_AND_COPY[:1]), []
+        assert "wants 2:3; f/banana has 3:4 at the nearest" in run(d, backend="fal", model="f/banana")
+        assert {k: v for k, v in srv.calls[0]["json"].items() if k != "prompt"} == {"aspect_ratio": "3:4", "background": "transparent", "output_format": "png"}
+        # its refusals
+        for answer, state, want, sent in (
+                ((403, {"detail": "User is locked. Reason: Exhausted balance."}), "STOP", prax.FAL_BILLING, 1),
+                ((422, {"detail": [{"type": "content_policy_violation", "msg": "Your prompt was blocked", "input": "x" * 999}]}), "BLOCKED", "was blocked", 1),
+                ((422, {"detail": [{"type": "missing", "msg": "Field required", "input": "moderation"}]}), "UNSURE", "missing: Field required", 1),
+                ((422, {"detail": [{"type": "missing", "input": {"prompt": "a sign reading moderation"}}]}), "UNSURE", "missing", 1),
+                ((200, {"images": [{"url": srv.url + "/pic"}], "has_nsfw_concepts": [True]}), "BLOCKED", "sent a black one", 1),
+                ((200, {"images": [{"url": srv.url + "/gone"}]}), "UNSURE", "its link gave HTTP 404", 1),
+                ((500, {"detail": "Internal"}), "FAIL", "HTTP 500", 2)):
+            srv.listing, srv.answer, srv.calls[:] = (404, {}), answer, []
+            d = sprites(klein, BASE_AND_COPY[:1])
+            said = run(d, wait="1")
+            assert f"a\t{state}\t" in said and want in said and len(srv.calls) == sent, (said, srv.calls)
+            assert not os.path.exists(prax.out_png(d, "a"))
+        srv.charge, prices = True, prax.FAL_API  # billed, at a price nobody knows: still not sent again
+        for code in (0, 429, 500):  # the price list is also what checks the key
+            prax.FAL_API, srv.listing, srv.calls[:] = srv.url + "/down" if code else "http://127.0.0.1:1", (code, {}), []
+            assert "fal could not check the key just now" in run(sprites(klein, BASE_AND_COPY[:1])) and not srv.calls
+        prax.FAL_API, srv.listing = srv.url + "/noprices", (404, {})
+        for code in (500, 503):
+            srv.answer, srv.calls[:] = (code, {"detail": "late"}), []
+            said = run(sprites(klein, BASE_AND_COPY[:1]), wait="1")
+            assert "price not known" in said and "not sent again: a." in said and len(srv.calls) == 1, said
+        prax.FAL_API = prices
+    with_images(f)
+
+
+def test_which_models_a_run_uses():
+    spec = {"style": {"backend": "fal", "model": "f/m", "edit": "f/e"}}
+    for args, want in (({}, ("fal", "f/m", "f/e")), ({"edit": "f/x"}, ("fal", "f/m", "f/x")), ({"model": "f/x"}, ("fal", "f/x", None)),
+                       ({"backend": "openai"}, ("openai", None, None)), ({"backend": "codex"}, ("codex", None, None))):
+        assert prax.backend_of(spec, args) == want, args
+
+
+def test_narrow_keeps_the_backend():
+    # or the new pack would quietly draw with Codex
+    d = project('## style\nspec: {"backend": "openrouter", "model": "g/full"}\nA game.\n\n## kind: p\nx\n\n## look: ink\nInk.\n',
+                [{"id": "ink.a", "kind": "p", "look": "ink", "subject": "x"}])
+    prax.narrow(d, ["ink"], os.path.join(d, "pack"))
+    blocks, specs, _, _ = prax.load(os.path.join(d, "pack"))
+    assert prax.backend_of(specs, {}) == ("openrouter", "g/full", None) and blocks["style"] == "A game. Ink."
+    assert prax.backend_of(specs, {"backend": "openai"}) == ("openai", None, None)  # the model goes with its own backend
 
 
 def test_serve_stops_by_itself_after_minutes():

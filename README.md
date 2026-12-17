@@ -8,7 +8,7 @@
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](skill/praxinoscope/scripts/prax.py)
 [![GitHub stars](https://img.shields.io/github/stars/DozenTwelve/Praxinoscope?style=flat&color=yellow)](https://github.com/DozenTwelve/Praxinoscope/stargazers)
 
-An agent skill that draws a game's art in bulk with Codex's built-in image tool and keeps it consistent and managed.
+An agent skill that draws a game's art in bulk and keeps it consistent and managed. Codex's built-in image tool draws by default; an image model on [OpenRouter](https://openrouter.ai), on [fal](https://fal.ai) or on your own server can draw instead.
 
 ![one cold start: seven looks explored, one style chosen, the game scene](showcase/img/hero.webp)
 
@@ -36,9 +36,28 @@ git clone https://github.com/DozenTwelve/Praxinoscope
 ./Praxinoscope/install/install.sh      # links into ~/.claude/skills and ~/.agents/skills
 ```
 
-`--copy` copies instead of linking; `--uninstall` removes both. It needs the [Codex CLI](https://github.com/openai/codex), logged in, and [uv](https://docs.astral.sh/uv/) (more under [Requirements](#requirements)).
+`--copy` copies instead of linking; `--uninstall` removes both. It needs something that draws (the [Codex CLI](https://github.com/openai/codex), logged in, unless you choose [another model](#which-models-can-draw)) and [uv](https://docs.astral.sh/uv/) (more under [Requirements](#requirements)).
 
 Then ask for art in plain words, for example "I'm making a small top-down pixel survival game; draw a first batch: the hero's walk, two enemies and a floor tile, and export it for Godot." The agent picks up the skill by itself.
+
+## Which models can draw
+
+| Backend | Set up | You pay with |
+|---|---|---|
+| Codex (default) | the Codex CLI, logged in | your ChatGPT plan's quota |
+| OpenRouter | `OPENROUTER_API_KEY` in your environment, and a model name | OpenRouter credit, per picture |
+| fal | `FAL_KEY` in your environment, and the endpoint names | fal credit, per picture or megapixel |
+| Any server with the OpenAI images API, such as a self-hosted [vLLM-Omni](https://docs.vllm.ai/projects/vllm-omni/) | `PRAX_IMAGE_URL`, for example `http://localhost:8000/v1` | your own GPU |
+
+**I have Claude and Gemini, will this work?** Yes. Claude Code is the agent that runs the skill, and a Gemini image model draws through OpenRouter. Put this under `## style` in the project's `style.md`, or just tell Claude you want it:
+
+```
+spec: {"backend": "openrouter", "model": "google/gemini-nano-banana-3"}
+```
+
+A Gemini app subscription is not used. OpenRouter is a separate account: you need a key with credit on it, and you pay for each picture.
+
+The skill was tested, and its pictures below drawn, with Codex (exceptions are marked). Other models follow reference pictures better or worse, and many cannot draw a transparent background, so draw a small pilot batch before a large run. The OpenRouter and self-hosted backends have so far been tested only against a fake local server, not with a real model; if you try one, please say how it went in a [GitHub issue](https://github.com/DozenTwelve/Praxinoscope/issues). fal was tested live on 2026-12-17 with five pictures from `fal-ai/flux-2/klein/4b`. Details: [backends.md](skill/praxinoscope/references/backends.md).
 
 ## What it does
 
@@ -72,7 +91,7 @@ Plates via Wikimedia Commons / Biodiversity Heritage Library: [56](https://commo
 
 ### 5. Fill a set
 
-`run` makes one `codex exec` per picture. It runs in parallel, resumes after an interruption, waits out the usage limit overnight and never retries a blocked picture. Two approved pilots became the style reference for these 36 Shan Hai Jing cards, and all 36 came out right on the first try.
+`run` makes one `codex exec` (or one API request) per picture. It runs in parallel, resumes after an interruption, waits out the usage limit overnight and never retries a blocked picture. Two approved pilots became the style reference for these 36 Shan Hai Jing cards, and all 36 came out right on the first try.
 
 ![36 Shan Hai Jing cards](showcase/img/shanhai-all.webp)
 
@@ -115,9 +134,9 @@ The skill grew out of making the art for these two games. Dark Pattern's art was
 
 ## Requirements
 
-- [Codex CLI](https://github.com/openai/codex), logged in. It does all the drawing.
-- Python 3 and [uv](https://docs.astral.sh/uv/). Commands that touch pixels run as `uv run --with pillow prax.py …`.
-- Optional: Blender (`blender` on `PATH` or `BLENDER=`) for `turn`, and a fal.ai key in `FAL_KEY` for `lift`.
+- Something that draws: the [Codex CLI](https://github.com/openai/codex), logged in (the default), an OpenRouter or fal key, or a server with the OpenAI images API ([which models can draw](#which-models-can-draw)).
+- Python 3 and [uv](https://docs.astral.sh/uv/). With any other backend, also `curl`. Commands that touch pixels run as `uv run --with pillow prax.py …`.
+- Optional: Blender (`blender` on `PATH` or `BLENDER=`) for `turn`, and a fal.ai key in `FAL_KEY` for `lift` (the same key draws with the `fal` backend).
 
 Inside Codex's `workspace-write` sandbox, Codex draws in its own session and files each picture with `prax take`. A nested `run` and `serve` need the person's own terminal. `skill/praxinoscope/references/codex.md` explains the details.
 

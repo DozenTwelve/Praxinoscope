@@ -1,15 +1,15 @@
 ---
 name: praxinoscope
-description: Draw a game's art in bulk with Codex's image tool and keep it consistent — style packs, a manifest of what stays fixed and what changes, overnight batches, contact sheets, a review page, baking to game size. Use when the user wants game art (characters, expressions, backgrounds, props, tiles, sprites, CGs) generated, wants to find or fill a style, or asks how to keep art consistent or managed.
+description: Draw a game's art in bulk with Codex, OpenRouter, fal or self-hosted models and keep it consistent — style packs, a manifest of what stays fixed and what changes, batches, a review page, baking to game size. Use when the user wants game art (characters, expressions, backgrounds, props, tiles, sprites, CGs) generated, wants to find or fill a style, or asks how to keep art consistent or managed.
 license: MIT
-compatibility: Codex CLI (logged in) draws; Python 3 and uv (Pillow) run the scripts. Optional Blender for turn, a fal.ai key for lift.
+compatibility: Codex CLI (logged in) draws by default; instead an OpenRouter or fal.ai key, or a server with the OpenAI images API. Python 3, curl and uv (Pillow) run the scripts. Optional Blender for turn, a fal.ai key for lift.
 metadata:
   version: "0.1.0"
 ---
 
 # Praxinoscope
 
-Codex as an image generator: a game's art drawn in bulk, in one consistent style. The agent writes the style pack and the manifest, runs the batches and looks at the results; the person decides at a few gates. Talk to the person in their language.
+A game's art drawn in bulk by an image model (Codex unless told otherwise), in one consistent style. The agent writes the style pack and the manifest, runs the batches and looks at the results; the person decides at a few gates. Talk to the person in their language.
 
 The core in one line: **in a set of assets, what stays fixed and what changes.** Every reference picture means "take these things from that picture, change the rest". The manifest writes both down; prompts, checks and fixes all come from there.
 
@@ -24,6 +24,7 @@ The core in one line: **in a set of assets, what stays fixed and what changes.**
 | Frame sequences, bake, pixel art, motion made in code | [references/bake-sequences-motion.md](references/bake-sequences-motion.md) |
 | Atlases for an engine | [references/export.md](references/export.md) |
 | 3D: a model from a picture (lift), sprites from a model (turn), light | [references/3d.md](references/3d.md) |
+| No Codex, or the person wants another model (Gemini, Flux, fal, self-hosted …) | [references/backends.md](references/backends.md) |
 | You are Codex | [references/codex.md](references/codex.md) |
 | Writing a subject or kind; something drifted, came out wrong or was blocked | [references/lessons.md](references/lessons.md) |
 
@@ -94,7 +95,7 @@ bake: {"h": 600}
 The frame for this kind: aspect, composition, transparent background … {setting}
 ```
 
-**The model reads only the text.** `spec` is never sent: state the format in the kind's words too ("Portrait format 3:4, taller than wide").
+**State the format in the kind's words too** ("Portrait format 3:4, taller than wide"): Codex never sees `spec`.
 
 `assets.json`:
 
@@ -119,7 +120,7 @@ python3 prax.py run PROJECT --stale 1                  # move stale pictures to 
 python3 prax.py status PROJECT                         # drawn, blocked, stale, manifest mistakes
 python3 prax.py serve PROJECT [--minutes 60]          # the asset library at http://127.0.0.1:8765: keep / reject / accept
 python3 prax.py take PROJECT ID [PICTURE]              # Codex drawing in its own session: the prompt, then file the picture
-python3 prax.py describe PROJECT refs/a.png refs/b.png --ask "…"   # Codex looks and writes, draws nothing
+python3 prax.py describe PROJECT refs/a.png refs/b.png --ask "…"   # Codex looks and writes; no Codex: do it yourself
 uv run --with pillow prax.py ref PROJECT URL NAME --note "…"      # one reference from the web, source recorded
 uv run --with pillow prax.py cut PROJECT IMAGE --grid 6x4 --box x0,y0,x1,y1 --inset 0.03
 python3 prax.py lint PROJECT                           # manifest only: missing refs, duplicates, cycles, unknown kind, roles
