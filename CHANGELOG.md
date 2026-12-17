@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-18
 
 - `references/lessons.md`: a platform or ledge is its own wide kind, and the kind's words say so. Tock: platforms asked for at 1:1 came out 3:1 or 3:2, which suits them better.
 - `lint` reports, as an error, an id or a `seq` name that cannot name a file on macOS, Linux and Windows or would leave its folder: `/`, `..`, `\ : * ? " < > |`, control characters, Windows device names (`con`, `aux` …), over 190 bytes. Ids with `/` never worked (nothing made the subfolder) and no project has one. `lift` does not upload an `out/<id>.png` that really lies outside the project, as `run` already does for references; `--resume` still fetches. Found while drawing Night Orchard and Tock.
