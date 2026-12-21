@@ -5,7 +5,7 @@
 Each game card reads left to right: 1 concept (explored looks, the pick) -> 2 base assets (the anchors the style
 pack fixes) -> 3 batch (the bulk set drawn to match) -> 4 in game. A stage with no material is left out.
 --src is a checkout whose test/ still holds the (git-ignored) pictures; default: this repo.
---cold holds the cold-start projects and prax-reddit/ (the two games drawn for this gallery); default: --src's parent.
+--cold is the folder holding prax-tests/prax-reddit/ (the two games drawn for this gallery); default: --src's parent.
 --out gets 01-intro.jpg, 02-....jpg ... and contact.jpg (every card on one sheet); default: ~/Desktop/reddit-v2.
 """
 import argparse, json, os, re, sys, tempfile
@@ -307,7 +307,7 @@ def games(src, cold):
     neon_batch = [f"prop.{p}" for p in ("jukebox", "pooltable", "sofa", "phonebooth", "fridge", "tv", "boombox", "car", "palm",
                                         "bar", "desk", "bed", "neonsign", "crate", "plantbush", "toilet")] + \
                  [f"tile.{t}" for t in ("carpet", "wood", "grass", "pool", "bathroom", "asphalt")]
-    orch, tock = (os.path.join(cold, "prax-reddit", g, "prax") for g in ("orchard", "tock"))
+    orch, tock = (os.path.join(cold, "prax-tests", "prax-reddit", g, "prax") for g in ("orchard", "tock"))
     monsters = sorted(a for a in prax.load(orch)[2] if a.startswith(("enemy.", "elite.", "boss.")))
     looks = ("pixel", "inkwash", "toon", "glow", "felt", "linocut")
     env = [a for a in prax.load(tock)[2] if a != "hero"]

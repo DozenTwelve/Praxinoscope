@@ -3,7 +3,7 @@
     uv run --with pillow showcase/build.py [--src CHECKOUT] [--cold DIR] [--fox Fox.glb] [--covers DIR]
 
 --src is a checkout whose test/ and review/ still hold the (git-ignored) pictures; default: this repo.
---cold is the folder holding the cold-start projects prax-coldstart, -2, -3 and prax-formb; default: --src's parent.
+--cold is the folder holding prax-tests/, with the cold-start projects prax-coldstart, -2, -3 and prax-formb; default: --src's parent.
 --covers holds darkpattern.webp and roads-end.webp, the two games' covers; default: --cold's Self/site/img.
 The two games' own pictures are read from --cold's DarkPattern/main and ResidentEvil (art folders only).
 The 3D section needs Blender (prax.py turn); it downloads the Khronos Fox sample unless --fox gives it.
@@ -67,7 +67,7 @@ def upscale(src, k):
 def numbers(src, cold):
     """Seconds and input tokens per Codex drawing, from every project's log.tsv."""
     secs, toks = [], []
-    logs = glob.glob(os.path.join(src, "test", "*", "log.tsv")) + glob.glob(os.path.join(cold, "prax-*", "art", "*", "log.tsv"))
+    logs = glob.glob(os.path.join(src, "test", "*", "log.tsv")) + glob.glob(os.path.join(cold, "prax-tests", "prax-*", "art", "*", "log.tsv"))
     for path in logs:
         for line in open(path, encoding="utf-8"):
             f = line.rstrip("\n").split("\t")
@@ -161,7 +161,7 @@ def main():
     src = os.path.abspath(a.src)
     cold = os.path.abspath(a.cold or os.path.join(src, ".."))
     test, review = os.path.join(src, "test"), os.path.join(src, "review")
-    cs1, cs2, cs3, formb = (os.path.join(cold, p, "art", "prax") for p in
+    cs1, cs2, cs3, formb = (os.path.join(cold, "prax-tests", p, "art", "prax") for p in
                             ("prax-coldstart", "prax-coldstart2", "prax-coldstart3", "prax-formb"))
     if not (shutil.which("blender") or os.environ.get("BLENDER")):
         sys.exit("build: the 3D pictures need Blender (blender on PATH or BLENDER=)")
