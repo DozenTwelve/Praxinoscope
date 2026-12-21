@@ -4,7 +4,7 @@ description: Draw a game's art in bulk with Codex, OpenRouter, fal or self-hoste
 license: MIT
 compatibility: Codex CLI (logged in) draws by default; instead an OpenRouter or fal.ai key, or a server with the OpenAI images API. Python 3, curl and uv (Pillow) run the scripts. Optional Blender for turn, a fal.ai key for lift.
 metadata:
-  version: "0.2.1"
+  version: "0.2.2"
 ---
 
 # Praxinoscope

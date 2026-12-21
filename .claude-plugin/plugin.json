@@ -1,6 +1,6 @@
 {
   "name": "praxinoscope",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Draw a game's art in bulk with Codex's image tool, or an image model on OpenRouter, fal or your own server, and keep it consistent: style packs, a manifest of what stays fixed and what changes, overnight batches, a review page, baking, atlases, sprites from 3D models.",
   "author": { "name": "DozenTwelve" },
   "homepage": "https://github.com/DozenTwelve/Praxinoscope",
