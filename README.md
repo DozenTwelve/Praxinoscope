@@ -38,6 +38,8 @@ git clone https://github.com/DozenTwelve/Praxinoscope
 
 `--copy` copies instead of linking; `--uninstall` removes both. It needs something that draws (the [Codex CLI](https://github.com/openai/codex), logged in, unless you choose [another model](#which-models-can-draw)) and [uv](https://docs.astral.sh/uv/) (more under [Requirements](#requirements)).
 
+**To update:** as a plugin, run `claude plugin marketplace update praxinoscope`, then `claude plugin update praxinoscope@praxinoscope` in a terminal, and restart Claude Code. From a checkout, `git pull` in it; with `--copy`, run `install.sh --copy` again too.
+
 Then ask for art in plain words, for example "I'm making a small top-down pixel survival game; draw a first batch: the hero's walk, two enemies and a floor tile, and export it for Godot." The agent picks up the skill by itself.
 
 ## Which models can draw
