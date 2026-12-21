@@ -284,17 +284,25 @@ def picture_type(data):
 
 
 def whole_png(data):
-    """Whether these bytes are a PNG from its header to its end, every part unharmed (no Pillow needed)."""
+    """Whether these bytes are a PNG from its header to its end, every part unharmed and none of the picture's data
+    missing (no Pillow needed)."""
     import zlib
-    at, kinds = 8, []
+    at, kinds, pixels = 8, [], zlib.decompressobj()
     while data[:8] == b"\x89PNG\r\n\x1a\n" and at + 12 <= len(data):
         end = at + 8 + int.from_bytes(data[at:at + 4], "big")
         if zlib.crc32(data[at + 4:end]) != int.from_bytes(data[end:end + 4], "big") or end + 4 > len(data):
             return False
         kinds.append(data[at + 4:at + 8])
+        part, out = data[at + 8:end] if kinds[-1] == b"IDAT" else b"", b""
+        try:
+            while part or len(out) == 1 << 20:  # all IDAT parts are one stream, with a checksum at its end; a MB at a time
+                out = pixels.decompress(part, 1 << 20)
+                part = pixels.unconsumed_tail
+        except zlib.error:
+            return False
         at = end + 4
         if kinds[-1] == b"IEND":
-            return kinds[0] == b"IHDR" and b"IDAT" in kinds
+            return kinds[0] == b"IHDR" and pixels.eof
     return False
 
 
@@ -405,8 +413,11 @@ def take(proj, aid, image=None):
             sys.exit(f"take: {image} could not be filed ({e})" + ("; the old picture is still in place" if old else ""))
     if old:
         print(f"the picture it had is now {os.path.relpath(old, proj)}.png")
-    with open(os.path.join(proj, "log.tsv"), "a") as f:
-        f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\tok\t0s\t{{}}\ttaken from {image}\tcodex\n")
+    try:
+        with open(os.path.join(proj, "log.tsv"), "a") as f:
+            f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\tok\t0s\t{{}}\ttaken from {image}\tcodex\n")
+    except OSError as e:
+        print(f"the picture is filed; only its line in log.tsv is missing ({e}). Don't take it again")
     print(out_png(proj, aid))
 
 
@@ -934,37 +945,69 @@ def run(proj, args):
         batch(proj, args)
 
 
-def unready(proj, assets, a, going, outdated):
-    """The pictures an entry is drawn from that will not be right when its turn comes: missing, or copied (keep) and
-    outdated, and not among those this run draws (going)."""
-    return [r["from"] for r in a.get("refs", []) if r["from"] in assets and r["from"] not in going
-            and (not os.path.exists(out_png(proj, r["from"])) or r.get("keep") and r["from"] in outdated)]
-
-
 def never(proj, assets, aid, blocked):
     """Why run will not draw this one even when asked to, or ""."""
     return "rendered: run turn again" if assets[aid].get("render") else \
         "BLOCKED before, so not sent again: reword it as a new entry" if aid in blocked else ""
 
 
-def only_complete(proj, assets, first, outdated, blocked):
-    """Stop when --only leaves out a picture that a selected one is drawn from: the drawing would never start, or be a
-    copy of an outdated picture, stale and paid for again at once."""
-    going, lines, add, queue = {a["id"] for a in first}, [], [], list(first)
-    for a in queue:  # what is missing may itself be drawn from something missing: all of it in one message
-        for f in unready(proj, assets, a, going, outdated):
-            state = "not drawn yet" if not os.path.exists(out_png(proj, f)) else f"stale ({outdated[f]})"
-            no = never(proj, assets, f, blocked)
-            lines.append(f"  {a['id']} is drawn from {f}: {state}" + (f"; {no}" if no else ""))
-            if not no and f not in add:
-                add.append(f)
-                queue.append(assets[f])
-    if lines:
-        more = [i for i in assets if i in going or i in add]  # what this run would have drawn, and what that needs
-        old = any(os.path.exists(out_png(proj, i)) for i in more)
-        sys.exit("run: nothing was drawn or moved, because this run does not draw what the selected entries need:\n"
-                 + "\n".join(dict.fromkeys(lines)) + (f"\nadd them: --only {shlex.quote(','.join(more))}" + (" --stale 1" if old else "") if add else "")
-                 + ("\nor accept the stale ones as they are, in serve" if any(": stale" in l for l in lines) else ""))
+def plan(proj, assets, outdated, blocked, only, redraw):
+    """What a run draws, what each entry lacks for it, and the drawn pictures that are outdated or that this run outdates:
+    (ids, id -> refs that will be neither there nor drawn, or copied (keep) and outdated, id -> why). Every entry is looked
+    at after what it is drawn from. redraw: also draw outdated ones, and those the run outdates when something it draws
+    copies them. outdated None: only what is missing counts."""
+    late, can, lack = dict(outdated or {}), {}, {}
+    there = lambda i: os.path.exists(out_png(proj, i))
+    sure = lambda i: can[i] and (not there(i) or i in (outdated or {}))  # drawn whether or not anything copies it
+
+    def look(i):
+        if i in can:
+            return
+        refs = [r for r in assets[i].get("refs", []) if r["from"] in assets]
+        for r in refs:
+            look(r["from"])
+        if outdated is not None and there(i) and i not in late:  # one without a json is never older than what it copies, as in stale
+            filed = os.path.exists(os.path.join(proj, "out", i + ".json"))
+            up = [r["from"] for r in refs if r.get("keep") and (r["from"] in late and r["from"] not in outdated or filed and sure(r["from"]))]
+            if up:
+                late[i] = "copies " + ", ".join(up) + ", which this run redraws or outdates"
+        lack[i] = [r["from"] for r in refs if not (can[r["from"]] and (not there(r["from"]) or r["from"] in late))
+                   and (not there(r["from"]) or r.get("keep") and r["from"] in late)]
+        can[i] = (only is None or i in only) and (redraw or not there(i)) and not never(proj, assets, i, blocked) and not lack[i]
+    for i in assets:
+        look(i)
+    going = [i for i in assets if sure(i)]
+    for i in going:
+        going += {r["from"] for r in assets[i].get("refs", []) if r.get("keep") and r["from"] in late} - set(going)
+    return going, lack, late
+
+
+def only_complete(proj, assets, first, outdated, blocked, only, redraw):
+    """Stop because --only leaves out a picture that a selected one is drawn from: the drawing would never start, or be a
+    copy of an outdated picture, stale and paid for again at once. Says which ids would do."""
+    queue, lines, add = [a["id"] for a in first], {}, []
+    asked_for = set(only if redraw else queue)
+    while True:  # what is added may lack something too, or outdate another: all of it in one message
+        n = len(queue)
+        going, lack, late = plan(proj, assets, outdated, blocked, asked_for | set(add), True)
+        for i in queue:
+            for f in lack[i]:
+                no = never(proj, assets, f, blocked)
+                if not no and f not in queue:
+                    queue.append(f)
+                if f in asked_for and not no:
+                    continue
+                state = "not drawn yet" if not os.path.exists(out_png(proj, f)) else f"stale ({outdated[f]})" if f in outdated else f"it {late[f]}"
+                lines.setdefault((i, f), f"  {i} is drawn from {f}: {state}" + (f"; {no}" if no else ""))
+                if not no and f not in add:
+                    add.append(f)
+        if len(queue) == n:
+            break
+    more = [i for i in assets if i in queue or i in going]  # what this run would have drawn, and what that needs
+    old = any(os.path.exists(out_png(proj, i)) for i in more)
+    sys.exit("run: nothing was drawn or moved, because this run does not draw what the selected entries need:\n"
+             + "\n".join(lines.values()) + (f"\nadd them: --only {shlex.quote(','.join(more))}" + (" --stale 1" if old else "") if add else "")
+             + ("\nor accept the stale ones as they are, in serve" if any(": stale" in l for l in lines.values()) else ""))
 
 
 def batch(proj, args):
@@ -985,18 +1028,14 @@ def batch(proj, args):
     near = list(only or ())  # and all they are drawn from: a broken record elsewhere stops nothing here
     for i in near:
         near += {r["from"] for r in assets[i].get("refs", []) if r["from"] in assets} - set(near)
-    outdated = stale(proj, blocks, assets if only is None else {i: assets[i] for i in assets if i in near}) if args.get("stale") or only is not None else {}
-    old = {k: v for k, v in outdated.items() if only is None or k in only} if args.get("stale") else {}
-    first = wanted(assets, old)
+    outdated = stale(proj, blocks, assets if only is None else {i: assets[i] for i in assets if i in near}) if args.get("stale") or only is not None else None
     blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
-    if only is not None:
-        only_complete(proj, assets, first, outdated, blocked)
-    going = {a["id"] for a in first}
-    while True:  # one left out leaves out what is drawn from it
-        wait_for = {a["id"]: lack for a in first for lack in [unready(proj, assets, a, going, outdated)] if lack}
-        if going.isdisjoint(wait_for):
-            break
-        going -= set(wait_for)
+    going, lack, late = plan(proj, assets, outdated, blocked, only, bool(args.get("stale")))
+    old = {k: v for k, v in late.items() if k in going or k in outdated and (only is None or k in only)} if args.get("stale") else {}
+    first = wanted(assets, old)
+    wait_for = {a["id"]: lack[a["id"]] for a in first if lack[a["id"]]}  # one left out leaves out what is drawn from it
+    if only is not None and wait_for:
+        only_complete(proj, assets, first, outdated, blocked, only, bool(args.get("stale")))
     # not drawn yet, and it copies an outdated picture that stays: it would be stale, and paid for again, at once
     held, more = set(), True
     while more:  # nor what waits for one of these
@@ -1585,14 +1624,15 @@ def made_by(meta, name):
 
 def motion_old(proj, specs, assets, meta):
     """Why a sheet of motion's is not the game's any more, or "": a drawing it was made from has been rejected or redrawn
-    since, is to be baked another way or played at another speed, or its sequence has other frames now. Sheets of 0.2.0
-    and earlier do not say what they were made from. What is gone from the manifest is not compared with it."""
+    since, is to be baked another way or played at another speed, its baked picture is another one now (a script of the
+    project's, bake --force 1), or its sequence has other frames. Sheets of 0.2.0 and earlier do not say what they were
+    made from, and some do not say from which baked picture. What is gone from the manifest is not compared with it."""
     if not os.path.exists(os.path.join(proj, "baked", meta["image"])):
         return "its .sheet.png is gone"
     seq, made = meta.get("made_from_seq"), meta.get("made_from", {})
     if seq in seqs(assets) and seqs(assets)[seq] != list(made):
         return f"{seq}, which it was made from, has other frames now"
-    for aid, (sha, b, ms) in made.items():
+    for aid, (sha, b, ms, *pixels) in made.items():
         if not os.path.exists(out_png(proj, aid)):
             return f"{aid}, which it was made from, was rejected or is gone"
         if file_sha1(out_png(proj, aid)) != sha:
@@ -1601,6 +1641,8 @@ def motion_old(proj, specs, assets, meta):
             return f"{aid}, which it was made from, has another bake: line now"
         if ms is not None and aid in assets and assets[aid].get("ms", 125) != ms:
             return f"{aid}, which it was made from, has another ms now"
+        if any(pixels) and aid in assets and not (os.path.exists(baked_png(proj, aid)) and file_sha1(baked_png(proj, aid)) == pixels[0]):
+            return f"{aid}, which it was made from, has another baked picture now"
     return ""
 
 
@@ -1614,17 +1656,18 @@ def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=None):
     import math
     from PIL import Image, ImageChops
     _, specs, assets, _ = load(proj)
+    if src not in assets and src not in seqs(assets):  # a path would get round the checks below
+        sys.exit(f"motion: {src!r} is neither an id nor a sequence in assets.json")
     ids = seqs(assets).get(src, [src])
-    known = [i for i in ids if i in assets]  # not a path
-    gone = [i for i in known if not os.path.exists(out_png(proj, i))]
+    gone = [i for i in ids if not os.path.exists(out_png(proj, i))]
     if gone:
         sys.exit(f"motion: no drawing of {', '.join(gone)} (rejected, or not drawn yet)")
-    baked = any(os.path.exists(baked_png(proj, i)) for i in known)  # nothing baked: from the drawings themselves
-    old = {i: why for i, why in bake_old(proj, specs, assets).items() if i in known} if baked else {}
+    baked = any(os.path.exists(baked_png(proj, i)) for i in ids)  # nothing baked: from the drawings themselves
+    old = {i: why for i, why in bake_old(proj, specs, assets).items() if i in ids} if baked else {}
     if any(old.values()):
         sys.exit("motion: run bake first; " + "; ".join(f"{i}: {why}" for i, why in old.items() if why))
-    ims = [Image.open(baked_png(proj, i) if baked else resolve(proj, assets, i)).convert("RGBA") for i in ids]
-    each = [assets[i].get("ms", 125) if i in assets else 125 for i in ids]
+    ims = [Image.open(baked_png(proj, i) if baked else out_png(proj, i)).convert("RGBA") for i in ids]
+    each = [assets[i].get("ms", 125) for i in ids]
     side, anchor = os.path.join(proj, "baked", src + ".sheet.json"), None
     if src in seqs(assets) and os.path.exists(side):
         meta = json.load(open(side))
@@ -1660,11 +1703,12 @@ def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=None):
                 out.paste(rgb(b) + (255,), mask=m)
             out.putalpha(im.getchannel("A"))
             ims[n] = out
-    seq = src if src in seqs(assets) else assets.get(src, {}).get("seq") if baked else None
+    seq = src if src in seqs(assets) else assets[src].get("seq") if baked else None
     kept = lambda i: assets[i].get("ms", 125) if i in ids and not ms and not bob else None
     write_seq(proj, name, ims, [ms] * len(ims) if ms else each, [f"{name}.{i}" for i in range(len(ims))], anchor, "motion", made_from_seq=seq,
-              made_from={i: [file_sha1(out_png(proj, i)), bake_line(specs, assets, i) if baked else None, kept(i)]  # all of a sequence:
-                         for i in (seqs(assets)[seq] if seq else known)})  # a baked frame holds pixels of frame 0
+              made_from={i: [file_sha1(out_png(proj, i)), bake_line(specs, assets, i) if baked else None, kept(i),
+                             file_sha1(baked_png(proj, i)) if baked and i in ids else None]  # all of a sequence:
+                         for i in (seqs(assets)[seq] if seq else ids)})  # a baked frame holds pixels of frame 0
     print(f"baked/{name}.sheet.png\t{len(ims)} frames")
 
 

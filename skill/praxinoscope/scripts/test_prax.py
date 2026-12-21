@@ -944,7 +944,22 @@ def test_take_keeps_the_picture_an_id_already_has():
     one, two = read("out/a.png"), new("two.png", "blue")
     side = read("out/a.json")
     whole = read("two.png")
-    for bad in (whole[:8], whole[:-1], whole[:-12], whole[:60] + b"?" + whole[61:], b"GIF89a"):
+    noise = os.path.join(d, "noise.png")
+    Image.effect_noise((400, 400), 90).save(noise)  # big enough for several IDAT parts
+    gap = open(noise, "rb").read()
+    assert gap.count(b"IDAT") > 2 and prax.whole_png(gap)
+    first = gap.index(b"IDAT") - 4
+    gap = gap[:first] + gap[first + 12 + int.from_bytes(gap[first:first + 4], "big"):]
+    last = gap.rindex(b"IDAT") - 4
+    assert not prax.whole_png(open(noise, "rb").read()[:-12 - (len(gap) - 12 - last)] + gap[-12:])  # the last part missing
+    import tracemalloc, zlib
+    part = lambda kind, body: len(body).to_bytes(4, "big") + kind + body + zlib.crc32(kind + body).to_bytes(4, "big")
+    flat = zlib.compress(bytes(50 << 20))
+    tracemalloc.start()
+    assert prax.whole_png(whole[:33] + part(b"IDAT", flat) + whole[-12:]) and not prax.whole_png(whole[:33] + part(b"IDAT", flat[:-1]) + whole[-12:])
+    assert tracemalloc.get_traced_memory()[1] < 8 << 20  # a small file that unpacks to 50 MB is not held in memory
+    tracemalloc.stop()
+    for bad in (whole[:8], whole[:-1], whole[:-12], whole[:60] + b"?" + whole[61:], b"GIF89a", gap):
         open(os.path.join(d, "bad.png"), "wb").write(bad)
         try:
             prax.take(d, "a", os.path.join(d, "bad.png"))
@@ -982,6 +997,11 @@ def test_take_keeps_the_picture_an_id_already_has():
     finally:
         prax.record = real[0]
     prax.take(d, "a", two)
+    os.rename(os.path.join(d, "log.tsv"), os.path.join(d, "log"))
+    os.mkdir(os.path.join(d, "log.tsv"))  # it cannot be written: the picture is filed all the same, and take says so
+    assert "the picture is filed; only its line in log.tsv is missing" in quiet(prax.take, d, "b", two) and "b.png" in there("out")
+    os.rmdir(os.path.join(d, "log.tsv"))
+    os.rename(os.path.join(d, "log"), os.path.join(d, "log.tsv"))
     prax.take(d, "a", prax.out_png(d, "a"))  # its own source
     assert read("out/a.png") == whole and read("_rejected/a.replaced.png") == one and read("_rejected/a.replaced.json") == side
     assert there("_rejected") == ["a.replaced.json", "a.replaced.png", "a.replaced2.json", "a.replaced2.png"]
@@ -1240,8 +1260,55 @@ def test_stale_moves_only_what_it_redraws_and_only_must_be_complete():
         assert says([entry("a", "x"), entry("b", "x", "a"), entry("z", "x")]) == "" and calls() == 4
         assert says([entry("a", "x"), entry("n", "x", "a"), entry("z", "x")], only="n") == "" and calls() == 5  # nor --only, elsewhere
         assert "add them: --only 'red fox,m'" in says([entry("red fox", "x"), entry("m", "x", "red fox")], only="m")
+
+    def between(d, say, calls):  # review of 0b22bf8: a and c rejected, b between them kept: c was paid for from the old b
+        path, there = os.path.join(d, "assets.json"), lambda i: os.path.exists(prax.out_png(d, i))
+        copy = lambda aid, base, **kw: {"id": aid, "kind": "s", "subject": "x", "refs": [{"from": base, **kw}]}
+        json.dump([{"id": "a", "kind": "s", "subject": "x"}, copy("b", "a", keep="all"), copy("c", "b", keep="all"),
+                   copy("hand", "a"), copy("d", "hand", keep="all")], open(path, "w"))
+        prax.run(d, {"par": "1"})
+        for i in "ac":
+            prax.put_aside(d, i, "no")
+        try:
+            prax.run(d, {"par": "1", "only": "a,c"})
+            assert False, "paid for a copy of what it outdates"
+        except SystemExit as e:
+            assert "c is drawn from b: it copies a" in str(e) and "add them: --only a,b,c --stale 1" in str(e), e
+        assert calls() == 5 and there("b") and not there("a")
+        prax.run(d, {"par": "1", "only": "a,b,c", "stale": "1"})  # what it said to run is enough
+        assert calls() == 8 and prax.stale(d, *prax.load(d)[::2]) == {}
+        for i in "ad":
+            prax.put_aside(d, i, "no")
+        prax.run(d, {"par": "1", "only": "a,d"})  # d copies hand, which only borrows a's style: fine
+        assert calls() == 10
+        for i in "ac":
+            os.remove(prax.out_png(d, i))
+        prax.run(d, {"par": "1", "stale": "1"})  # the same without --only: b is redrawn before c
+        assert calls() == 13 and prax.stale(d, *prax.load(d)[::2]) == {}
+
+    def held(d, say, calls):  # review of the fix: what cannot be drawn neither outdates a picture nor has one redrawn for it
+        there = lambda: {i for i in "abcdeg" if os.path.exists(prax.out_png(d, i))}
+        chain = lambda aid, *refs: {"id": aid, "kind": "s", "subject": "x", "refs": [{"from": r, "keep": "all"} for r in refs]}
+
+        def start(entries, gone, blocked):
+            json.dump(entries, open(os.path.join(d, "assets.json"), "w"))
+            for f in ("log.tsv", "out", "_rejected"):
+                shutil.rmtree(os.path.join(d, f), ignore_errors=True) if f != "log.tsv" else prax.discard(os.path.join(d, f))
+            prax.run(d, {"par": "1"})
+            for i in gone:
+                prax.put_aside(d, i, "no")
+            open(os.path.join(d, "log.tsv"), "a").write(f"12-01 00:00:00\t{blocked}\tBLOCKED\t0s\t{{}}\t\tcodex\n")
+            return calls()
+        n = start([chain("a"), chain("b", "a"), chain("g"), chain("c", "b", "g")], "acg", "g")
+        prax.run(d, {"par": "1", "stale": "1"})  # c waits for g, which is blocked: b is not redrawn for it
+        assert calls() == n + 1 and there() == {"a", "b"} and not glob.glob(os.path.join(d, "_rejected", "b.*")), say()
+        n = start([chain("a"), chain("b", "a"), chain("c", "b"), chain("d", "c"), chain("e", "d")], "ace", "b")
+        prax.run(d, {"par": "1", "stale": "1"})  # b is blocked, so c is not drawn, so d is still good to copy
+        assert calls() == n + 2 and there() == {"a", "b", "d", "e"}, say()
     fake_codex(test)
     fake_codex(advice)
+    fake_codex(between)
+    fake_codex(held)
 
 
 def test_run_wait_sees_the_limit_with_one_left_and_gives_up_when_waiting_never_helps():
@@ -2381,6 +2448,7 @@ def test_motion_neither_uses_nor_ships_a_rejected_drawing():
     assert "2 frames" in quiet(prax.motion, d, "w", "raw", swap="ff0000:00ff00")  # nothing baked yet: from the drawings
     quiet(prax.bake, d, {})
     meta = lambda n: json.load(open(os.path.join(d, "baked", n + ".sheet.json")))
+    assert "neither an id nor a sequence" in quiet(prax.motion, d, "baked/w1.png", "path", bob=0.1)  # it would skip every check
     quiet(prax.motion, d, "w", "w.red", swap="0000ff:ff0000")
     assert [f["ms"] for f in meta("w.red")["frames"]] == [80, 200]  # a recolour kept 125 for all
     quiet(prax.motion, d, "w", "w.fast", swap="0000ff:ff0000", ms=50)
@@ -2434,6 +2502,23 @@ def test_motion_neither_uses_nor_ships_a_rejected_drawing():
     quiet(prax.motion, d, "w", "w.red", swap="ffff00:ff0000")
     quiet(prax.export, d)
     assert "w.red" in anims()
+    quiet(prax.bake, d, {"force": "1"})  # the same picture again: nothing is outdated
+    quiet(prax.export, d)
+    assert "w.red" in anims()
+    before = meta("w.red")
+    im = Image.open(prax.baked_png(d, "w2")).convert("RGBA")
+    im.putpixel((0, 0), (1, 2, 3, 255))
+    im.save(prax.baked_png(d, "w2"))  # a script of the project's own
+    assert "w.red\tOUTDATED: w2, which it was made from, has another baked picture now" in quiet(prax.export, d) and "w.red" not in gifs()
+    quiet(prax.motion, d, "w", "w.red", swap="ffff00:ff0000")
+    quiet(prax.export, d)
+    assert "w.red" in anims()
+    quiet(prax.bake, d, {"force": "1"})  # and this undoes what the script did
+    assert "w.red\tOUTDATED: w2, which it was made from, has another baked picture now" in quiet(prax.export, d)
+    before["made_from"] = {k: v[:3] for k, v in before["made_from"].items()}  # as written before the baked picture was noted
+    json.dump(before, open(os.path.join(d, "baked", "w.red.sheet.json"), "w"))
+    quiet(prax.export, d)
+    assert "w.red" in anims() and "w.red" in gifs()
     text = open(os.path.join(d, "style.md")).read()
     open(os.path.join(d, "style.md"), "w").write(text.replace('"h": 8', '"h": 4'))
     quiet(prax.bake, d, {})
