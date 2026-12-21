@@ -217,13 +217,13 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
 - **对齐**：对第 0 帧的墨迹（alpha；不透明图用和角落颜色的差）求软交并比最大的缩放和平移，粗到细三层（1/16、1/4、1/2），缩放 ±10%，平移约 ±1/8 画面。一张 1254 方图约 2 秒。不按外框。
 - **pin**：块边长 = 长边的 1/64（比 1/48 格的像素画一格还细）。块内平均差 < 32/255 算不动，且 8 邻也不动才用第 0 帧的像素。依据 neon 走路帧：对齐后真不动的块差在 10 以内，真动的块在 100 以上，32 在两堆之间；8 邻条件让接缝不穿过动的部分。
 - **整组 bake**：对齐、pin 之后用所有帧的并集外框裁，同一个缩放，`bake_one` 关掉单张裁切。产物 `baked/<id>.png` 每帧一张，外加 `baked/<seq>.sheet.png/.sheet.json/.gif/.onion.png`。json 中性：每帧矩形、id、ms、锚点（第 0 帧墨迹的底边中点，对齐后每帧同一点）。第 6 项在它上面做。
-- **程序动作** `motion`：不进清单，命令直接写 `baked/<名>.*`，serve 扫 `baked/*.sheet.json` 也能播。`--bob` 以脚底为定点压扁再回来；`--swap` 精确换色，所以要在 bake 过（压了色板）的图上用。
+- **程序动作** `motion`：不进清单，命令直接写 `baked/<名>.*`，serve 扫 `baked/*.sheet.json` 也能播。（2026-12-21 起仍不进清单，但 sheet.json 里的 `made_from` 记下来源，见最后一节。）`--bob` 以脚底为定点压扁再回来；`--swap` 精确换色，所以要在 bake 过（压了色板）的图上用。
 - **neon 实测**：单张 bake 时 4 帧的缩放是 4.29 到 5.17（每 100 原图像素对应的成品像素），帧间大小跳 20%；整组 bake 只有一个缩放、帧都是 27×40。和第 0 帧不同的像素：单张 bake 79/63/79%，整组 72/35/63%。walk2、walk4 只 pin 住 7%、13%：Codex 把整个人重画了（walk2 的头大了约 19%），对齐救不了，bake 会对 pin < 20% 的帧报警，叫人看洋葱图重画。
 - **已知局限**：按墨迹重合找缩放，姿势收拢的帧会被放大（walk2 被放大 11.6%，方向反了）。爆炸这类本来就该变大的序列不该对齐：bake 行写 `"align": false`，只留共享外框和共享缩放（第 6 项时补上）。
 
 ### 第 6 项的决定：导出给引擎（2026-12-01）
 
-- **命令** `export PROJECT [--out DIR] [--max 2048] [--pad 2] [--extrude 1] [--godot 1]`，默认写进 `PROJECT/export/`。输入是 `baked/`：清单里每张单图的 `baked/<id>.png`，加上 `baked/*.sheet.json` 的每一帧（清单的序列和 motion 做的都算）。画了没 bake 的逐条报 `NOT BAKED`（kind 没有 bake 行也说明），baked 比 out 旧的报 `STALE BAKE`，都照常导出其余的。
+- **命令** `export PROJECT [--out DIR] [--max 2048] [--pad 2] [--extrude 1] [--godot 1]`，默认写进 `PROJECT/export/`。输入是 `baked/`：清单里每张单图的 `baked/<id>.png`，加上 `baked/*.sheet.json` 的每一帧（清单的序列和 motion 做的都算；motion 的来源图后来被拒或重画了就不收）。画了没 bake 的逐条报 `NOT BAKED`（kind 没有 bake 行也说明），baked 比 out 旧的报 `STALE BAKE`，都照常导出其余的。
 - **格式只做一种：TexturePacker JSON（hash）**。查过源码（2026-12-01，pixijs dev 的 `Spritesheet.ts`、`spritesheetAsset.ts`，phaser master 的 `JSONHash.js`）：
   - Pixi 读 `frame`、`rotated`、`trimmed`、`spriteSourceSize`、`sourceSize`、`anchor`（不读 `pivot`）、顶层 `animations`（名字 → 帧名数组），多页靠 `meta.related_multi_packs`（相对 json 的路径数组）；`meta.image` 相对 json 所在目录。
   - Phaser 读 `anchor || pivot`，不读 `animations`、不读多页（每页单独 `load.atlas`），顶层其他键放进 `texture.customData`。
@@ -348,3 +348,7 @@ agent 不能自己判断"像不像这一家"。doomer 实验里鼓手 v2 画法�
 - **`run --stale 1` 只挪它要重画的**：被拒过（`BLOCKED`）的、抄这种图的，留在原处并说明原因。**`--only` 要自成一套**：选中的条目抄（`keep`）的图过时了或缺着，而这次又不画它，就在动文件和付钱之前停下，列出要补的 id。只当风格参考的图过时不算，缺了才算。不带 `--only` 的普通 `run` 照旧：缺参考图的条目等着，最后列在 not drawn 里。
 - **按张收费的后端，先问再画**（用户 2026-12-21 定）："先画几张试试"可以不问就画，只限 Codex（用的是人自己的额度）。OpenRouter、fal、收费的服务器，第一次付费之前要说清几张、哪个模型、大约多少钱，等人点头；人给过够用的预算就不用再问。重画和探索都算在同一笔预算里。
 - **重画只点名**：文档里原来写"改完再 `run`"，照做会把没过试画关的整批也画了，还会重发可能已经收过钱的。现在都写成 `run --only 那几个 id`。
+- **`review.tsv` 带年份**：以前只有月日，跨年时十二月的评语会算到一月的新图头上。旧行没有年份，按文件里的先后往回推（留一天的余地，给时钟和时区），不改写旧文件。
+- **bake 记下用的规格**：`baked/bake.json` 里每个 id 一条，`bake:` 行改了就自动重烘。放单独一个文件，不写进 PNG：项目自己的脚本会改写 PNG，写在里面会丢。旧版烘的没有记录，当作新的，不重烘（有的项目用自己的脚本加工过 `baked/`，重烘会盖掉），同时补上记录，下次改就能发现。scene、export、页面、motion 共用一个判断 `bake_old`。
+- **motion 仍不进清单，但它的 sheet 记得来源**（`made_from`：每个来源 id 的原图 sha1 和烘的规格）。来源被拒、重画或换了规格，或者序列的帧、时长变了，export 就不收，页面也不放。拿烘过的单独一帧做的，记整个序列：那一帧里可能有第 0 帧的像素。以前被拒的一帧会从旧 bake 里借 motion 的手回到图集。没有这个字段的旧 sheet 照旧。
+- **清单里没法用的先说清楚**：重复的 id、没有 `kind`、参考图没有 `from`，在 `load` 里就停，说出是哪条，所有命令都一样；其余的仍归 `lint`。页面打开着时把这句话放在 lint 那一行。`{名字}` 没有对应的节只警告：文字里可能真要写花括号。

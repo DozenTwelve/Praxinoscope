@@ -57,7 +57,8 @@ GENERATED = os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.
 
 # ---------- the project ----------
 
-def load(proj):
+def load(proj, new=False):
+    """style.md and assets.json. new: no assets.json yet is an empty one (explore writes it)."""
     text = open(os.path.join(proj, "style.md")).read()
     blocks, specs = {}, {}
     for name, body in re.findall(r"^## (.+?)\n(.*?)(?=^## |\Z)", text, re.S | re.M):
@@ -68,10 +69,36 @@ def load(proj):
                 specs.setdefault(name.strip(), {}).update(json.loads(l[5:]))
             elif l.startswith("bake:"):
                 specs.setdefault(name.strip(), {})["bake"] = json.loads(l[5:])
-    assets = json.load(open(os.path.join(proj, "assets.json")))
-    ids = [a["id"] for a in assets]
-    assert len(ids) == len(set(ids)), "duplicate ids in assets.json"
+    path = os.path.join(proj, "assets.json")
+    assets = [] if new and not os.path.exists(path) else json.load(open(path))
+    wrong = shape(assets)
+    if wrong:
+        sys.exit("\n".join("assets.json: " + w for w in wrong))
     return blocks, specs, {a["id"]: a for a in assets}, hashlib.sha1(text.encode()).hexdigest()[:8]
+
+
+def shape(assets):
+    """What in assets.json no command can work with; the rest is for lint."""
+    if not isinstance(assets, list):
+        return ["it is not a list of entries: [ {...}, {...} ]"]
+    wrong, seen = [], set()
+    for n, a in enumerate(assets):
+        if not isinstance(a, dict) or not isinstance(a.get("id"), (str, int)):  # a number: lint says why not
+            wrong.append(f"entry {n + 1} has no \"id\"")
+            continue
+        if a["id"] in seen:
+            wrong.append(f"{a['id']}: two entries have this id")
+        seen.add(a["id"])
+        if not isinstance(a.get("kind"), str):
+            wrong.append(f"{a['id']}: no \"kind\" (one of the '## kind:' sections of style.md)")
+        refs = a.get("refs", [])
+        if not isinstance(refs, list):
+            wrong.append(f"{a['id']}: \"refs\" is not a list: [ {{\"from\": ...}} ]")
+            continue
+        for i, r in enumerate(refs):
+            if not isinstance(r, dict) or not isinstance(r.get("from"), str) or not r["from"]:
+                wrong.append(f"{a['id']}: ref {i + 1} has no \"from\" (another entry's id, or a picture in the project)")
+    return wrong
 
 
 def out_png(proj, aid):
@@ -97,9 +124,12 @@ def asked(text):
     return (text[:-len(TAIL)] if text.endswith(TAIL) else text).strip()
 
 
+SLOT = r"\{(\w[\w ]*)\}"  # {setting} in a kind: the section of that name
+
+
 def prompt(blocks, a, backend="codex"):
     kind = blocks.get("kind: " + a["kind"], "")
-    kind = re.sub(r"\{(\w[\w ]*)\}", lambda m: blocks.get(m.group(1), m.group(0)), kind)
+    kind = re.sub(SLOT, lambda m: blocks.get(m.group(1), m.group(0)), kind)
     lines = []
     for i, r in enumerate(a.get("refs", [])):
         what = f"Attached picture ref{i + 1}.png" + (f" ({r['role']})" if r.get("role") else "")
@@ -146,7 +176,7 @@ def lint(proj, blocks, assets, specs=None):
         refs = a.get("refs", [])
         froms = [r.get("from") for r in refs]
         for f in froms:
-            if f not in assets and not os.path.exists(os.path.join(proj, f or "")):
+            if f not in assets and not (f and os.path.isfile(os.path.join(proj, f))):
                 err.append(f"{aid}: ref '{f}' is neither an id nor a file in the project")
         if len(froms) != len(set(froms)):
             err.append(f"{aid}: the same ref twice")
@@ -161,6 +191,9 @@ def lint(proj, blocks, assets, specs=None):
     for kind in sorted({a.get("kind", "") for a in assets.values()}):
         if "ar" in (specs or {}).get("kind: " + kind, {}) and not re.search(fmt, blocks.get("kind: " + kind, ""), re.I):
             warn.append(f"kind {kind}: spec has an aspect ratio but the text never states the format (the model only reads the text)")
+        for name in dict.fromkeys(re.findall(SLOT, blocks.get("kind: " + kind, ""))):
+            if name not in blocks:
+                warn.append(f"kind {kind}: {{{name}}} goes to the model as it stands: style.md has no '## {name}'")
     seen, path = set(), []
 
     def visit(aid):
@@ -887,7 +920,7 @@ def locked(folder, cmd, busy=None):
             held = None
         if e.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.ENOLCK, errno.EBADF, errno.EINVAL):
             sys.exit(f"{cmd}: cannot lock {folder} against a second {cmd} ({e}). Nothing was drawn or moved")
-        print(f"{cmd}: this disk cannot lock {folder} ({e}): don't start a second {cmd} there, both would pay for the same thing", flush=True)
+        print(f"{cmd}: this disk cannot lock {folder} ({e}): nothing stops a second {cmd} there, so don't start one", flush=True)
     try:
         yield
     finally:
@@ -1148,7 +1181,9 @@ def check(proj, ids):
             if seam > max(3 * inner, 12):
                 warn.append(f"edges do not meet when tiled (seam {seam:.0f}, inside {inner:.0f})")
         for r in a.get("refs", []):
-            if r.get("same") == "silhouette" and alpha is not None:
+            if r.get("same") == "silhouette" and not os.path.exists(resolve(proj, assets, r["from"])):
+                warn.append(f"silhouette not compared: {r['from']} has no picture; draw that first")
+            elif r.get("same") == "silhouette" and alpha is not None:
                 ref = Image.open(resolve(proj, assets, r["from"])).convert("RGBA").getchannel("A").resize(im.size)
                 diff = ImageChops.difference(alpha.point(lambda v: 255 if v > 128 else 0),
                                              ref.point(lambda v: 255 if v > 128 else 0))
@@ -1204,17 +1239,16 @@ def sheet(proj, out, items, h=300, bg="#808080", maxw=2400, pad=12):
 
 def scene(proj, out, size="1280x720", fill=None, puts=(), say=None, pixel=1, tile=False):
     from PIL import Image, ImageDraw
-    _, _, assets, _ = load(proj)
+    _, specs, assets, _ = load(proj)
+    old_bake = bake_old(proj, specs, assets)
     unbaked = {}  # id -> why its drawing is used
 
     def pick(item):  # an id is what the game shows: the baked picture, cropped, so h is the creature's own height
-        name = assets.get(item, {}).get("seq")  # a sequence is baked as one: each frame holds pixels of frame 0
-        ids = seqs(assets)[name] if name else [item]
-        if item in assets and all(bake_fresh(proj, i) for i in ids) and (not name or sheet_matches(proj, name, assets, ids)):
+        why = old_bake.get(item)
+        if why == "":
             return baked_png(proj, item)
-        if item in assets and os.path.exists(out_png(proj, item)):
-            unbaked[item] = "not baked" if not os.path.exists(baked_png(proj, item)) else \
-                "bake older than its sequence" if bake_fresh(proj, item) else "bake older than the drawing"
+        if why and os.path.exists(out_png(proj, item)):
+            unbaked[item] = why
         return resolve(proj, assets, item)
     W, H = map(int, size.split("x"))
     frame = Image.new("RGB", (W, H), (0, 0, 0))
@@ -1318,48 +1352,104 @@ def baked_png(proj, aid):
     return os.path.join(proj, "baked", aid + ".png")
 
 
-def bake_fresh(proj, aid):
-    """Whether baked/<id>.png is there and not older than the drawing it was made from."""
-    src, dst = out_png(proj, aid), baked_png(proj, aid)
-    return os.path.exists(src) and os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(src)
+def bake_line(specs, assets, aid):
+    """The settings an entry is baked with, or None when its kind has no bake: line. A sequence has those of its frame 0."""
+    seq = assets[aid].get("seq")
+    a = assets[seqs(assets)[seq][0]] if seq else assets[aid]
+    b = specs.get("kind: " + a["kind"], {}).get("bake", {} if seq else None)
+    # a render's frame is the camera's, the same for every view and frame: keep it whole, nothing to align
+    return {**b, "align": False, "crop": False} if a.get("render") and b is not None else b
+
+
+def bake_notes(proj):
+    """baked/bake.json: id -> the settings its picture was baked with."""
+    path = os.path.join(proj, "baked", "bake.json")
+    return json.load(open(path)) if os.path.exists(path) else {}
+
+
+def bake_old(proj, specs, assets):
+    """id -> why baked/<id>.png is not what the game should have now, or "" when it is. A frame also needs the rest of its
+    sequence: it holds pixels of frame 0. A bake with no note of its settings (0.2.0 and earlier) counts as made with
+    these: some projects work on baked/ with a script of their own, which a surprise bake would undo."""
+    notes, why = bake_notes(proj), {}
+    for aid in assets:
+        src, dst, b = out_png(proj, aid), baked_png(proj, aid), bake_line(specs, assets, aid)
+        why[aid] = "not baked" if not os.path.exists(dst) else \
+            "its drawing was rejected or is gone" if not os.path.exists(src) else \
+            "bake older than the drawing" if os.path.getmtime(dst) < os.path.getmtime(src) else \
+            "" if notes.get(aid, b) == b else \
+            "bake: line changed since the bake" if b is not None else "its kind has no bake: line any more"
+    for name, ids in seqs(assets).items():
+        if not sheet_matches(proj, name, assets, ids) or any(why[i] for i in ids):
+            why.update({i: why[i] or OLD_SEQ for i in ids})
+    return why
+
+
+OLD_SEQ = "bake older than its sequence"
 
 
 def bake(proj, args):
-    from PIL import Image
     _, specs, assets, _ = load(proj)
     only = chosen("bake", args, [*assets, *seqs(assets)])
     os.makedirs(os.path.join(proj, "baked"), exist_ok=True)
-    n, groups = 0, seqs(assets)
-    # a render's frame is the camera's, the same for every view and frame: keep it whole, nothing to align
-    fixed = lambda a, b: {**b, "align": False, "crop": False} if a.get("render") and b is not None else b
-    for aid, a in assets.items():
-        b, src, dst = fixed(a, specs.get("kind: " + a["kind"], {}).get("bake")), out_png(proj, aid), baked_png(proj, aid)
-        if a.get("seq") or b is None or not os.path.exists(src) or (only and aid not in only):
+    with locked(os.path.join(proj, "baked"), "bake"):  # a second one waits, or each would lose the other's notes
+        bake_all(proj, args, specs, assets, only)
+
+
+def bake_all(proj, args, specs, assets, only):
+    from PIL import Image
+    n, groups, notes, unknown, old = 0, seqs(assets), bake_notes(proj), [], bake_old(proj, specs, assets)
+
+    def note(ids, b):
+        notes.update(dict.fromkeys(ids, b))
+        path = os.path.join(proj, "baked", "bake.json")
+        with open(path + ".part", "w") as f:
+            json.dump(notes, f, indent=1)
+        os.replace(path + ".part", path)
+
+    def current(ids, b):
+        """Whether these need no baking. Those from before there were notes get theirs, so the next change is seen."""
+        if args.get("force") or any(old[i] for i in ids):
+            return False
+        if not set(ids) <= set(notes):
+            unknown.extend(ids)
+            note(ids, b)
+        return True
+    for aid in assets:
+        b = bake_line(specs, assets, aid)
+        if assets[aid].get("seq") or b is None or not os.path.exists(out_png(proj, aid)) or (only and aid not in only):
             continue
-        if not args.get("force") and bake_fresh(proj, aid):
-            continue
-        bake_one(Image.open(src), b).save(dst)
-        n += 1
+        if not current([aid], b):
+            bake_one(Image.open(out_png(proj, aid)), b).save(baked_png(proj, aid))
+            note([aid], b)  # after the picture: cut off in between, it is baked again
+            n += 1
     for name, ids in groups.items():  # a sequence is baked as one: one crop box, one scale, aligned to frame 0
         if only and name not in only and not only & set(ids):
             continue
         if not all(os.path.exists(out_png(proj, i)) for i in ids):
             print(f"{name}\tnot every frame is drawn yet")
             continue
-        if not args.get("force") and all(bake_fresh(proj, i) for i in ids) and sheet_matches(proj, name, assets, ids):
-            continue
-        bake_seq(proj, name, ids, assets, fixed(assets[ids[0]], specs.get("kind: " + assets[ids[0]]["kind"], {}).get("bake") or {}))
-        n += len(ids)
+        b = bake_line(specs, assets, ids[0])
+        if not current(ids, b):
+            bake_seq(proj, name, ids, assets, b)
+            note(ids, b)
+            n += len(ids)
+    if unknown:
+        print(f"{len(unknown)} baked before their settings were noted, taken as they are; if a bake: line changed since, --force 1")
     print(f"baked {n}")
 
 
 # ---------- frame sequences ----------
 
 def sheet_matches(proj, name, assets, ids):
-    """Whether baked/<name>.sheet.json has these frames, in this order, with these ms (as bake_seq writes them)."""
+    """Whether baked/<name>.sheet.json has these frames, in this order, with these ms (as bake_seq writes them), and its
+    picture is there."""
     side = os.path.join(proj, "baked", name + ".sheet.json")
-    return os.path.exists(side) and [(f["id"], f["ms"]) for f in json.load(open(side))["frames"]] == \
-        [(i, assets[i].get("ms", 125)) for i in ids]
+    try:
+        frames = json.load(open(side))["frames"]
+    except (FileNotFoundError, ValueError, KeyError):  # not there, or cut off while it was written
+        return False
+    return os.path.exists(side[:-5] + ".png") and [(f["id"], f["ms"]) for f in frames] == [(i, assets[i].get("ms", 125)) for i in ids]
 
 
 def seqs(assets):
@@ -1454,10 +1544,10 @@ def bake_seq(proj, name, ids, assets, b):
               g and [round(g[0] * out[0].width), round(g[1] * out[0].height)], "turn" if assets[ids[0]].get("render") else "manifest")
 
 
-def write_seq(proj, name, frames, ms, labels, anchor=None, source="manifest"):
+def write_seq(proj, name, frames, ms, labels, anchor=None, source="manifest", **extra):
     """Frames of one size -> baked/<name>.sheet.png and .sheet.json (one row; each frame's rectangle, order and ms; the
     anchor, unless given: bottom centre of frame 0's drawing, the same point in every frame; the source: manifest, turn
-    or motion), .gif to watch, .onion.png to see what changes: the frames, and under each one in pink where it differs
+    or motion; extra keys), .gif to watch, .onion.png to see what changes: the frames, and under each one in pink where it differs
     from frame 0."""
     from PIL import Image, ImageChops
     W, H = frames[0].size
@@ -1469,7 +1559,7 @@ def write_seq(proj, name, frames, ms, labels, anchor=None, source="manifest"):
     sheet.save(base + ".sheet.png")
     a = ink(frames[0]).getbbox() or (0, 0, W, H)
     json.dump({"image": os.path.basename(base) + ".sheet.png", "size": [sheet.width, H], "anchor": anchor or [(a[0] + a[2]) // 2, a[3]],
-               "source": source, "frames": [{"id": l, "x": i * W, "y": 0, "w": W, "h": H, "ms": m} for i, (l, m) in enumerate(zip(labels, ms))]},
+               "source": source, "frames": [{"id": l, "x": i * W, "y": 0, "w": W, "h": H, "ms": m} for i, (l, m) in enumerate(zip(labels, ms))], **extra},
               open(base + ".sheet.json", "w"), indent=1)
     k = max(1, 256 // H)  # watch small sprites enlarged, pixel for pixel
     big = lambda im: im.resize((W * k, H * k), Image.NEAREST if k > 1 else Image.LANCZOS)
@@ -1487,35 +1577,74 @@ def write_seq(proj, name, frames, ms, labels, anchor=None, source="manifest"):
     onion.save(base + ".onion.png")
 
 
-def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=125):
+def made_by(meta, name):
+    """What wrote a .sheet.json: manifest, turn or motion. Older ones do not say."""
+    return meta.get("source") or ("motion" if [f["id"] for f in meta["frames"]] == [f"{name}.{i}" for i in range(len(meta["frames"]))]
+                                  else "manifest")
+
+
+def motion_old(proj, specs, assets, meta):
+    """Why a sheet of motion's is not the game's any more, or "": a drawing it was made from has been rejected or redrawn
+    since, is to be baked another way or played at another speed, or its sequence has other frames now. Sheets of 0.2.0
+    and earlier do not say what they were made from. What is gone from the manifest is not compared with it."""
+    if not os.path.exists(os.path.join(proj, "baked", meta["image"])):
+        return "its .sheet.png is gone"
+    seq, made = meta.get("made_from_seq"), meta.get("made_from", {})
+    if seq in seqs(assets) and seqs(assets)[seq] != list(made):
+        return f"{seq}, which it was made from, has other frames now"
+    for aid, (sha, b, ms) in made.items():
+        if not os.path.exists(out_png(proj, aid)):
+            return f"{aid}, which it was made from, was rejected or is gone"
+        if file_sha1(out_png(proj, aid)) != sha:
+            return f"{aid}, which it was made from, was redrawn"
+        if b is not None and aid in assets and bake_line(specs, assets, aid) != b:
+            return f"{aid}, which it was made from, has another bake: line now"
+        if ms is not None and aid in assets and assets[aid].get("ms", 125) != ms:
+            return f"{aid}, which it was made from, has another ms now"
+    return ""
+
+
+def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=None):
     """Frames made in code, no Codex, from a still (an asset id) or a sequence (its name), its baked pictures where
     there are any: bob squashes the drawing by that share of its height and back over `frames` frames, feet fixed;
     swap recolours exactly, "ff2d95:00e5ff,ffffff:202020" (for baked, palette pictures). Written as baked/<name>.*
+    ms for every frame; without it a recoloured sequence keeps each frame's own, and the rest get 125. Refuses a frame
+    that is rejected or whose bake is outdated, and notes in the sheet what it was made from (motion_old).
     A sequence's anchor (a render's floor point) carries over: a recolour keeps it, bob squashes about it."""
     import math
     from PIL import Image, ImageChops
-    _, _, assets, _ = load(proj)
+    _, specs, assets, _ = load(proj)
     ids = seqs(assets).get(src, [src])
-    pick = lambda i: os.path.join(proj, "baked", i + ".png") if os.path.exists(os.path.join(proj, "baked", i + ".png")) \
-        else resolve(proj, assets, i)
-    ims = [Image.open(pick(i)).convert("RGBA") for i in ids]
+    known = [i for i in ids if i in assets]  # not a path
+    gone = [i for i in known if not os.path.exists(out_png(proj, i))]
+    if gone:
+        sys.exit(f"motion: no drawing of {', '.join(gone)} (rejected, or not drawn yet)")
+    baked = any(os.path.exists(baked_png(proj, i)) for i in known)  # nothing baked: from the drawings themselves
+    old = {i: why for i, why in bake_old(proj, specs, assets).items() if i in known} if baked else {}
+    if any(old.values()):
+        sys.exit("motion: run bake first; " + "; ".join(f"{i}: {why}" for i, why in old.items() if why))
+    ims = [Image.open(baked_png(proj, i) if baked else resolve(proj, assets, i)).convert("RGBA") for i in ids]
+    each = [assets[i].get("ms", 125) if i in assets else 125 for i in ids]
     side, anchor = os.path.join(proj, "baked", src + ".sheet.json"), None
     if src in seqs(assets) and os.path.exists(side):
         meta = json.load(open(side))
         anchor = meta["anchor"] if [meta["frames"][0]["w"], meta["frames"][0]["h"]] == list(ims[0].size) else None
     if bob:
-        im, W, H = ims[0], ims[0].width, ims[0].height
+        im, W, H, each = ims[0], ims[0].width, ims[0].height, [125] * frames
         hard = not any(im.getchannel("A").histogram()[1:255])  # pixel art: keep the pixels square
         pad = math.ceil(W * bob / 4) + 1
         x0, _, x1, foot = ink(im).getbbox() or (0, 0, W, H)
-        ax, ay = anchor or ((x0 + x1) / 2, foot)
+        low = lambda p, other: (ink(p).point(lambda v: 255 if v > 128 else 0).getbbox() or (0, 0, 0, other))[3]  # the lowest row drawn
+        feet = low(im, foot)
+        ax, ay = anchor or ((x0 + x1) / 2, feet)
         ims = []
         for f in range(frames):
             t = (1 - math.cos(2 * math.pi * f / frames)) / 2
             sx, sy = 1 + bob * t / 2, 1 - bob * t
             s = im.resize((max(1, round(W * sx)), max(1, round(H * sy))), Image.NEAREST if hard else Image.LANCZOS)
             c = Image.new("RGBA", (W + 2 * pad, H))
-            c.paste(s, (round(pad + ax * (1 - sx)), round(ay * (1 - sy))))  # the anchor (or bottom centre) stays put
+            # the anchor (or bottom centre) stays put: the feet where they are, not half a pixel off by two roundings
+            c.paste(s, (round(pad + ax * (1 - sx)), round(ay + (feet - ay) * s.height / H) - low(s, round(feet * s.height / H))))
             ims.append(c)
         anchor = anchor and [anchor[0] + pad, anchor[1]]
     if swap:
@@ -1531,7 +1660,11 @@ def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=125):
                 out.paste(rgb(b) + (255,), mask=m)
             out.putalpha(im.getchannel("A"))
             ims[n] = out
-    write_seq(proj, name, ims, [ms] * len(ims), [f"{name}.{i}" for i in range(len(ims))], anchor, "motion")
+    seq = src if src in seqs(assets) else assets.get(src, {}).get("seq") if baked else None
+    kept = lambda i: assets[i].get("ms", 125) if i in ids and not ms and not bob else None
+    write_seq(proj, name, ims, [ms] * len(ims) if ms else each, [f"{name}.{i}" for i in range(len(ims))], anchor, "motion", made_from_seq=seq,
+              made_from={i: [file_sha1(out_png(proj, i)), bake_line(specs, assets, i) if baked else None, kept(i)]  # all of a sequence:
+                         for i in (seqs(assets)[seq] if seq else known)})  # a baked frame holds pixels of frame 0
     print(f"baked/{name}.sheet.png\t{len(ims)} frames")
 
 
@@ -1562,6 +1695,7 @@ def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
     from PIL import Image
     _, specs, assets, _ = load(proj)
     baked, out = os.path.join(proj, "baked"), out or os.path.join(proj, "export")
+    old_bake = bake_old(proj, specs, assets)
     groups = []  # ([(frame name, picture, extra json)], sequence name or None)
     for aid, a in assets.items():
         src, dst = out_png(proj, aid), os.path.join(baked, aid + ".png")
@@ -1571,22 +1705,24 @@ def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
             print(f"{aid}\tNOT BAKED" + ("" if specs.get("kind: " + a["kind"], {}).get("bake") else
                                          f" (kind {a['kind']} has no bake: line)") + ", left out")
         else:
-            if os.path.getmtime(dst) < os.path.getmtime(src):
-                print(f"{aid}\tSTALE BAKE: out/ is newer than baked/, run bake")
+            if old_bake[aid] not in ("", OLD_SEQ):  # the sheet has a line of its own below
+                print(f"{aid}\tSTALE BAKE: {old_bake[aid]}, run bake")
             if not a.get("seq"):
                 groups.append(([(aid, Image.open(dst).convert("RGBA"), {})], None))
     for f in sorted(glob.glob(os.path.join(baked, "*.sheet.json"))):  # sequences: the manifest's and motion's
         meta, name = json.load(open(f)), os.path.basename(f)[:-len(".sheet.json")]
         ids = seqs(assets).get(name)
-        made = meta.get("source") or ("motion" if [fr["id"] for fr in meta["frames"]] ==  # older sheets do not say
-                                      [f"{name}.{i}" for i in range(len(meta["frames"]))] else "manifest")
-        if not ids and made != "motion":
+        if not ids and made_by(meta, name) != "motion":
             print(f"{name}\tNOT IN THE MANIFEST: its frames were removed (or turn no longer renders it), left out; "
                   f"delete baked/{name}.sheet.*")
             continue
         if ids and (not sheet_matches(proj, name, assets, ids) or not all(os.path.exists(out_png(proj, i)) for i in ids)):
             print(f"{name}\tNOT BAKED: its sheet does not match the drawn frames (one rejected, added, moved or retimed?), "
                   "left out; run bake")
+            continue
+        why = "" if ids else motion_old(proj, specs, assets, meta)
+        if why:
+            print(f"{name}\tOUTDATED: {why}; left out. Run motion again, or delete baked/{name}.sheet.*")
             continue
         sheet = Image.open(os.path.join(baked, meta["image"])).convert("RGBA")
         groups.append(([(fr["id"], sheet.crop((fr["x"], fr["y"], fr["x"] + fr["w"], fr["y"] + fr["h"])),
@@ -1963,15 +2099,37 @@ def lift_stale(proj):
 
 # ---------- serve: the asset library, and where a person says yes / no ----------
 
+def dated(lines, last):
+    """review.tsv's lines, split, each with a full date. Lines of 0.2.0 and earlier have no year ("12-20 18:00:00"): the file
+    is in order, so each gets the latest year that does not put it after the line below it, or the last one after `last`,
+    when the file was written. A day of slack: clocks and time zones differ.
+    shortcut: a gap of over a year between two old lines is not seen; a line since then has its year."""
+    from datetime import datetime, timedelta
+    form, at = "%Y-%m-%d %H:%M:%S", last
+    rows = [l.split("\t") for l in lines]
+    for r in reversed(rows):
+        for when in [r[0]] + [f"{y}-{r[0]}" for y in range(at.year + 1, at.year - 9, -1)]:  # 8 years back finds any 29 February
+            try:
+                t = datetime.strptime(when, form)
+            except ValueError:
+                continue
+            if when == r[0] or t <= at + timedelta(days=1):
+                r[0], at = when, min(at, t)
+                break
+    return rows
+
+
 def library(proj):
     """Everything the page shows, per asset."""
+    import datetime
     blocks, specs, assets, version = load(proj)
     blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
     old = stale(proj, blocks, assets)
     rej = sorted(os.listdir(os.path.join(proj, "_rejected"))) if os.path.isdir(os.path.join(proj, "_rejected")) else []
-    review = [l.split("\t") for l in (open(os.path.join(proj, "review.tsv")).read().splitlines()
-                                       if os.path.exists(os.path.join(proj, "review.tsv")) else [])]
-    items = []
+    path, review = os.path.join(proj, "review.tsv"), []
+    if os.path.exists(path):
+        review = dated(open(path).read().splitlines(), datetime.datetime.fromtimestamp(os.path.getmtime(path)))
+    items, old_bake = [], bake_old(proj, specs, assets)
     for aid, a in assets.items():
         side = os.path.join(proj, "out", aid + ".json")
         rec = json.load(open(side)) if os.path.exists(side) else {}
@@ -1979,7 +2137,8 @@ def library(proj):
         items.append({
             "id": aid, "kind": a["kind"], "subject": a.get("subject", ""), "name": a.get("name"), "look": a.get("look"),
             "refs": a.get("refs", []), "png": f"out/{aid}.png" if drawn else None,
-            "baked": f"baked/{aid}.png" if os.path.exists(os.path.join(proj, "baked", aid + ".png")) else None,
+            "baked": None if old_bake[aid] else f"baked/{aid}.png",
+            "unbaked": old_bake[aid] if os.path.exists(baked_png(proj, aid)) else "",
             "state": "blocked" if aid in blocked and not drawn else "stale" if aid in old else "ok" if drawn else "todo",
             "why": old.get(aid, ""), "prompt": rec.get("prompt", prompt(blocks, a, specs.get("style", {}).get("backend", "codex"))), "drawn": rec.get("drawn"),
             "seconds": rec.get("seconds"), "rejected": [f"_rejected/{f}" for f in rej if f.startswith(aid + ".")
@@ -1988,9 +2147,21 @@ def library(proj):
     err, warn = lint(proj, blocks, assets, specs)
     made = {f[:-11] for f in os.listdir(os.path.join(proj, "baked")) if f.endswith(".sheet.json")} \
         if os.path.isdir(os.path.join(proj, "baked")) else set()
-    groups = seqs(assets)
-    sq = [{"name": n, "frames": groups.get(n, []), **({k: f"baked/{n}.{k}{e}" for k, e in (("gif", ""), ("onion", ".png"), ("sheet", ".png"))} if n in made else {})}
-          for n in list(groups) + sorted(made - set(groups))]  # sequences from the manifest, then those made by motion
+    groups, sq = seqs(assets), []
+
+    def why(name):
+        """Why its gif is not the game's animation: not shown as one."""
+        if name in groups:
+            return next((old_bake[i] for i in groups[name] if old_bake[i]), "")
+        try:
+            meta = json.load(open(os.path.join(proj, "baked", name + ".sheet.json")))
+        except ValueError:
+            return "its .sheet.json is cut off; run motion again"
+        return motion_old(proj, specs, assets, meta) if made_by(meta, name) == "motion" else "no longer in the manifest"
+    for n in list(groups) + sorted(made - set(groups)):  # sequences from the manifest, then those made by motion
+        no = "not baked" if n not in made else why(n)
+        sq.append({"name": n, "frames": groups.get(n, []), "why": no,
+                   **({} if no else {"gif": f"baked/{n}.gif", "onion": f"baked/{n}.onion.png", "sheet": f"baked/{n}.sheet.png"})})
     return {"project": os.path.basename(os.path.abspath(proj)), "style": version, "items": items, "seqs": sq, "lint": err + warn}
 
 
@@ -2013,7 +2184,7 @@ def verdict(proj, aid, what, reason=""):
                                    if r.get("keep") and r["from"] in assets}
         json.dump(rec, open(side, "w"), ensure_ascii=False, indent=1)
     with open(os.path.join(proj, "review.tsv"), "a") as f:
-        f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\t{what}\t{reason}\n")
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{aid}\t{what}\t{reason}\n")
 
 
 def ours(method, headers):
@@ -2052,7 +2223,11 @@ def serve(proj, port=8765, minutes=0):
             if path == "/":
                 return self.send(200, page, "text/html; charset=utf-8")
             if path == "/api/library":
-                return self.send(200, json.dumps(library(proj), ensure_ascii=False).encode())
+                try:
+                    lib = library(proj)
+                except SystemExit as e:  # a manifest load cannot use: the page says so where it shows lint's words
+                    lib = {"project": os.path.basename(root), "style": "", "items": [], "seqs": [], "lint": [str(e)]}
+                return self.send(200, json.dumps(lib, ensure_ascii=False).encode())
             f = os.path.realpath(os.path.join(root, path.lstrip("/")))
             if not f.startswith(root + os.sep) or not os.path.isfile(f):  # only files inside the project
                 return self.send(404, b"{}")
@@ -2066,7 +2241,7 @@ def serve(proj, port=8765, minutes=0):
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
                 verdict(proj, body.get("id"), body.get("what"), body.get("reason", ""))
-            except (AssertionError, OSError, KeyError, ValueError, TypeError, AttributeError) as e:
+            except (SystemExit, AssertionError, OSError, KeyError, ValueError, TypeError, AttributeError) as e:
                 return self.send(400, json.dumps({"error": str(e)}).encode())
             self.send(200, b"{}")
 
@@ -2160,7 +2335,7 @@ def explore(proj, subjects=(), kind=None):
     so editing one look makes only its row stale. subjects are NAME=text; with none, the subjects already in the
     matrix (a new look gets its row), each in the kind it already has (a wide scene stays wide). An existing entry
     only has its subject text and look brought up to date."""
-    blocks, _, assets, _ = load(proj)
+    blocks, _, assets, _ = load(proj, new=True)
     lks, old = looks(blocks), [a for a in assets.values() if a.get("look")]
     if not lks:
         sys.exit("explore: style.md has no '## look: NAME' sections")
@@ -2175,7 +2350,7 @@ def explore(proj, subjects=(), kind=None):
     bad = [n for n in lks + list(subs) if not re.fullmatch(r"[\w-]+", n)]
     assert not bad, f"look and subject names: letters, digits, _ and - only (they make the ids): {bad}"
     path = os.path.join(proj, "assets.json")
-    entries = json.load(open(path))
+    entries = json.load(open(path)) if os.path.exists(path) else []
     byid, added, changed = {a["id"]: a for a in entries}, 0, 0
     for lk in lks:
         for name, (text, k) in subs.items():
@@ -2467,7 +2642,7 @@ if __name__ == "__main__":
     elif cmd == "bake":
         bake(proj, opts)
     elif cmd == "motion":
-        motion(proj, pos[1], pos[2], opts.get("bob", 0), opts.get("frames", 4), opts.get("swap", ""), opts.get("ms", 125))
+        motion(proj, pos[1], pos[2], opts.get("bob", 0), opts.get("frames", 4), opts.get("swap", ""), opts.get("ms"))
     elif cmd == "export":
         export(proj, opts.get("out"), opts.get("max", 2048), opts.get("pad", 2), opts.get("extrude", 1), opts.get("godot", False))
     elif cmd == "turn":

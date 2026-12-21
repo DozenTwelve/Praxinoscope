@@ -92,7 +92,7 @@ The style paragraph every prompt carries (English; concrete: line width, palette
 ## kind: sprite
 spec: {"ar": "2:3", "alpha": true, "touch": ["bottom"]}
 bake: {"h": 600}
-The frame for this kind: aspect, composition, transparent background … {setting}
+Portrait format 2:3, taller than wide: one figure, whole, standing on the bottom edge, on a transparent background …
 ```
 
 **State the format in the kind's words too** ("Portrait format 3:4, taller than wide"): Codex never sees `spec`.

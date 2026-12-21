@@ -10,8 +10,9 @@ assets.json     the manifest
 anchors/        anchor pictures, references from the person
 out/<id>.png    the model's picture; out/<id>.json holds its exact prompt, refs, style version, backend, model, time, tokens and cost
 log.tsv         one line per call: time, id, ok/FAIL/BLOCKED, seconds, tokens, error tail, backend (not Codex: also model, cost)
-review.tsv      the person's verdicts from serve: time, id, keep/reject/accept, reason
+review.tsv      the person's verdicts from serve: time (2026-12-21 18:00:00; lines of 0.2.0 and earlier have no year), id, keep/reject/accept, reason
 baked/<id>.png  the picture as the game uses it (bake)
+baked/bake.json the bake: settings each baked picture was made with (bake), so a changed line is noticed
 baked/<seq>.*   a sequence: .sheet.png + .sheet.json (for the engine), .gif and .onion.png (for people)
 export/atlas*   everything baked, packed for the engine (export)
 models/<id>.glb a 3D model lifted from out/<id>.png (lift); models/<id>.json says how and from which picture; models/pending/<id>.json: a submit not fetched yet (lift --resume)
@@ -27,12 +28,12 @@ Sections are `## name`. The script reads only these; any other section (notes, v
 The style paragraph every prompt carries (English; concrete: line width, palette, "never").
 
 ## setting
-Optional shared paragraph, used as {setting} inside a kind section.
+Optional shared paragraph, used as {setting} inside a kind section (so does any section whose name is letters, digits, `_` and spaces; `lint` warns of one that is not there).
 
 ## kind: sprite
 spec: {"ar": "2:3", "alpha": true, "touch": ["bottom"]}
 bake: {"h": 600}
-The frame for this kind: aspect, composition, transparent background … {setting}
+Portrait format 2:3, taller than wide: composition, transparent background … {setting}
 
 ## look: woodblock
 Only while exploring: one look's paragraph, added as "Art style: …" after the subject of entries with "look": "woodblock".

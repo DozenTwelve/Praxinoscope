@@ -2275,6 +2275,239 @@ def test_lift_never_pays_twice_for_what_is_still_waiting():
         os.environ.pop("FAL_KEY") if key is None else os.environ.__setitem__("FAL_KEY", key)
 
 
+def test_a_verdict_counts_only_for_the_picture_it_was_given_to():
+    # review of 0.2.0: review.tsv had no year, so a verdict of December made a picture drawn in January look reviewed
+    from datetime import datetime
+    now = datetime(2027, 3, 1, 12)
+    old = ["12-20 10:00:00\ta\tkeep\t", "02-29 08:00:00\ta\tkeep\t", "12-20 10:00:00\ta\tkeep\t", "01-02 09:00:00\tb\tkeep\t", "03-02 09:00:00\tc\tkeep\t"]
+    assert [r[0][:10] for r in prax.dated(old, now)] == ["2023-12-20", "2024-02-29", "2026-12-20", "2027-01-02", "2027-03-02"]
+    mixed = ["12-31 23:00:00\ta\tkeep\t", "2026-01-01 08:00:00\ta\treject\tno", "", "not a line"]
+    assert [r[0] for r in prax.dated(mixed, now)] == ["2025-12-31 23:00:00", "2026-01-01 08:00:00", "", "not a line"]
+    late = ["01-02 10:00:00\ta\tkeep\t", "2025-12-31 10:00:00\tb\tkeep\t"]  # a later verdict does not move an old one on
+    assert prax.dated(late, now)[0][0] == "2025-01-02 10:00:00"
+    d = project("## kind: s\nx\n", [{"id": "a", "kind": "s", "subject": "x"}])
+    pic = os.path.join(d, "p.png")
+    Image.new("RGB", (4, 4)).save(pic)
+    prax.take(d, "a", pic)
+    prax.verdict(d, "a", "keep")
+    item = prax.library(d)["items"][0]
+    assert item["review"][0][0] >= item["drawn"] and len(item["review"][0][0]) == len(item["drawn"]) == 19, item  # what page.html compares
+    path = os.path.join(d, "review.tsv")  # an old file is as old as it is: its verdicts do not move on with today's date
+    open(path, "w").write("01-02 10:00:00\ta\tkeep\t\n")
+    os.utime(path, (datetime(2025, 1, 2, 10).timestamp(),) * 2)
+    assert prax.library(d)["items"][0]["review"][0][0] == "2025-01-02 10:00:00"
+    assert "r[0] >= it.drawn)" in open(os.path.join(os.path.dirname(prax.__file__), "page.html")).read()
+
+
+def quiet(f, *a, **kw):
+    """(what f printed or exited with)"""
+    import contextlib, io
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        try:
+            f(*a, **kw)
+        except SystemExit as e:
+            said.write("EXIT " + str(e))
+    return said.getvalue()
+
+
+def test_a_changed_bake_line_bakes_again_and_everything_knows():
+    # review of 0.2.0: after bake: {"h": 32} became {"h": 64}, bake said "baked 0" and export shipped the old size
+    entry = lambda aid, **kw: {"id": aid, "kind": "s", "subject": "x", **kw}
+    d = project('## kind: s\nbake: {"h": 32, "align": false}\nx\n', [entry("a"), entry("w1", seq="w"), entry("w2", seq="w")])
+    os.makedirs(os.path.join(d, "out"))
+    for aid, colour in (("a", "red"), ("w1", "blue"), ("w2", "green")):
+        Image.new("RGBA", (128, 128), colour).save(prax.out_png(d, aid))
+    baked, style = lambda f: os.path.join(d, "baked", f), os.path.join(d, "style.md")
+
+    def line(h):
+        text = open(style).read()
+        open(style, "w").write(text[:text.index("bake:")] + 'bake: {"h": %d, "align": false}\nx\n' % h)
+    high = lambda f: Image.open(baked(f)).height
+    assert quiet(prax.bake, d, {}) == "baked 3\n" and quiet(prax.bake, d, {}) == "baked 0\n"
+    line(64)
+    said = quiet(prax.export, d)
+    assert said.count("STALE BAKE: bake: line changed") == 3, said
+    lib = prax.library(d)
+    assert [i["baked"] for i in lib["items"]] == [None] * 3 and "line changed" in lib["items"][0]["unbaked"] and "gif" not in lib["seqs"][0], lib
+    assert "a (bake: line changed since the bake)" in quiet(prax.scene, d, os.path.join(d, "s.png"), "64x64", None, ["a:32:64:64"])
+    assert quiet(prax.bake, d, {"only": "a"}) == "baked 1\n" and quiet(prax.bake, d, {}) == "baked 2\n"
+    assert high("a.png") == high("w1.png") == high("w.sheet.png") == 64 and "STALE" not in quiet(prax.export, d)
+    assert prax.library(d)["seqs"][0]["gif"] == "baked/w.gif"
+    os.remove(baked("w.sheet.png"))  # reported as baked, and export crashed
+    assert "w\tNOT BAKED" in quiet(prax.export, d) and quiet(prax.bake, d, {}) == "baked 2\n" and os.path.exists(baked("w.sheet.png"))
+    open(baked("w.sheet.json"), "w").write('{"image"')  # cut off while it was written: baked again, not a traceback
+    assert quiet(prax.bake, d, {}) == "baked 2\n" and prax.library(d)["seqs"][0]["gif"]
+    # a script of the project's own worked on baked/, and there are no notes yet (0.2.0): never baked over unasked
+    os.remove(baked("bake.json"))
+    Image.new("RGBA", (5, 5)).save(baked("a.png"))
+    line(16)
+    assert "STALE" not in quiet(prax.export, d) and quiet(prax.bake, d, {}).startswith("3 baked before their settings were noted") and high("a.png") == 5
+    assert quiet(prax.bake, d, {}) == "baked 0\n"
+    line(8)  # from now on a change is seen there too
+    assert quiet(prax.bake, d, {}) == "baked 3\n" and high("a.png") == 8
+    if os.name != "nt":  # two at once: the second waits, and does not write over what the first noted
+        import fcntl, threading
+        held = os.open(baked(""), os.O_RDONLY)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        t = threading.Thread(target=prax.bake, args=(d, {"only": "a", "force": "1"}))
+        t.start()
+        t.join(0.3)
+        try:
+            assert t.is_alive()
+            notes = json.load(open(baked("bake.json")))
+            json.dump({**notes, "other": {"h": 1}}, open(baked("bake.json"), "w"))
+        finally:
+            os.close(held)
+            t.join()
+        assert json.load(open(baked("bake.json"))) == {**notes, "other": {"h": 1}}
+    text = open(style).read()
+    open(style, "w").write(text[:text.index("bake:")] + "x\n")
+    assert "a\tSTALE BAKE: its kind has no bake: line any more" in quiet(prax.export, d)
+
+
+def test_motion_neither_uses_nor_ships_a_rejected_drawing():
+    # review of 0.2.0: a rejected frame came back through motion, which read its old bake, and export shipped it;
+    # the page went on showing the old bake and gif
+    entry = lambda aid, **kw: {"id": aid, "kind": "s", "subject": "x", "seq": "w", **kw}
+    d = project('## kind: s\nbake: {"h": 8, "align": false, "crop": false}\nx\n', [entry("w1", ms=80), entry("w2", ms=200)])
+    pic = os.path.join(d, "p.png")
+
+    def draw(aid, colour):
+        Image.new("RGBA", (16, 16), colour).save(pic)
+        quiet(prax.take, d, aid, pic)
+    draw("w1", "red")
+    draw("w2", "blue")
+    assert "2 frames" in quiet(prax.motion, d, "w", "raw", swap="ff0000:00ff00")  # nothing baked yet: from the drawings
+    quiet(prax.bake, d, {})
+    meta = lambda n: json.load(open(os.path.join(d, "baked", n + ".sheet.json")))
+    quiet(prax.motion, d, "w", "w.red", swap="0000ff:ff0000")
+    assert [f["ms"] for f in meta("w.red")["frames"]] == [80, 200]  # a recolour kept 125 for all
+    quiet(prax.motion, d, "w", "w.fast", swap="0000ff:ff0000", ms=50)
+    quiet(prax.motion, d, "w", "w.bob", bob=0.1)
+    assert [f["ms"] for f in meta("w.fast")["frames"]] == [50, 50] and [f["ms"] for f in meta("w.bob")["frames"]] == [125] * 4
+    old = {k: v for k, v in meta("w.fast").items() if not k.startswith("made_from")}  # as 0.2.0 wrote it
+    json.dump(old, open(os.path.join(d, "baked", "w.fast.sheet.json"), "w"))
+    anims = lambda: set(json.load(open(os.path.join(d, "export", "atlas.json")))["animations"])
+    gifs = lambda: {s["name"] for s in prax.library(d)["seqs"] if s.get("gif")}
+    quiet(prax.motion, d, "w1", "w1.red", swap="ff0000:00ff00")
+    assert meta("w1.red")["made_from"]["w1"][2] == 80 and meta("w1.red")["made_from"]["w2"][2] is None
+    os.remove(os.path.join(d, "baked", "w1.red.sheet.json"))
+    quiet(prax.motion, d, "w2", "w2.bob", bob=0.1)  # one frame, but baked: it may hold pixels of frame 0
+    quiet(prax.export, d)
+    assert anims() == gifs() == {"w", "raw", "w.red", "w.fast", "w.bob", "w2.bob"}
+    path = os.path.join(d, "assets.json")
+    text = open(path).read()
+    open(path, "w").write(text.replace('"ms": 80', '"ms": 90'))  # what kept the source's times is outdated, not a bob or an --ms
+    quiet(prax.bake, d, {})
+    said = quiet(prax.export, d)
+    assert "w.red\tOUTDATED: w1, which it was made from, has another ms now" in said and anims() == {"w", "w.fast", "w.bob", "w2.bob"}, said
+    json.dump(json.loads(text)[::-1], open(path, "w"))
+    assert "w.red\tOUTDATED: w, which it was made from, has other frames now" in quiet(prax.export, d)
+    open(path, "w").write(text)
+    quiet(prax.bake, d, {})
+    whole = open(os.path.join(d, "baked", "raw.sheet.json")).read()
+    open(os.path.join(d, "baked", "raw.sheet.json"), "w").write(whole[:9])  # cut off: the page goes on without it
+    assert "raw" not in gifs() and "w" in gifs()
+    open(os.path.join(d, "baked", "raw.sheet.json"), "w").write(whole)
+    os.rename(os.path.join(d, "baked", "raw.sheet.png"), pic)
+    assert "raw\tOUTDATED: its .sheet.png is gone" in quiet(prax.export, d) and "raw" not in gifs()
+    os.rename(pic, os.path.join(d, "baked", "raw.sheet.png"))
+    Image.open(prax.out_png(d, "w1")).save(pic)
+    quiet(prax.verdict, d, "w1", "reject", "bad")
+    quiet(prax.export, d)
+    assert anims() == {"w.fast"}  # w2.bob too, though it was made from w2
+    os.makedirs(os.path.join(d, "out"), exist_ok=True)
+    for ext in (".png", ".json"):
+        os.rename(os.path.join(d, "_rejected", "w1.bad" + ext), os.path.join(d, "out", "w1" + ext))
+    quiet(prax.verdict, d, "w2", "reject", "bad")
+    assert "EXIT motion: no drawing of w2" in quiet(prax.motion, d, "w", "again", swap="0000ff:ff0000")
+    said = quiet(prax.export, d)
+    assert anims() == gifs() == {"w.fast"} and "w.red\tOUTDATED: w2, which it was made from, was rejected" in said, said
+    draw("w2", "yellow")
+    os.utime(prax.out_png(d, "w2"), (4e9, 4e9))  # newer than its bake, however fast this test is
+    assert "EXIT motion: run bake first; w1: bake older than its sequence; w2: bake older than the drawing" in quiet(prax.motion, d, "w", "again", swap="ffff00:ff0000")
+    os.utime(prax.out_png(d, "w2"))
+    quiet(prax.bake, d, {"force": True})
+    said = quiet(prax.export, d)
+    assert anims() == {"w", "w.fast"} and "w.red\tOUTDATED: w2, which it was made from, was redrawn" in said, said
+    quiet(prax.motion, d, "w", "w.red", swap="ffff00:ff0000")
+    quiet(prax.export, d)
+    assert "w.red" in anims()
+    text = open(os.path.join(d, "style.md")).read()
+    open(os.path.join(d, "style.md"), "w").write(text.replace('"h": 8', '"h": 4'))
+    quiet(prax.bake, d, {})
+    assert "w.red\tOUTDATED: w1, which it was made from, has another bake: line now" in quiet(prax.export, d)
+
+
+def test_bob_keeps_the_feet_on_one_row_at_any_height():
+    # review of 0.2.0: at 25 pixels high the feet went 25, 25, 24, 25: the size and the place were rounded apart
+    d = project("## kind: s\nx\n", [{"id": "m", "kind": "s", "subject": "x"}])
+    os.makedirs(os.path.join(d, "out"))
+    for soft in (False, True):
+        for h in range(20, 34):
+            for under in (0, 3):  # empty rows below the feet
+                im = Image.new("RGBA", (24, h + under))
+                ImageDraw.Draw(im).rectangle((6, 0, 17, h - 1), fill=(200, 0, 0, 255))
+                if soft:
+                    im.putpixel((2, 2), (200, 0, 0, 90))  # not pixel art: scaled smoothly
+                im.save(prax.out_png(d, "m"))
+                quiet(prax.motion, d, "m", "i", bob=0.1, frames=6)
+                meta, sheet = json.load(open(os.path.join(d, "baked", "i.sheet.json"))), Image.open(os.path.join(d, "baked", "i.sheet.png"))
+                rows = {sheet.crop((f["x"], 0, f["x"] + f["w"], f["h"])).getchannel("A").point(lambda v: 255 if v > 128 else 0).getbbox()[3] for f in meta["frames"]}
+                assert rows == {h}, (soft, h, under, rows)
+
+
+def test_a_manifest_that_cannot_be_used_is_told_in_plain_words():
+    # review of 0.2.0: duplicate ids and an entry without kind gave a traceback; a ref without "from" passed lint and
+    # broke run; {setting} with no '## setting', as in SKILL.md's own example, went to the model as it stood
+    import re, subprocess
+    ok = {"id": "a", "kind": "s", "subject": "x"}
+    for assets, words in (([ok, ok], "a: two entries have this id"), ([ok, {"id": "b", "subject": "x"}], 'b: no "kind"'), ([{"kind": "s"}], 'entry 1 has no "id"'),
+                          ([{**ok, "refs": [{"from": "p.png"}, {"role": "my anchor"}]}], 'a: ref 2 has no "from"'), ([{**ok, "refs": [{"from": ""}]}], 'ref 1 has no "from"'),
+                          ({"a": ok}, "not a list"), ([{**ok, "refs": {"from": "b"}}], 'a: "refs" is not a list')):
+        d = project("## kind: s\nx\n", assets)
+        for cmd in ("lint", "status", "run"):
+            p = subprocess.run([sys.executable, prax.__file__, cmd, d], capture_output=True, text=True)
+            assert p.returncode == 1 and words in p.stderr and "Traceback" not in p.stderr, (cmd, p)
+    d = project("## kind: s\nA {setting} thing, {mood}, {mood}.\n\n## mood\ngrim\n", [{**ok, "refs": [{"from": "anchors"}]}])
+    os.makedirs(os.path.join(d, "anchors"))
+    blocks, specs, assets, _ = prax.load(d)
+    err, warn = prax.lint(d, blocks, assets, specs)
+    assert err == ["a: ref 'anchors' is neither an id nor a file in the project"], err  # a folder is no picture
+    assert warn == ["kind s: {setting} goes to the model as it stands: style.md has no '## setting'"], warn
+    skill = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(prax.__file__))), "SKILL.md")
+    if os.path.exists(skill):  # its minimum example passes its own lint
+        style, assets = re.search(r"```markdown\n(.*?)```.*?```json\n(.*?)```", open(skill).read(), re.S).groups()
+        d = project(style, json.loads(assets))
+        os.makedirs(os.path.join(d, "anchors"))
+        open(os.path.join(d, "anchors", "doomergirl.png"), "wb").write(png_bytes())
+        blocks, specs, assets, _ = prax.load(d)
+        assert prax.lint(d, blocks, assets, specs) == ([], []), prax.lint(d, blocks, assets, specs)
+
+
+def test_check_goes_on_without_the_base_of_a_silhouette():
+    # review of 0.2.0: with the base rejected, check ended in a traceback at its variant
+    ref = {"from": "g", "keep": "all", "role": "r", "same": "silhouette"}
+    d = project("## kind: s\nx\n", [{"id": "g", "kind": "s", "subject": "x"}, {"id": "g.cry", "kind": "s", "subject": "x", "refs": [ref]},
+                                    {"id": "h", "kind": "s", "subject": "x"}])
+    os.makedirs(os.path.join(d, "out"))
+    for aid in ("g.cry", "h"):
+        Image.new("RGBA", (8, 8)).save(prax.out_png(d, aid))
+    said = quiet(prax.check, d, [])
+    assert "g.cry\tWARN silhouette not compared: g has no picture" in said and "h\tOK" in said, said
+
+
+def test_explore_starts_from_a_style_alone():
+    # review of 0.2.0: flows.md says to write style.md and run explore, which then missed assets.json
+    d = project("## kind: probe\nx\n", [])
+    os.remove(os.path.join(d, "assets.json"))
+    assert "no '## look: NAME'" in quiet(prax.explore, d, ["hero=a hero"], "probe") and not os.path.exists(os.path.join(d, "assets.json"))
+    open(os.path.join(d, "style.md"), "a").write("\n## look: ink\nInk.\n")
+    quiet(prax.explore, d, ["hero=a hero"], "probe")
+    assert list(prax.load(d)[2]) == ["ink.hero"]
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
