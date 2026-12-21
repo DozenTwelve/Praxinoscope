@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.1] - 2026-12-21
 
 Found by two Codex reviews of the whole of 0.2.0, one of the code and one of the skill's texts, each checked against the code first.
 
