@@ -8,3 +8,5 @@ __pycache__/
 .DS_Store
 *.glb
 !showcase/img/**
+# cold-start, Reddit and fal test projects: local only, no copy anywhere else (git clean -x would delete them)
+/prax-tests/

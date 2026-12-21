@@ -1,6 +1,6 @@
 # 冷启动验收（2026-12-01）
 
-（2026-12-21 起，这些文件夹都在 `~/Projects/prax-tests/` 下；下文说的“新会话在 …”是当时的位置。）
+（2026-12-21 起，这些文件夹都在仓库的 `prax-tests/` 下（不进 git）；下文说的“新会话在 …”是当时的位置。）
 
 新会话在 `~/Projects/prax-coldstart`（空文件夹），用户贴：
 
@@ -63,11 +63,11 @@
 - prax.py：`scene --fill` 的图在两个方向都比画面小时当地砖平铺，不再拉伸；加了自检 `test_scene_repeats_a_floor_tile`（8）。
 
 产物（图片不进仓库）：
-- 总览：`~/Projects/prax-tests/prax-coldstart2/art/prax/sheet.out.png`
-- 游戏画面：`~/Projects/prax-tests/prax-coldstart2/art/prax/scene.png`
-- 走路：`~/Projects/prax-tests/prax-coldstart2/art/prax/baked/hero.walk.sheet.png`、`.onion.png`、`.gif`
-- 导出：`~/Projects/prax-tests/prax-coldstart2/art/prax/export/atlas.png`、`atlas.json`、`atlas.tres`
-- 风格包 v6：`~/Projects/prax-tests/prax-coldstart2/art/prax/style.md`
+- 总览：`prax-tests/prax-coldstart2/art/prax/sheet.out.png`
+- 游戏画面：`prax-tests/prax-coldstart2/art/prax/scene.png`
+- 走路：`prax-tests/prax-coldstart2/art/prax/baked/hero.walk.sheet.png`、`.onion.png`、`.gif`
+- 导出：`prax-tests/prax-coldstart2/art/prax/export/atlas.png`、`atlas.json`、`atlas.tres`
+- 风格包 v6：`prax-tests/prax-coldstart2/art/prax/style.md`
 
 结论：第二轮结束（2026-12-01）。上一轮的修补里，bake、尺寸写进 bake 行、地砖平面图视角都生效了；"直接要试做"时的交代来得太晚。新功能里 seq、bake、onion、export --godot 都被用上，explore/matrix/narrow/turn 这次用不着（用户没要选风格、没有 3D）。下一轮可以看：用户说"不知道要什么风格"时会不会走 explore。
 
@@ -112,8 +112,8 @@
 - 路由表没改：这次都指对了。
 
 产物（图片不进仓库）：
-- 矩阵：`~/Projects/prax-tests/prax-coldstart3/art/explore/matrix.png`；混搭变体：`~/Projects/prax-tests/prax-coldstart3/art/explore/round2.png`
-- narrow：风格包 `~/Projects/prax-tests/prax-coldstart3/art/prax/style.md`，参考与重画对照 `~/Projects/prax-tests/prax-coldstart3/art/prax/compare.png`，游戏画面 `~/Projects/prax-tests/prax-coldstart3/art/prax/scene.png`
-- 潜水钟：`~/Projects/prax-tests/prax-coldstart3/art/prax/models/bell.lift.glb`，8 方向总览 `~/Projects/prax-tests/prax-coldstart3/art/prax/turn.png`，动图 `~/Projects/prax-tests/prax-coldstart3/art/prax/bell3d.turn.gif`
+- 矩阵：`prax-tests/prax-coldstart3/art/explore/matrix.png`；混搭变体：`prax-tests/prax-coldstart3/art/explore/round2.png`
+- narrow：风格包 `prax-tests/prax-coldstart3/art/prax/style.md`，参考与重画对照 `prax-tests/prax-coldstart3/art/prax/compare.png`，游戏画面 `prax-tests/prax-coldstart3/art/prax/scene.png`
+- 潜水钟：`prax-tests/prax-coldstart3/art/prax/models/bell.lift.glb`，8 方向总览 `prax-tests/prax-coldstart3/art/prax/turn.png`，动图 `prax-tests/prax-coldstart3/art/prax/bell3d.turn.gif`
 
 结论：第三轮结束（2026-12-01）。瘦身后的路由表能把人带到该读的 reference；explore、matrix、narrow、lift、turn 都用上了，lift 前的同意和报价做得完整。出的问题在 prax.py 的一处默认值（explore 补行的 kind）和 reference 里两句写得太死的话（第二轮必做、曝光 +1）。下一轮可以看：出图预算——探索 6–8 × 3–4 一上来就是 18–32 张，用户没说预算时要不要先报张数。

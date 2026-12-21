@@ -1,11 +1,10 @@
 """Rebuild the Reddit gallery: one 1920x1080 card per game, all in one layout, plus an intro and a loop card.
 
-    uv run --with pillow showcase/reddit.py [--src CHECKOUT] [--cold DIR] [--out DIR]
+    uv run --with pillow showcase/reddit.py [--src CHECKOUT] [--out DIR]
 
 Each game card reads left to right: 1 concept (explored looks, the pick) -> 2 base assets (the anchors the style
 pack fixes) -> 3 batch (the bulk set drawn to match) -> 4 in game. A stage with no material is left out.
---src is a checkout whose test/ still holds the (git-ignored) pictures; default: this repo.
---cold is the folder holding prax-tests/prax-reddit/ (the two games drawn for this gallery); default: --src's parent.
+--src is a checkout whose test/ and prax-tests/ still hold the (git-ignored) pictures; default: this repo.
 --out gets 01-intro.jpg, 02-....jpg ... and contact.jpg (every card on one sheet); default: ~/Desktop/reddit-v2.
 """
 import argparse, json, os, re, sys, tempfile
@@ -295,7 +294,7 @@ def level(proj, far, mid, near, tile, pieces):
     return scene(proj, fill=f"baked/{far}.png", puts=puts)
 
 
-def games(src, cold):
+def games(src):
     test = os.path.join(src, "test")
     shan, cards, neon = (os.path.join(test, p) for p in ("shanhai", "cards", "neon"))
     out = lambda proj, *ids: [os.path.join(proj, "out", i + ".png") for i in ids]  # noqa: E731
@@ -307,7 +306,7 @@ def games(src, cold):
     neon_batch = [f"prop.{p}" for p in ("jukebox", "pooltable", "sofa", "phonebooth", "fridge", "tv", "boombox", "car", "palm",
                                         "bar", "desk", "bed", "neonsign", "crate", "plantbush", "toilet")] + \
                  [f"tile.{t}" for t in ("carpet", "wood", "grass", "pool", "bathroom", "asphalt")]
-    orch, tock = (os.path.join(cold, "prax-tests", "prax-reddit", g, "prax") for g in ("orchard", "tock"))
+    orch, tock = (os.path.join(src, "prax-tests", "prax-reddit", g, "prax") for g in ("orchard", "tock"))
     monsters = sorted(a for a in prax.load(orch)[2] if a.startswith(("enemy.", "elite.", "boss.")))
     looks = ("pixel", "inkwash", "toon", "glow", "felt", "linocut")
     env = [a for a in prax.load(tock)[2] if a != "hero"]
@@ -359,18 +358,16 @@ def main():
     assert best_cols(6, 300, 200, 1, 0) == 3 and best_cols(4, 100, 400, 1, 0) == 1  # self-check of the grid fit
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", default=os.path.join(HERE, ".."))
-    ap.add_argument("--cold")
     ap.add_argument("--out", default=os.path.expanduser("~/Desktop/reddit-v2"))
     ap.add_argument("--only", help="build only the cards whose slug is listed, comma-separated")
     a = ap.parse_args()
     src = os.path.abspath(a.src)
-    cold = os.path.abspath(a.cold or os.path.join(src, ".."))
     os.makedirs(a.out, exist_ok=True)
     if not a.only:  # a full build replaces every numbered card, so a dropped or renumbered one does not linger
         for f in os.listdir(a.out):
             if re.fullmatch(r"\d\d-[\w-]+\.jpg", f):
                 os.remove(os.path.join(a.out, f))
-    gs = games(src, cold)
+    gs = games(src)
     test = os.path.join(src, "test")
     cards = [("intro", lambda: intro_card(os.path.join(HERE, "img", "banner.webp")))]
     cards += [(g["slug"], lambda g=g: game_card(g)) for g in gs]

@@ -1,11 +1,11 @@
 """Rebuild showcase/img/ from the experiment folders.
 
-    uv run --with pillow showcase/build.py [--src CHECKOUT] [--cold DIR] [--fox Fox.glb] [--covers DIR]
+    uv run --with pillow showcase/build.py [--src CHECKOUT] [--games DIR] [--fox Fox.glb] [--covers DIR]
 
---src is a checkout whose test/ and review/ still hold the (git-ignored) pictures; default: this repo.
---cold is the folder holding prax-tests/, with the cold-start projects prax-coldstart, -2, -3 and prax-formb; default: --src's parent.
---covers holds darkpattern.webp and roads-end.webp, the two games' covers; default: --cold's Self/site/img.
-The two games' own pictures are read from --cold's DarkPattern/main and ResidentEvil (art folders only).
+--src is a checkout whose test/, review/ and prax-tests/ still hold the (git-ignored) pictures; default: this repo.
+--games is the folder holding the two games made with the skill; default: --src's parent.
+--covers holds darkpattern.webp and roads-end.webp, the two games' covers; default: --games's Self/site/img.
+The two games' own pictures are read from --games's DarkPattern/main and ResidentEvil (art folders only).
 The 3D section needs Blender (prax.py turn); it downloads the Khronos Fox sample unless --fox gives it.
 The serve screenshot (img/serve.webp), the banner (img/banner.webp) and the social preview (img/social-preview.png)
 are made by hand and are kept as they are, not rebuilt here.
@@ -64,10 +64,10 @@ def upscale(src, k):
     return im.resize((im.width * k, im.height * k), Image.NEAREST)
 
 
-def numbers(src, cold):
+def numbers(src):
     """Seconds and input tokens per Codex drawing, from every project's log.tsv."""
     secs, toks = [], []
-    logs = glob.glob(os.path.join(src, "test", "*", "log.tsv")) + glob.glob(os.path.join(cold, "prax-tests", "prax-*", "art", "*", "log.tsv"))
+    logs = glob.glob(os.path.join(src, "test", "*", "log.tsv")) + glob.glob(os.path.join(src, "prax-tests", "prax-*", "art", "*", "log.tsv"))
     for path in logs:
         for line in open(path, encoding="utf-8"):
             f = line.rstrip("\n").split("\t")
@@ -154,14 +154,14 @@ def hero(cs3):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", default=os.path.join(HERE, ".."))
-    ap.add_argument("--cold")
+    ap.add_argument("--games")
     ap.add_argument("--fox")
     ap.add_argument("--covers")
     a = ap.parse_args()
     src = os.path.abspath(a.src)
-    cold = os.path.abspath(a.cold or os.path.join(src, ".."))
+    games = os.path.abspath(a.games or os.path.join(src, ".."))
     test, review = os.path.join(src, "test"), os.path.join(src, "review")
-    cs1, cs2, cs3, formb = (os.path.join(cold, "prax-tests", p, "art", "prax") for p in
+    cs1, cs2, cs3, formb = (os.path.join(src, "prax-tests", p, "art", "prax") for p in
                             ("prax-coldstart", "prax-coldstart2", "prax-coldstart3", "prax-formb"))
     if not (shutil.which("blender") or os.environ.get("BLENDER")):
         sys.exit("build: the 3D pictures need Blender (blender on PATH or BLENDER=)")
@@ -175,11 +175,11 @@ def main():
 
     # 0 the two shipped games the skill came from: their public cover images, copied as they are
     for f in ("darkpattern.webp", "roads-end.webp"):
-        shutil.copy(os.path.join(a.covers or os.path.join(cold, "Self", "site", "img"), f), os.path.join(IMG, "game-" + f))
+        shutil.copy(os.path.join(a.covers or os.path.join(games, "Self", "site", "img"), f), os.path.join(IMG, "game-" + f))
     # Dark Pattern's act 1 sheet (every monster model-drawn, per its doc/素材来源.md); Road's End's Codex-drawn
     # ground textures and props (its DESIGN.md: props, trees, cars, ground are Codex; characters are not used here)
-    copy(os.path.join(cold, "DarkPattern", "main", "doc", "第一幕试产总览.png"), "game-darkpattern-act1.webp")
-    sheet(os.path.join(cold, "ResidentEvil", "public", "art"), "game-roads-end-art.webp",
+    copy(os.path.join(games, "DarkPattern", "main", "doc", "第一幕试产总览.png"), "game-darkpattern-act1.webp")
+    sheet(os.path.join(games, "ResidentEvil", "public", "art"), "game-roads-end-art.webp",
           ["road.png", "forest_edge.png", "iso/tree_pine.png", "iso/tree_dead.png", "/",
            "iso/car_iso.png", "iso/police_iso.png", "iso/tree_pine3.png"], h=300)
 
@@ -239,7 +239,7 @@ def main():
     copy(os.path.join(cs2, "teacup_before_after.png"), "robot-teacup.webp", pixel=True)
     copy(os.path.join(formb, "before-after.png"), "formb-before-after.webp")
 
-    numbers(src, cold)
+    numbers(src)
     sizes = {f: os.path.getsize(os.path.join(IMG, f)) for f in os.listdir(IMG)}
     for f in sizes:
         assert max(Image.open(os.path.join(IMG, f)).size) <= MAX, f

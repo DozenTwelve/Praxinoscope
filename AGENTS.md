@@ -4,6 +4,7 @@
 
 - **The skill is the product**: `skill/praxinoscope/` (`SKILL.md`, `references/`, `scripts/`). Not a game, not the art.
 - `test/` holds fixture projects the skill was tested on. They exist to test the skill; don't polish them, and don't edit their original files.
+- `prax-tests/` (git-ignored, no other copy) holds the cold-start, Reddit and fal test projects; `showcase/` rebuilds its pictures from them. Run a new cold start in an empty folder outside this repo, or the agent reads this file, then move it here.
 - `review/` holds cold-start records (fresh agents using only `SKILL.md`) and research notes.
 - Every feature should name the test that needed it.
 
