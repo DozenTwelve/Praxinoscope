@@ -295,7 +295,7 @@ def whole_png(data):
         kinds.append(data[at + 4:at + 8])
         part, out = data[at + 8:end] if kinds[-1] == b"IDAT" else b"", b""
         try:
-            while part or len(out) == 1 << 20:  # all IDAT parts are one stream, with a checksum at its end; a MB at a time
+            while not pixels.eof and (part or len(out) == 1 << 20):  # all IDAT parts are one stream, with a checksum at its end; a MB at a time
                 out = pixels.decompress(part, 1 << 20)
                 part = pixels.unconsumed_tail
         except zlib.error:

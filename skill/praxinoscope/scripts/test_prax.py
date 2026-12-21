@@ -957,6 +957,7 @@ def test_take_keeps_the_picture_an_id_already_has():
     flat = zlib.compress(bytes(50 << 20))
     tracemalloc.start()
     assert prax.whole_png(whole[:33] + part(b"IDAT", flat) + whole[-12:]) and not prax.whole_png(whole[:33] + part(b"IDAT", flat[:-1]) + whole[-12:])
+    assert prax.whole_png(whole[:33] + part(b"IDAT", flat + b"more") + whole[-12:])  # bytes after the stream's end: it once never came back
     assert tracemalloc.get_traced_memory()[1] < 8 << 20  # a small file that unpacks to 50 MB is not held in memory
     tracemalloc.stop()
     for bad in (whole[:8], whole[:-1], whole[:-12], whole[:60] + b"?" + whole[61:], b"GIF89a", gap):
