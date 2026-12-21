@@ -8,6 +8,8 @@
     python3 prax.py status PROJECT
     python3 prax.py lint  PROJECT
     uv run --with pillow prax.py check PROJECT [ID ...]
+    uv run --with pillow prax.py key   PROJECT [ID ...]   # cut the key colour out again, from the kept originals: free
+                                       # (after changing a kind's "key"); run does it itself for a model that draws no transparency
     uv run --with pillow prax.py sheet PROJECT OUT.png ITEM [ITEM ...] [--h 300] [--bg '#808080']
     uv run --with pillow prax.py scene PROJECT OUT.png [--size 1280x720] [--fill ITEM [--tile 0|1]] [--put ITEM:x:y:h ...]
                                        [--say "NAME|LINE"] [--pixel 1]   # an id: its baked picture; out/ID.png: the drawing
@@ -105,6 +107,17 @@ def out_png(proj, aid):
     return os.path.join(proj, "out", aid + ".png")
 
 
+def files_of(proj, folder, name):
+    """A picture, its json and, when its key colour was cut out, the picture as it came: they move together. raw/ is a
+    folder of its own, since "crow.raw" is an id too."""
+    at = os.path.join(proj, folder)
+    return [os.path.join(at, name + ".png"), os.path.join(at, name + ".json"), os.path.join(at, "raw", name + ".png")]
+
+
+def raw_png(proj, aid):
+    return files_of(proj, "out", aid)[2]
+
+
 def resolve(proj, assets, item):
     """An asset id -> its picture; anything else is a path inside the project."""
     return out_png(proj, item) if item in assets else os.path.join(proj, item)
@@ -189,6 +202,11 @@ def lint(proj, blocks, assets, specs=None):
                 warn.append(f"{aid}: ref '{r['from']}' checks 'same' but keeps nothing")
     fmt = r"\b(portrait|landscape|square) (format|canvas|picture|orientation)\b|\b\d+:\d+\b|taller than|wider than"
     for kind in sorted({a.get("kind", "") for a in assets.values()}):
+        spec = (specs or {}).get("kind: " + kind, {})
+        if "key" in spec and not good_key(spec["key"]):
+            err.append(f"kind {kind}: \"key\" is {spec['key']!r}, not six hex digits like \"00ff00\"")
+        elif "key" in spec and not spec.get("alpha"):
+            warn.append(f"kind {kind}: \"key\" does nothing without \"alpha\": true")
         if "ar" in (specs or {}).get("kind: " + kind, {}) and not re.search(fmt, blocks.get("kind: " + kind, ""), re.I):
             warn.append(f"kind {kind}: spec has an aspect ratio but the text never states the format (the model only reads the text)")
         for name in dict.fromkeys(re.findall(SLOT, blocks.get("kind: " + kind, ""))):
@@ -361,11 +379,256 @@ def http(url, auth=None, body=None, out=None, form=None, pictures=(), timeout=30
     return int(code), text
 
 
+# ---------- a key colour, for models that cannot draw a transparent background ----------
+
+KEY = "ff00ff"
+
+
+def good_key(key):
+    return isinstance(key, str) and bool(re.fullmatch(r"[0-9a-fA-F]{6}", key))
+
+
+def rgb_of(key):
+    return tuple(int(key[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def colour(key):
+    """ff00ff -> magenta (#ff00ff): models follow the name better than the digits. Only the digits where no name fits."""
+    names = ("black", "blue", "green", "cyan", "red", "magenta", "yellow", "white")
+    if any(64 <= v <= 191 for v in rgb_of(key)):
+        return "#" + key.lower()
+    return f"{names[sum((v > 127) << (2 - i) for i, v in enumerate(rgb_of(key)))]} (#{key.lower()})"
+
+
+CLEAR = r"(?<!-)(?<!semi )(?<!half )(?<!partly )(?<!partially )(?:(?:fully|completely|entirely|totally|truly|true|real|genuine|genuinely|pure)\s+)*transparent"
+
+
+def on_key(text, key):
+    """A prompt that asks for the key colour behind the subject. A kind says "on a transparent background" in its own
+    words: those must go, or the model reads two wishes and draws either. A transparent bottle stays one."""
+    flat = "flat solid " + colour(key)
+    say = lambda m: flat[0].upper() + flat[1:] if m.group(0)[0].isupper() else flat
+    text = re.sub(r"(?i),?(?:\s+with)?(?:\s+an?)?(?:\s+(?:real|true|genuine|proper))?\s+alpha\s+channel\b", "", text)
+    text = re.sub(rf"(?i)\b{CLEAR}(?=\s+(?:empty\s+|sprite\s+|png\s+)?(?:(?:backgrounds?|backdrops?|canvas|surroundings?|margins?|png)\b"
+                  r"|(?:space|sky)\s+(?:in|inside|under|over|to|left|for)\b"
+                  r"|(?:space|sky|area)(?:\s+(?:all|around|round|above|behind|below|beside|between|outside|on|at)\b|\s*(?:[.,;:)]|$))))", say, text)
+    text = re.sub(rf"(?i)(\b(?:background|picture|canvas|everything\s+else|the\s+rest)(?:\s+is|\s+stays|\s+must\s+be|:)?\s+){CLEAR}\b", lambda m: m.group(1) + flat, text)
+    text = re.sub(r"(?i)\b(?:no|without(?:\s+an?y?)?)\s+background(?=\s*(?:[.,;:)]|$))", lambda m: say(m) + " background", text)
+    text = re.sub(r"(?i)\b(on|over|with)\s+(?:full\s+|real\s+)?transparency\b", lambda m: f"{m.group(1)} {flat}", text)
+    name = colour(key).split()[0]
+    return (f"{text} The background: one flat, even, solid {colour(key)}, the same everywhere behind and around the subject and in every gap "
+            f"one can see through, like a chroma key screen. No shadow, gradient, glow, texture or floor on it, and no {name} in the subject. "
+            f"The background is not part of the drawing: it keeps this pure, full colour whatever the style and its palette say.")
+
+
+def flattened(data, key):
+    """A reference's bytes with the key colour where it is transparent, or as they are when nothing is. The model would
+    otherwise see whatever colour hides under alpha 0."""
+    import io
+    from PIL import Image
+    im = Image.open(io.BytesIO(data))
+    if "A" not in im.getbands() and "transparency" not in im.info:
+        return data
+    im = im.convert("RGBA")
+    if im.getchannel("A").getextrema()[0] == 255:
+        return data
+    out, buf = Image.new("RGB", im.size, rgb_of(key)), io.BytesIO()
+    out.paste(im, mask=im.getchannel("A"))
+    out.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def border_colour(rgb, key):
+    """The background as the model really drew it, by the picture's border: (colour, how far nine tenths of it stray from
+    that, ""), or (None, 0, why it is not a flat key colour). The subject may cover part of the border."""
+    w, h = rgb.size
+    t = max(1, min(w, h) // 100)
+    strips = [rgb.crop(box) for box in ((0, 0, w, t), (0, h - t, w, h), (0, t, t, h - t), (w - t, t, w, h - t))]
+    px = [p for s in strips for p in zip(*(c.tobytes() for c in s.split()))]
+    apart = lambda p, q: max(abs(a - b) for a, b in zip(p, q))
+    hue = lambda p: [c - sum(p) / 3 for c in p]
+    size = lambda h: math.sqrt(sum(c * c for c in h))
+    want = hue(rgb_of(key))
+
+    def shade(p):
+        """Klein's "magenta" beside a muted palette was cc3e6f: strong, and of the key's hue within 45 degrees. White,
+        grey, a pale pink or a red is not that."""
+        h = hue(p)
+        return size(want) > 60 < size(h) and sum(a * b for a, b in zip(h, want)) > 0.7 * size(h) * size(want)
+    why = f"the background is not {colour(key)}"
+    for meant in (lambda p: apart(p, rgb_of(key)) <= 120, shade):  # near it first: a wine red coat at the border is a shade of it too
+        known = {p: meant(p) for p in set(px)}
+        like = [p for p in px if known[p]]
+        if len(like) >= 0.4 * len(px):
+            found = tuple(sorted(c)[len(c) // 2] for c in zip(*like))
+            most = lambda off: sorted(off)[len(off) * 9 // 10]
+            off = [(p, apart(p, found)) for p in px]
+            stray = max(most([d for p, d in off if known[p]]), most([d for p, d in off if known[p] or d <= 28]))  # close to it counts, also past the 120
+            if stray <= 28:
+                return found, stray, ""
+            why = f"the {colour(key)} background is not even"
+    return None, 0, why
+
+
+def cut_out(src, keys, dst):
+    """Make the key colour behind the subject transparent: (the background found, ""), written to dst, or (None, why
+    not). keys: tried in turn. What is as the border is goes, wherever it is, so also a gap between arm and body. From
+    there the cut works inwards, pixel by pixel, for as long as they are part background: each is taken as a mix of
+    background and of the subject's colour next to it, which gives its alpha and its own colour. So a pink scarf stays:
+    it is nowhere near the background's colour, and where it meets the background its own colour is the scarf's."""
+    from PIL import Image, ImageChops, ImageFilter, ImageMath
+    im = Image.open(src)
+    if im.mode in ("RGBA", "LA") and im.getchannel("A").histogram()[0] >= 0.05 * im.width * im.height:
+        return None, "it came with transparency of its own"
+    rgb = im.convert("RGB")
+    for key in keys:
+        back, stray, why = border_colour(rgb, key)
+        if back:
+            break
+    else:
+        return None, why
+    same = max(stray + 8, 18)  # a small gap between arm and hair was 14 off Klein's even background; 24 bit into pink pixel art
+    d = ImageChops.difference(rgb, Image.new("RGB", rgb.size, back)).split()
+    far = ImageChops.lighter(ImageChops.lighter(d[0], d[1]), d[2])
+    gone = far.point(lambda v: 255 if v <= same else 0)
+    gone = ImageChops.darker(gone, gone.filter(ImageFilter.BoxBlur(1)).point(lambda v: 255 if v > 70 else 0))  # one or two alone are grain in the subject
+    w, h = rgb.size
+    t = max(8, min(w, h) // 50)
+    rim = Image.new("L", (w, h), 255)
+    rim.paste(0, (t, t, w - t, h - t))  # along the picture's edge more counts: Klein's corners were 26 off, and motion lines up by all that is left
+    gone = ImageChops.lighter(gone, ImageChops.darker(rim, far.point(lambda v: 255 if v <= 30 else 0)))
+    # and a faint speck, 3x3 at most with background all round it, is grain in the background: one pixel in a corner made
+    # the figure as big as the picture. A hair is no speck: it crosses the ring
+    rest, strong = Image.new("L", (rgb.width + 8, rgb.height + 8)), Image.new("L", (rgb.width + 8, rgb.height + 8))
+    rest.paste(ImageChops.invert(gone), (4, 4))
+    strong.paste(far.point(lambda v: 255 if v > 70 else 0), (4, 4))
+    ring = rest.filter(ImageFilter.Kernel((5, 5), [int(x in (0, 4) or y in (0, 4)) for y in range(5) for x in range(5)], 16))
+    alone = ImageChops.lighter(ring, strong.filter(ImageFilter.MaxFilter(3))).point(lambda v: 0 if v else 255).filter(ImageFilter.MaxFilter(3))
+    gone = ImageChops.lighter(gone, alone.crop((4, 4, rgb.width + 4, rgb.height + 4)))
+    # the subject's own colour around each pixel: a blur in which what is farthest from the background counts most
+    blur = ImageFilter.GaussianBlur(3)
+    weight = far.point(lambda v: round(255 * (v / 255) ** 4) if v > same else 0)
+    total = weight.filter(blur).convert("F")
+    own = [ImageMath.lambda_eval(lambda v: v["min"](v["c"] * 255 / (v["w"] + 0.01), 255), w=total,
+                                 c=ImageChops.multiply(c, weight).filter(blur).convert("F")) for c in rgb.split()]
+    # too faint to weigh in eight bits: the pixel's own colour then, unless it is a blotch in the background
+    sure = ImageChops.lighter(total.convert("L").point(lambda v: min(v * 32, 255)), far.point(lambda v: 0 if v > 50 else 255))
+    own = [ImageMath.lambda_eval(lambda v: v["c"] * v["s"] / 255 + v["o"] * (1 - v["s"] / 255), c=c, s=sure.convert("F"), o=o.convert("F")) for c, o in zip(own, rgb.split())]
+    have = dict(zip("rgbRGB", [c.convert("F") for c in rgb.split()] + own))
+    mean = sum(back) / 3
+    size = math.sqrt(sum((c - mean) ** 2 for c in back)) or 1
+    tint = [(c - mean) / size for c in back]  # the key's hue, as a direction
+    dot = lambda a, b: a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+    def share(v, apart=False):
+        """How much of a pixel is subject: where it lies between background and subject, or all of it when it lies off
+        that line (apart: only how much off). Off it towards the key's hue does not count: JPEG smears colour over an edge."""
+        here, there = [v[c] - b for c, b in zip("rgb", back)], [v[c] - b for c, b in zip("RGB", back)]
+        a = v["max"](v["min"](dot(here, there) / (dot(there, there) + 1), 1.0), 0.0)
+        off = [h - a * t for h, t in zip(here, there)]
+        more = v["max"](dot(off, tint), 0.0)
+        off = [o - more * t for o, t in zip(off, tint)]
+        off = v["max"](v["min"]((dot(off, off) ** 0.5 - 20) / 50, 1.0), 0.0)
+        return off if apart else v["convert"](v["max"](v["min"]((v["max"](a, off) - 0.04) / 0.9, 1.0), 0.0) * 255 + 0.5, "L")
+    alpha = ImageMath.lambda_eval(share, **have)
+    mixed, reach = alpha.point(lambda v: 255 if v < 150 else 0), gone
+    most = ImageChops.darker(mixed, far.point(lambda v: 255 if v <= 70 else 0))
+    # first up a narrow gap, through what is mostly background; then an edge, a few pixels wide: further in, what looks
+    # mixed is the subject's own colour; and at last the pixel after the last mixed one
+    for through in [most] * 24 + [mixed] * 8 + [None]:
+        near = reach
+        for at in ((1, 0), (-1, 0), (0, 1), (0, -1)):  # not cornerwise: that slips through a pixel-art outline
+            moved = Image.new("L", rgb.size)  # not ImageChops.offset: that comes in again on the other side
+            moved.paste(reach, at)
+            near = ImageChops.lighter(near, moved)
+        reach = ImageChops.lighter(gone, ImageChops.darker(through, near)) if through else near
+    alpha = Image.composite(alpha, Image.new("L", rgb.size, 255), reach)
+    alpha.paste(0, mask=gone)
+    have.update(a=alpha.convert("F"), o=ImageMath.lambda_eval(lambda v: share(v, True), **have))
+
+    def cleaned(i):
+        def channel(v):  # without the background's share, and then with no more of its hue than the subject around has
+            c = [v["max"](v["min"](b + (v[n] - b) * 255 / v["max"](v["a"], 16.0), 255.0), 0.0) for n, b in zip("rgb", back)]
+            more = dot([x - v[n] for x, n in zip(c, "RGB")], tint)
+            # far less of it, where some was taken out: that was too much, so take the colour around
+            less = v["max"](v["min"]((-more - 10) / 30, 1.0), 0.0) * v["min"]((255 - v["a"]) / 100, 1.0)
+            more = v["max"](more, 0.0) * (1 - v["o"] / 2)  # half where it may be the subject's
+            return v["convert"](v["max"](v["min"]((c[i] - more * tint[i]) * (1 - less) + v["RGB"[i]] * less, 255.0), 0.0) + 0.5, "L")
+        return channel
+    clean = Image.merge("RGB", [ImageMath.lambda_eval(cleaned(i), **have) for i in range(3)])
+    out = Image.composite(clean, rgb, reach.filter(ImageFilter.MaxFilter(3)))  # no wider: rust hair behind its outline turned olive on cc3e6f
+    out.putalpha(alpha)
+    out.save(dst, "PNG")
+    return "%02x%02x%02x" % back, ""
+
+
+def rekey(proj, ids):
+    """Cut pictures out again from the originals run kept, after a change of "key" or of this script: nothing is drawn or
+    paid for. When it was drawn stays, so copies of the picture stay current; its bake is then older than it."""
+    with locked(proj, "key", f"key: a run is drawing in {proj}. Nothing was changed; let it finish first"):
+        _, specs, assets, _ = load(proj)
+        if set(ids) - set(assets):
+            sys.exit(f"key: not in assets.json: {', '.join(sorted(set(ids) - set(assets)))}")
+        for aid in ids or assets:
+            png, side, raw = files_of(proj, "out", aid)
+            text = open(side).read() if os.path.exists(png) and os.path.exists(side) else "{}"
+            rec = json.loads(text)
+            if "keyed" not in rec:
+                if ids:
+                    print(f"{aid}\tnot drawn on a key colour: nothing to cut")
+                continue
+            key = specs.get("kind: " + assets[aid]["kind"], {}).get("key", KEY)
+            if not good_key(key):
+                sys.exit(f"key: kind {assets[aid]['kind']}: \"key\" is {key!r}, not six hex digits")
+            src = raw if os.path.exists(raw) else png  # one that was not cut is its own original
+            if file_sha1(src) != rec["keyed"]["raw"]:
+                print(f"{aid}\tleft as it is: its original is gone")
+                continue
+            with Scratch() as tmp:
+                cut = os.path.join(tmp, "cut.png")
+                try:
+                    found, why = cut_out(src, [key, rec["keyed"]["key"]], cut)
+                except (OSError, ValueError, SyntaxError) as e:
+                    found, why = None, f"{type(e).__name__}: {e}"
+                if why:
+                    print(f"{aid}\tleft as it is: {why}")
+                    continue
+                with locked(os.path.join(proj, "out"), "key"):  # against a verdict on the page
+                    if not os.path.exists(side) or open(side).read() != text:
+                        print(f"{aid}\tleft as it is: it changed while it was being cut")
+                        continue
+                    if file_sha1(cut) == file_sha1(png) and rec["keyed"].get("found") == found:  # else a key that was cut short: note it now
+                        print(f"{aid}\tthe same as before")
+                        continue
+                    rec["keyed"]["found"] = found
+                    rec["keyed"].pop("uncut", None)
+                    os.makedirs(os.path.dirname(raw), exist_ok=True)
+                    if src == png:
+                        shutil.copy(png, raw + ".part")
+                        os.replace(raw + ".part", raw)
+                    shutil.copy(cut, raw + ".part")  # whole or not at all
+                    os.replace(raw + ".part", png)
+                    with open(raw + ".part", "w") as f:
+                        json.dump(rec, f, ensure_ascii=False, indent=1)
+                    os.replace(raw + ".part", side)
+            print(f"{aid}\tcut out again; bake it again")
+
+
 # ---------- run ----------
 
-def record(proj, a, version, src, text, secs=0, usage=None, **extra):
-    """File a picture as out/<id>.png with the json that status, stale, bake and serve read."""
+def record(proj, a, version, src, text, secs=0, usage=None, raw=None, **extra):
+    """File a picture as out/<id>.png with the json that status, stale, bake and serve read. raw: the picture as it
+    came, when src was cut out of it."""
     os.makedirs(os.path.join(proj, "out"), exist_ok=True)
+    kept = raw_png(proj, a["id"])
+    if os.path.exists(kept):  # of a picture that was moved away by hand: it was paid for, and is not this one's
+        aside = files_of(proj, "_rejected", free_name(proj, a["id"] + ".left"))[2]
+        os.makedirs(os.path.dirname(aside), exist_ok=True)
+        os.replace(kept, aside)
+    if raw:
+        os.makedirs(os.path.dirname(kept), exist_ok=True)
+        shutil.copy(raw, kept + ".part")
+        os.replace(kept + ".part", kept)
     if os.path.realpath(src) != os.path.realpath(out_png(proj, a["id"])):  # take: it may be drawn there already
         shutil.copy(src, out_png(proj, a["id"]))
     with open(os.path.join(proj, "out", a["id"] + ".json"), "w") as f:  # closed here, or a full disk would go unnoticed
@@ -657,13 +920,20 @@ def connect(proj, assets, specs, backend, model, edit, todo):
     print(f"drawing {len(todo)} with {backend}, {how['model'] or 'the model the server runs'}")
     for kind, refs in sorted({(a["kind"], bool(a.get("refs"))) for a in todo}):
         end = aimed(how, refs)
-        send, lacks = api_fields(end, specs.get("kind: " + kind, {}))
+        send, lacks, chroma = api_fields(end, specs.get("kind: " + kind, {}))
         more = [f for f in (end["can"] or {}).get("needs", []) if f not in send]
         if more:
             sys.exit(f"run: {end['model']} also needs {', '.join(more)}, which run does not send for kind {kind}"
                      + (' (an "ar" in its spec may do)' if set(more) <= {"aspect_ratio", "image_size"} and not specs.get("kind: " + kind, {}).get("ar") else "") + "; choose another endpoint")
         for lack in lacks:
             print(f"warn: kind {kind}: {lack}")
+        if chroma:
+            if not has_pillow():
+                sys.exit(f"run: kind {kind}: {end['model'] or 'the model'} is asked for a {colour(chroma)} background, and cutting that out needs Pillow: {USE_PILLOW}")
+            from PIL import ImageMath
+            if not hasattr(ImageMath, "lambda_eval"):  # or every picture would be paid for and stay uncut
+                sys.exit(f"run: kind {kind}: cutting out the background needs a newer Pillow than this one: {USE_PILLOW}")
+            print(f"kind {kind}: {end['model'] or 'the model'} draws the background in {colour(chroma)}, and run cuts it out")
     return how
 
 
@@ -679,26 +949,27 @@ def pixels(want):
 
 
 def api_fields(how, spec):
-    """A kind's spec in the API's words: (the fields to send, what this model cannot do or does not say it can)."""
+    """A kind's spec in the API's words: (the fields to send, what this model cannot do or does not say it can, the key
+    colour to draw behind the subject and cut out, or None)."""
     can, send, lack = how["can"], {}, []
     want, clear = spec.get("ar"), spec.get("alpha")
     if can is None:  # the OpenAI images API: a size in pixels
         send["output_format"] = "png"
         if want:
             send["size"] = "x".join(map(str, pixels(want)))
-        if clear:
+        if clear and "key" not in spec:
             send["background"] = "transparent"
             lack.append("wants a transparent background, and the server does not say whether its model can draw one; "
-                        "run `check` on the pilot")
-        return send, lack
-    values = lambda field: (can.get(field) or {}).get("values", [])
+                        "run `check` on the pilot. If it cannot, give the kind's spec a \"key\" colour, which run then cuts out")
+        return send, lack, spec.get("key") if clear else None
+    key, values = None, lambda field: (can.get(field) or {}).get("values", [])
     fmt = next((f for f in ("png", "webp") if f in values("output_format")), None)
     if fmt:
         send["output_format"] = fmt
     if clear and "transparent" in values("background") and (fmt or not values("output_format")):
         send["background"] = "transparent"
     elif clear:
-        lack.append(f"wants a transparent background and {how['model']} cannot make one: `check` will fail these pictures")
+        key = spec.get("key", KEY)
     if want and can.get("image_size"):
         send["image_size"] = dict(zip(("width", "height"), pixels(want)))
     elif want:
@@ -709,7 +980,7 @@ def api_fields(how, spec):
         if not near or abs(ratio(near) - ratio(want)) > 0.05 * ratio(want):  # check's tolerance
             lack.append(f"wants {want}; {how['model']} " + (f"has {near} at the nearest" if near else "takes no aspect ratio")
                         + ", so `check` may fail these pictures")
-    return send, lack
+    return send, lack, key
 
 
 def draw_api(proj, blocks, specs, assets, version, a, how):
@@ -719,7 +990,8 @@ def draw_api(proj, blocks, specs, assets, version, a, how):
     import base64
     how, heads = aimed(how, a.get("refs")), {}
     t, text = time.time(), prompt(blocks, a, how["backend"])
-    send = {"prompt": text, **api_fields(how, specs.get("kind: " + a["kind"], {}))[0]}
+    fields, _, chroma = api_fields(how, specs.get("kind: " + a["kind"], {}))
+    send = {"prompt": on_key(text, chroma) if chroma else text, **fields}
     if how["model"] and how["backend"] != "fal":  # fal has it in the address
         send["model"] = how["model"]
     refs = []
@@ -729,6 +1001,11 @@ def draw_api(proj, blocks, specs, assets, version, a, how):
             return "STOP", 0, {}, f"its reference '{r['from']}' now points outside the project: {path}"
         with open(path, "rb") as f:
             refs.append(f.read())
+    if chroma:
+        try:
+            refs = [flattened(data, chroma) for data in refs]
+        except Exception as e:  # Pillow says a broken picture in many ways
+            return "STOP", 0, {}, f"a reference cannot be put on the key colour ({type(e).__name__}: {e})"
     staging = Scratch()  # before the request: with no room for it, nothing is paid
     links = [f"data:image/{picture_type(d) or 'png'};base64,{base64.b64encode(d).decode()}" for d in refs]
     if how["backend"] == "openrouter":
@@ -778,9 +1055,20 @@ def draw_api(proj, blocks, specs, assets, version, a, how):
                         f.write(data)
                 else:
                     converted(data, png)
+                extra, raw = {"cost": usage["cost"]} if usage.get("cost") is not None else {}, None
+                if chroma:
+                    extra["keyed"] = {"key": chroma, "sent": send["prompt"], "raw": file_sha1(png)}
+                    try:
+                        found, why = cut_out(png, [chroma], os.path.join(tmp, "cut.png"))
+                    except Exception as e:  # whatever it is, the picture is paid for: it is filed as it came
+                        found, why = None, f"{type(e).__name__}: {e}"
+                    extra["keyed"].update({"uncut": why} if why else {"found": found})
+                    if why:
+                        err = f"filed as it came, not cut out: {why}"
+                    else:
+                        png, raw = os.path.join(tmp, "cut.png"), png
                 filing = True
-                extra = {"cost": usage["cost"]} if usage.get("cost") is not None else {}
-                record(proj, a, version, png, text, round(time.time() - t), usage, backend=how["backend"], model=how["model"], **extra)
+                record(proj, a, version, png, text, round(time.time() - t), usage, raw, backend=how["backend"], model=how["model"], **extra)
             except Exception as e:  # it is drawn and paid for: keep what came, and do not draw it again unasked
                 usage["unfiled"] = 1  # run warns that it may be charged twice, also when the batch stops
                 state, err = "UNSURE", f"the picture came but cannot be filed ({type(e).__name__}: {e})"
@@ -789,7 +1077,11 @@ def draw_api(proj, blocks, specs, assets, version, a, how):
                 if filing or getattr(e, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
                     state = "STOP"  # the disk: the next picture could not be filed either
                 if filing:  # half a record must not look drawn
-                    discard(out_png(proj, a["id"]), out_png(proj, a["id"])[:-4] + ".json")
+                    done, kept = files_of(proj, "out", a["id"])[:2], raw_png(proj, a["id"])
+                    mine = False
+                    with contextlib.suppress(OSError):  # an earlier picture's, which record could not move away, stays
+                        mine = raw and os.path.exists(kept) and file_sha1(kept) == extra["keyed"]["raw"]
+                    discard(*done, kept + ".part", *([kept] if mine else []))
                 if data:
                     keep = f"_rejected/{a['id']}.unfiled-{time.strftime('%m%d-%H%M%S')}.{picture_type(data) or 'bin'}"
                     try:
@@ -867,17 +1159,25 @@ def api_error(how, code, got, ans):
     return "FAIL" if free and not late else "UNSURE", words
 
 
+def free_name(proj, stem):
+    """<stem>, <stem>2, <stem>3...: the first that nothing in _rejected/ has."""
+    name, n = stem, 2
+    while any(map(os.path.exists, files_of(proj, "_rejected", name))):
+        name, n = f"{stem}{n}", n + 1
+    return name
+
+
 def put_aside(proj, aid, slug):
-    """out/<id>.png and .json -> _rejected/<id>.<slug>.png and .json, or <slug>2, <slug>3...: never over an earlier one.
-    Returns where, without the ending. Both files move or neither does."""
+    """out/<id>.png and .json (and out/raw/<id>.png) -> _rejected/<id>.<slug>.png and .json, or <slug>2, <slug>3...:
+    never over an earlier one. Returns where, without the ending. All of them move or none does."""
     os.makedirs(os.path.join(proj, "_rejected"), exist_ok=True)
-    dst, n = os.path.join(proj, "_rejected", f"{aid}.{slug}"), 2
-    while os.path.exists(dst + ".png") or os.path.exists(dst + ".json"):
-        dst, n = os.path.join(proj, "_rejected", f"{aid}.{slug}{n}"), n + 1
+    name = free_name(proj, f"{aid}.{slug}")
+    dst = os.path.join(proj, "_rejected", name)
     try:
-        for ext in (".png", ".json"):
-            if os.path.exists(os.path.join(proj, "out", aid + ext)):
-                os.replace(os.path.join(proj, "out", aid + ext), dst + ext)
+        for old, new in zip(files_of(proj, "out", aid), files_of(proj, "_rejected", name)):
+            if os.path.exists(old):
+                os.makedirs(os.path.dirname(new), exist_ok=True)
+                os.replace(old, new)
     except OSError:
         put_back(proj, aid, dst)
         raise
@@ -886,9 +1186,9 @@ def put_aside(proj, aid, slug):
 
 def put_back(proj, aid, dst):
     """Undo put_aside."""
-    for ext in (".png", ".json"):
-        if os.path.exists(dst + ext):
-            os.replace(dst + ext, os.path.join(proj, "out", aid + ext))
+    for old, new in zip(files_of(proj, "out", aid), files_of(proj, "_rejected", os.path.basename(dst))):
+        if os.path.exists(new):
+            os.replace(new, old)
 
 
 def chosen(cmd, args, known):
@@ -1201,7 +1501,10 @@ def check(proj, ids):
         alpha = im.getchannel("A") if im.mode in ("RGBA", "LA") else None
         if spec.get("alpha"):
             if alpha is None or alpha.histogram()[0] < 0.05 * im.width * im.height:
-                warn.append("no transparent background")
+                why = None
+                with contextlib.suppress(OSError, ValueError):  # no json, or a broken one: status is where that shows
+                    why = json.load(open(files_of(proj, "out", aid)[1])).get("keyed", {}).get("uncut")
+                warn.append("no transparent background" + (f" (not cut out: {why})" if why else ""))
             else:
                 box = alpha.point(lambda v: 255 if v > 128 else 0).getbbox() or (0, 0, 0, 0)
                 hit = [e for e, v, lim in (("left", box[0], 2), ("top", box[1], 2), ("right", im.width - box[2], 2),
@@ -2184,7 +2487,7 @@ def library(proj):
             "baked": None if old_bake[aid] else f"baked/{aid}.png",
             "unbaked": old_bake[aid] if os.path.exists(baked_png(proj, aid)) else "",
             "state": "blocked" if aid in blocked and not drawn else "stale" if aid in old else "ok" if drawn else "todo",
-            "why": old.get(aid, ""), "prompt": rec.get("prompt", prompt(blocks, a, specs.get("style", {}).get("backend", "codex"))), "drawn": rec.get("drawn"),
+            "why": old.get(aid, ""), "prompt": rec.get("keyed", {}).get("sent") or rec.get("prompt", prompt(blocks, a, specs.get("style", {}).get("backend", "codex"))), "drawn": rec.get("drawn"),
             "seconds": rec.get("seconds"), "rejected": [f"_rejected/{f}" for f in rej if f.startswith(aid + ".")
                                                         and f.endswith(".png") and f[len(aid) + 1:].count(".") == 1],
             "review": [r for r in review if len(r) > 2 and r[1] == aid]})
@@ -2215,6 +2518,14 @@ def verdict(proj, aid, what, reason=""):
     blocks, _, assets, _ = load(proj)
     assert aid in assets and what in ("keep", "reject", "accept"), (aid, what)
     reason = reason.replace("\t", " ").replace("\n", " ").strip()
+    with locked(os.path.join(proj, "out"), "serve"):  # key may be filing this very picture
+        judge(proj, blocks, assets, aid, what, reason)
+    with open(os.path.join(proj, "review.tsv"), "a") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{aid}\t{what}\t{reason}\n")
+
+
+def judge(proj, blocks, assets, aid, what, reason):
+    """What a verdict does to the picture's files."""
     if what == "reject":
         put_aside(proj, aid, re.sub(r"[^\w-]+", "-", reason)[:40].strip("-") or "no")
     elif what == "accept":
@@ -2227,8 +2538,6 @@ def verdict(proj, aid, what, reason=""):
         rec["accepted"]["from"] = {r["from"]: dep_state(proj, blocks, assets, r["from"], memo) for r in a.get("refs", [])
                                    if r.get("keep") and r["from"] in assets}
         json.dump(rec, open(side, "w"), ensure_ascii=False, indent=1)
-    with open(os.path.join(proj, "review.tsv"), "a") as f:
-        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{aid}\t{what}\t{reason}\n")
 
 
 def ours(method, headers):
@@ -2423,7 +2732,7 @@ def drop(proj, names):
     same = lambda p, q: os.path.realpath(p) == os.path.realpath(q) or \
         os.path.exists(p) and os.path.exists(q) and os.path.samefile(p, q)  # macOS: out/Crow.png is out/crow.png
     used = [f"{aid} uses {f}" for aid, a in assets.items() if aid not in gone for f in [aid] + [r.get("from") for r in a.get("refs", [])]
-            if f and any(same(resolve(proj, assets, f), out_png(proj, g)) for g in gone)]
+            if f and any(same(resolve(proj, assets, f), p) for g in gone for p in files_of(proj, "out", g)[::2])]
     if used:
         sys.exit(f"explore: nothing dropped, other entries use these pictures: {'; '.join(used)}. Change those first")
     path = os.path.realpath(os.path.join(proj, "assets.json"))
@@ -2601,6 +2910,7 @@ TAKES = {
     "status": ("", {}),
     "lint": ("", {}),
     "check": ("[ID...]", {}),
+    "key": ("[ID...]", {}),
     "sheet": ("OUT.png ITEM...", {"h": count, "bg": str}),
     "scene": ("OUT.png", {"size": str, "fill": str, "tile": switch, "put": many, "say": text, "pixel": count}),
     "bake": ("", {"only": str, "force": switch}),
@@ -2678,6 +2988,8 @@ if __name__ == "__main__":
         sys.exit(1 if e else 0)
     elif cmd == "check":
         check(proj, pos[1:])
+    elif cmd == "key":
+        rekey(proj, pos[1:])
     elif cmd == "sheet":
         sheet(proj, pos[1], pos[2:], opts.get("h", 300), opts.get("bg", "#808080"))
     elif cmd == "scene":
@@ -2697,7 +3009,8 @@ if __name__ == "__main__":
         lift(proj, pos[1], opts.get("model", "fal-ai/trellis-2"), opts.get("resolution", 1024), opts.get("faces", 50000), opts.get("seed", 1),
              opts.get("resume"), opts.get("timeout", 600), opts.get("force", False))
     elif cmd == "take":
-        take(proj, *pos[1:])
+        with locked(os.path.join(proj, "out"), "take"):  # key may be filing this very picture
+            take(proj, *pos[1:])
     elif cmd == "describe":
         describe(proj, pos[1:], opts.get("ask") or sys.exit("describe: --ask \"what to write\" is missing"), opts.get("effort", "medium"))
     elif cmd == "ref":
@@ -2708,7 +3021,8 @@ if __name__ == "__main__":
         if "drop" in opts:
             if "subject" in opts or "kind" in opts:
                 sys.exit("explore: --drop goes alone; add subjects in a second call")
-            drop(proj, opts["drop"].split(","))
+            with locked(os.path.join(proj, "out"), "explore"):  # as take
+                drop(proj, opts["drop"].split(","))
         else:
             explore(proj, opts.get("subject", ()), opts.get("kind"))
     elif cmd == "matrix":

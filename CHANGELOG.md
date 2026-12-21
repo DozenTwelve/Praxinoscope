@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Kinds with `"alpha": true` work with models that cannot draw a transparent background (Flux Klein on fal, 56 of the 69 image models on OpenRouter); before, `check` failed each of their pictures. `run` asks such a model for one flat colour behind the subject, magenta or the `"key"` in the kind's `spec`, and cuts it out when it files the picture: soft edges, no rim of the key's colour, gaps between arm and body open. References that are cut out already are laid on the same colour before they are sent. A picture without a flat key colour is filed as it came, and `check` says why. The picture as it came stays in `out/raw/`, and the new command `key` cuts again from it without paying. Codex, and models that can draw transparency, are asked as before. Tested live on 2026-12-21 with Flux Klein 4B on fal: 4 pictures, $0.025. Its magenta was cb3e70 and a94c77 beside a muted palette, so the cut goes by the hue the model drew and not by the exact colour.
+
 ## [0.2.1] - 2026-12-21
 
 Found by two Codex reviews of the whole of 0.2.0, one of the code and one of the skill's texts, each checked against the code first.

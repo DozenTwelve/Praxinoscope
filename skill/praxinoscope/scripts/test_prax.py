@@ -458,6 +458,11 @@ def test_explore_drops_a_subject_and_keeps_its_pictures():
     for ref in ("pix.coin", "out/pix.coin.png", "./out/../out/pix.coin.png"):  # by id or by path, it is the same picture
         json.dump(entries + [{"id": "icon", "kind": "probe", "subject": "x", "refs": [{"from": ref}]}], open(path, "w"))
         refused(["coin"], "icon uses " + ref)
+    os.makedirs(os.path.join(d, "out", "raw"))  # the original of one that was cut out would move away too
+    shutil.copy(prax.out_png(d, "pix.coin"), prax.raw_png(d, "pix.coin"))
+    json.dump(entries + [{"id": "icon", "kind": "probe", "subject": "x", "refs": [{"from": "out/raw/pix.coin.png"}]}], open(path, "w"))
+    refused(["coin"], "icon uses out/raw/pix.coin.png")
+    shutil.rmtree(os.path.join(d, "out", "raw"))
     os.link(prax.out_png(d, "pix.coin"), os.path.join(d, "twin.png"))  # one file under two names, as Crow.png and crow.png on macOS
     json.dump(entries + [{"id": "icon", "kind": "probe", "subject": "x", "refs": [{"from": "twin.png"}]}], open(path, "w"))
     refused(["coin"], "icon uses twin.png")
@@ -1647,7 +1652,9 @@ def test_run_stops_before_the_first_paid_call():
             assert "EXIT" in said and want in said, (opts, said)
         prax.has_pillow = lambda: False
         assert "converting needs Pillow: uv run" in run(d, backend="openrouter", model="g/any")
-        assert "EXIT" not in run(d, backend="openrouter", model="g/plain", only="a")  # a PNG for sure: plain python3 is enough
+        plain = sprites(assets=BASE_AND_COPY[:1])
+        open(os.path.join(plain, "style.md"), "w").write((SPRITES % "").replace(', "alpha": true', ""))
+        assert "EXIT" not in run(plain, backend="openrouter", model="g/plain")  # a PNG for sure: plain python3 is enough
         assert len(srv.calls) == 1
         d = sprites()
         open(os.path.join(d, "ref.jpg"), "w").write("<html>")
@@ -1774,9 +1781,452 @@ def test_run_warns_of_what_the_model_cannot_do():
         srv.answer = picture()
         d = sprites(assets=BASE_AND_COPY[:1])
         said = run(d, backend="openrouter", model="g/plain")
-        assert "kind s: wants a transparent background and g/plain cannot make one" in said and "has 1:1 at the nearest" in said, said
+        assert "kind s: g/plain draws the background in magenta (#ff00ff), and run cuts it out" in said and "has 1:1 at the nearest" in said, said
         assert "background" not in srv.calls[0]["json"] and srv.calls[0]["json"]["aspect_ratio"] == "1:1"
     with_images(f)
+
+
+def cutout_truth():
+    """A small figure with what a cut finds hard: a gap between arm and body, thin lines, a pink scarf and purple hair at
+    the edge, antialiased all over."""
+    big = Image.new("RGBA", (960, 1440))
+    d = ImageDraw.Draw(big)
+    d.ellipse((330, 120, 630, 420), fill=(128, 60, 190, 255))  # hair
+    d.rectangle((360, 420, 600, 1300), fill=(60, 90, 70, 255), outline=(15, 15, 20, 255), width=24)
+    d.arc((560, 480, 860, 900), 250, 110, fill=(200, 150, 110, 255), width=60)  # the arm: a gap inside it
+    d.polygon([(360, 430), (140, 560), (180, 640), (360, 520)], fill=(255, 105, 180, 255))  # scarf
+    for i in range(6):
+        d.line((400 + 40 * i, 140, 360 + 60 * i, 24), fill=(30, 20, 20, 255), width=10)
+    return big.resize((240, 360), Image.BOX)
+
+
+def on_colour(im, colour, noise=0, jpeg=0):
+    """A sprite on a colour, as a model would send it; its bytes."""
+    import io
+    out = Image.new("RGB", im.size, colour)
+    out.paste(im, mask=im.getchannel("A"))
+    if noise:
+        grain = Image.merge("RGB", [Image.effect_noise(im.size, noise) for _ in range(3)])
+        out = ImageChops.add(out, grain, 1, -128)
+    b = io.BytesIO()
+    out.save(b, "JPEG", quality=jpeg) if jpeg else out.save(b, "PNG")
+    return b.getvalue()
+
+
+def test_the_cut_finds_the_background_and_keeps_the_subject():
+    from PIL import ImageFilter, ImageStat
+    truth, tmp = cutout_truth(), tempfile.mkdtemp()
+    src, dst, ta = os.path.join(tmp, "src"), os.path.join(tmp, "cut.png"), truth.getchannel("A")
+    inside = ta.point(lambda v: 255 if v == 255 else 0).filter(ImageFilter.MinFilter(3))
+    outside = ta.point(lambda v: 255 if v == 0 else 0).filter(ImageFilter.MinFilter(3))
+    for key, colour in (("ff00ff", (255, 0, 255)), ("ff00ff", (238, 18, 226)), ("00ff00", (14, 240, 30))):
+        for noise, jpeg in ((0, 0), (4, 0), (4, 85)):
+            open(src, "wb").write(on_colour(truth, colour, noise, jpeg))
+            found, why = prax.cut_out(src, [key], dst)
+            assert not why and max(abs(a - b) for a, b in zip(prax.rgb_of(found), colour)) <= 3, (found, why)
+            cut = Image.open(dst)
+            a = cut.getchannel("A")
+            assert cut.mode == "RGBA" and a.getpixel((190, 172)) == 0, "the gap between arm and body"
+            assert a.getpixel((60, 135)) == 255 and a.getpixel((120, 60)) == 255, "the pink scarf and the purple hair"
+            lost, left = ImageChops.multiply(inside, a.point(lambda v: 255 * (v < 200))), ImageChops.multiply(outside, a.point(lambda v: 255 * (v > 55)))
+            assert lost.histogram()[255] < 0.003 * inside.histogram()[255] and left.histogram()[255] < 0.001 * outside.histogram()[255], (colour, noise, jpeg, lost.histogram()[255], left.histogram()[255])
+            assert any(a.histogram()[40:215]), "soft edges"
+            for back in ((0, 0, 0), (255, 255, 255)):  # what a player sees: no rim of the key's colour
+                seen, want = (Image.composite(im.convert("RGB"), Image.new("RGB", im.size, back), im.getchannel("A")) for im in (cut, truth))
+                off = ImageStat.Stat(ImageChops.difference(seen, want)).mean
+                assert max(off) < (4 if jpeg else 3), (colour, noise, jpeg, back, off)
+
+
+def test_the_cut_opens_a_gap_one_pixel_wide():
+    # review: what hid single noisy pixels in a subject also closed every enclosed gap under three pixels
+    tmp = tempfile.mkdtemp()
+    src, dst = os.path.join(tmp, "src"), os.path.join(tmp, "cut.png")
+    im = Image.new("RGB", (120, 120), (255, 0, 255))
+    d = ImageDraw.Draw(im)
+    d.rectangle((20, 20, 99, 99), fill=(10, 10, 10))
+    d.rectangle((40, 30, 40, 89), fill=(255, 0, 255))
+    d.rectangle((60, 30, 61, 89), fill=(255, 0, 255))
+    im.putpixel((80, 60), (255, 0, 255))  # grain
+    im.save(src, "PNG")
+    assert prax.cut_out(src, ["ff00ff"], dst) == ("ff00ff", "")
+    a = Image.open(dst).getchannel("A")
+    assert a.getpixel((40, 60)) == a.getpixel((60, 60)) == a.getpixel((61, 60)) == 0 and a.getpixel((80, 60)) == a.getpixel((50, 60)) == 255
+
+
+def test_the_cut_takes_the_shade_the_model_drew():
+    # live test, 2026-12-21: beside a muted palette Klein's flat magenta was cc3e6f, and rust hair on it came out with olive edges
+    tmp = tempfile.mkdtemp()
+    src, dst = os.path.join(tmp, "src"), os.path.join(tmp, "cut.png")
+    im = Image.new("RGBA", (200, 200))
+    ImageDraw.Draw(im).ellipse((40, 40, 160, 160), fill=(176, 92, 48, 255), outline=(12, 8, 8, 255), width=3)
+    for key, colour in (("ff00ff", (204, 62, 111)), ("00ff00", (60, 170, 80))):
+        open(src, "wb").write(on_colour(im, colour))
+        assert prax.cut_out(src, [key], dst) == ("%02x%02x%02x" % colour, "")
+        cut = Image.open(dst)
+        assert cut.getpixel((5, 5))[3] == 0
+        for x in range(43, 60):  # right behind the outline
+            assert max(abs(a - b) for a, b in zip(cut.getpixel((x, 100)), (176, 92, 48, 255))) <= 6, (key, x, cut.getpixel((x, 100)))
+    coat = Image.new("RGB", (200, 200), (255, 0, 255))  # review: a coat of a shade of magenta that reaches the border made it "not even"
+    ImageDraw.Draw(coat).rectangle((40, 100, 159, 199), fill=(120, 0, 40))
+    coat.save(src, "PNG")
+    assert prax.cut_out(src, ["ff00ff"], dst) == ("ff00ff", "") and Image.open(dst).getpixel((100, 199)) == (120, 0, 40, 255)
+    open(src, "wb").write(on_colour(im, (203, 62, 112)))
+    speck = Image.open(src).convert("RGB")  # live test: the corner Klein drew, which stayed as a speck
+    speck.putpixel((199, 0), (211, 112, 146))
+    speck.putpixel((198, 0), (215, 83, 130))
+    speck.save(src, "PNG")
+    assert prax.cut_out(src, ["ff00ff"], dst)[1] == "" and Image.open(dst).getchannel("A").getbbox() == im.getchannel("A").getbbox()
+    hair = Image.new("RGB", (200, 200), (204, 62, 111))  # review: rust on that shade is faint, but thin hair of it is no speck
+    ImageDraw.Draw(hair).rectangle((20, 80, 79, 139), fill=(10, 10, 10))
+    ImageDraw.Draw(hair).rectangle((80, 100, 159, 103), fill=(176, 92, 48))
+    ImageDraw.Draw(hair).line((80, 120, 159, 120), fill=(176, 92, 48))
+    ImageDraw.Draw(hair).rectangle((149, 49, 151, 51), fill=(176, 92, 48))  # nor is a spark with a dark heart
+    hair.putpixel((150, 50), (10, 10, 10))
+    hair.save(src, "PNG")
+    assert prax.cut_out(src, ["ff00ff"], dst)[1] == ""
+    assert all(Image.open(dst).getpixel((x, y))[3] > 128 for x in (149, 150, 151) for y in (49, 50, 51))  # what bake counts
+    assert all(Image.open(dst).getpixel((x, y))[3] > 100 for x in range(82, 158) for y in (101, 102, 120))  # a speck went to 0
+    tip = Image.new("RGB", (200, 200), (203, 62, 112))  # live test: a lock that fades into the background between its outlines came out green
+    ImageDraw.Draw(tip).rectangle((60, 20, 139, 100), fill=(176, 101, 58))
+    ImageDraw.Draw(tip).rectangle((96, 100, 104, 180), fill=(10, 4, 2))
+    ImageDraw.Draw(tip).rectangle((98, 100, 102, 180), fill=(168, 72, 85))
+    tip.save(src, "PNG")
+    assert prax.cut_out(src, ["ff00ff"], dst)[1] == ""
+    green = [p for p in Image.open(dst).getdata() if p[3] > 16 and p[1] > max(p[0], p[2]) + 20]
+    assert not green, green[:3]
+    gap = Image.new("RGB", (200, 200), (237, 59, 207))  # live test: a small gap that is not quite the shade of the rest, and a darker corner
+    ImageDraw.Draw(gap).rectangle((60, 60, 139, 139), fill=(200, 40, 30), outline=(0, 0, 0))
+    ImageDraw.Draw(gap).rectangle((90, 90, 100, 100), fill=(223, 69, 205), outline=(0, 0, 0))
+    ImageDraw.Draw(gap).rectangle((0, 193, 6, 199), fill=(215, 45, 181))
+    gap.save(src, "PNG")
+    assert prax.cut_out(src, ["ff00ff"], dst)[1] == ""
+    cut = Image.open(dst)
+    assert cut.getpixel((95, 95))[3] == 0 and cut.getchannel("A").getbbox() == (60, 60, 140, 140)
+    assert cut.getpixel((60, 100)) == (0, 0, 0, 255) == cut.getpixel((100, 139)), "review: a thin black outline took on the red behind it"
+    ImageDraw.Draw(gap).rectangle((0, 150, 30, 199), fill=(215, 45, 181))  # review: a wide blotch came out opaque
+    gap.save(src, "PNG")
+    assert prax.cut_out(src, ["ff00ff"], dst)[1] == "" and Image.open(dst).getchannel("A").point(lambda v: 255 if v > 128 else 0).getbbox() == (60, 60, 140, 140)
+    glass = Image.new("RGB", (200, 200), (245, 8, 245))  # a sprite of the ground truth: its pink is 20 off the background
+    ImageDraw.Draw(glass).rectangle((60, 60, 139, 139), fill=(247, 28, 233), outline=(30, 0, 40), width=4)
+    glass.save(src, "PNG")
+    assert prax.cut_out(src, ["ff00ff"], dst)[1] == "" and Image.open(dst).getpixel((100, 100)) == (247, 28, 233, 255)
+    soft = Image.new("RGB", (200, 200), (169, 76, 119))  # review: a soft green on Klein's muted magenta went half transparent all over
+    ImageDraw.Draw(soft).rectangle((60, 60, 75, 139), fill=(96, 128, 96))
+    soft.save(src, "PNG")
+    assert prax.cut_out(src, ["ff00ff"], dst)[1] == "" and Image.open(dst).getpixel((67, 100)) == (96, 128, 96, 255)
+    assert min(Image.open(dst).getchannel("A").crop((60, 60, 76, 140)).getdata()) > 200
+    two = Image.new("RGB", (200, 200), (204, 62, 136))  # review: one background, half of it past the distance that counts as magenta
+    two.paste((204, 62, 126), (0, 100, 200, 200))
+    ImageDraw.Draw(two).rectangle((60, 60, 139, 139), fill=(10, 10, 10))
+    two.save(src, "PNG")
+    assert prax.cut_out(src, ["ff00ff"], dst)[1] == "" and Image.open(dst).getchannel("A").histogram()[0] == 200 * 200 - 80 * 80
+    three = Image.new("RGB", (400, 400), (204, 62, 136))  # and a stripe that those past it must not outvote
+    three.paste((204, 62, 134), (0, 200, 400, 400))
+    three.paste((204, 62, 160), (0, 168, 400, 232))
+    ImageDraw.Draw(three).rectangle((120, 120, 279, 279), fill=(10, 10, 10))
+    three.save(src, "PNG")
+    assert prax.cut_out(src, ["ff00ff"], dst)[1] == "" and Image.open(dst).getchannel("A").histogram()[0] == 400 * 400 - 160 * 160
+    band = Image.new("RGB", (400, 400), (204, 62, 136))  # nor may those of the key's own
+    band.paste((204, 62, 112), (0, 164, 400, 236))
+    ImageDraw.Draw(band).rectangle((170, 100, 229, 399), fill=(150, 90, 205))
+    band.save(src, "PNG")
+    assert prax.cut_out(src, ["ff00ff"], dst)[1] == "" and Image.open(dst).getpixel((50, 200))[3] == 0
+    half = Image.new("RGB", (200, 200), (255, 0, 135))  # two colours with the key right between them: no pixel is near their middle
+    half.paste((135, 0, 255), (0, 100, 200, 200))
+    half.save(src, "PNG")
+    assert "is not even" in prax.cut_out(src, ["ff00ff"], dst)[1]
+    for key, colour in (("ff00ff", (210, 40, 40)), ("ff00ff", (240, 200, 220)), ("ff00ff", (128, 128, 128)), ("00ff00", (200, 200, 40)), ("808080", (255, 0, 0))):
+        open(src, "wb").write(on_colour(im, colour))
+        assert "the background is not" in prax.cut_out(src, [key], dst)[1], (key, colour)
+
+
+def test_the_cut_leaves_what_is_no_flat_key_colour():
+    truth, tmp = cutout_truth(), tempfile.mkdtemp()
+    src, dst = os.path.join(tmp, "src"), os.path.join(tmp, "cut.png")
+    slope = Image.linear_gradient("L").resize(truth.size)
+    scene = Image.merge("RGB", (slope, Image.new("L", truth.size, 0), slope))
+    for picture_, want in ((on_colour(truth, (250, 250, 250)), "is not magenta (#ff00ff)"), (on_colour(truth, (120, 160, 90), 20), "is not magenta"),
+                           (png_of(scene), "not even"), (png_of(truth), "transparency of its own")):
+        open(src, "wb").write(picture_)
+        found, why = prax.cut_out(src, ["ff00ff"], dst)
+        assert found is None and want in why and not os.path.exists(dst), (want, why)
+
+
+def png_of(im):
+    import io
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    return b.getvalue()
+
+
+def test_a_prompt_on_a_key_colour_does_not_contradict_itself():
+    for words in ("on a transparent background", "Genuine transparent background; no floor", "Transparent background with a real alpha channel, so it fits",
+                  "with empty transparent space around it", "the background is fully transparent", "no background", "a transparent PNG", "on transparency",
+                  "leave the rest of the picture fully transparent", "transparent space between the arms and torso", "transparent margins all around",
+                  "transparent space to the left of it"):
+        said = prax.on_key(f"One figure, {words}. Subject: a knight.", "ff00ff")
+        assert "transparen" not in said.lower() and "alpha" not in said and "no background" not in said, said
+        assert said.lower().count("flat solid magenta (#ff00ff)") == 1 and "One figure" in said and "Subject: a knight." in said, said
+        assert "no magenta in the subject" in said and "No shadow, gradient" in said and "whatever the style and its palette say" in said, said
+    own = "A bottle of transparent glass, a transparent spaceship, a shield with a semi-transparent area around it and a transparent area in its middle, " \
+          "a partly transparent canvas, no background figures"
+    said = prax.on_key(own + ", on a transparent background.", "00ff00")
+    assert said.startswith(own + ", on a flat solid green (#00ff00) background."), said
+    assert (prax.colour("FE01F0"), prax.colour("808080"), prax.colour("ff8000")) == ("magenta (#fe01f0)", "#808080", "#ff8000")  # no white for a grey
+    assert "flat solid #808080 background" in prax.on_key("On a transparent background.", "808080") and "white" not in prax.on_key("x", "808080")
+
+
+KLEIN = {"backend": "fal", "model": "f/klein", "edit": "f/klein/edit"}
+CLEAR = '## style\nink.\n\n## kind: s\nspec: {"ar": "2:3", "alpha": true%s}\nbake: {"h": 90}\nPortrait format 2:3, on a transparent background.\n'
+
+
+def keyed(assets, key=""):
+    d = sprites(assets=assets)
+    open(os.path.join(d, "style.md"), "w").write(CLEAR % (key and f', "key": "{key}"'))
+    return d
+
+
+def status_of(d):
+    return prax.stale(d, *prax.load(d)[::2])
+
+
+def test_run_keys_a_model_that_draws_no_transparency():
+    # a kind with "alpha" failed check on every picture of such a model (Flux Klein, 56 of 69 on OpenRouter)
+    import base64
+
+    def f(srv, run):
+        came = on_colour(cutout_truth(), (246, 12, 240))
+        srv.answer = picture(came)
+        copy = {**BASE_AND_COPY[1], "refs": [*BASE_AND_COPY[1]["refs"][:1], {"from": "ref.jpg", "role": "hand"}]}
+        d = keyed([BASE_AND_COPY[0], copy])
+        said = run(d, **KLEIN)
+        a, b = (c["json"] for c in srv.calls)
+        assert "magenta (#ff00ff) background" in a["prompt"] and "transparent" not in a["prompt"] and "background" not in a, a
+        assert "kind s: f/klein draws the background in magenta (#ff00ff), and run cuts it out" in said and "warn" not in said, said
+        rec = side(d, "a")
+        assert "on a transparent background" in rec["prompt"] and rec["keyed"] == {
+            "key": "ff00ff", "sent": a["prompt"], "raw": rec["keyed"]["raw"], "found": "f60cf0"}, rec
+        cut = Image.open(prax.out_png(d, "a"))
+        assert cut.mode == "RGBA" and cut.getpixel((0, 0))[3] == 0 and open(prax.raw_png(d, "a"), "rb").read() == came
+        assert quiet(prax.check, d, []) == "a\tOK\nb\tOK\n", quiet(prax.check, d, [])
+        # the reference that is cut out goes on the key colour, the opaque one as it is, and neither changes on disk
+        refs = [base64.b64decode(u.split(",")[1]) for u in b["image_urls"]]
+        import io
+        first = Image.open(io.BytesIO(refs[0]))
+        assert first.mode == "RGB" and first.getpixel((0, 0)) == (255, 0, 255) and refs[1] == open(os.path.join(d, "ref.jpg"), "rb").read()
+        assert Image.open(prax.out_png(d, "a")).mode == "RGBA"
+        assert prax.library(d)["items"][0]["prompt"] == a["prompt"]  # the page shows what was sent
+        # neither keying nor another backend makes a picture stale
+        assert status_of(d) == {}
+        srv.calls[:] = []
+        assert "finished" in run(d, **KLEIN) and "finished" in run(d, backend="openrouter", model="g/full") and not srv.calls
+        # a model that can draw transparency is asked for it, with "key" or not; Codex is never keyed
+        for key in ("", "00ff00"):
+            d, srv.calls[:] = keyed(BASE_AND_COPY[:1], key), []
+            run(d, backend="openrouter", model="g/full")
+            assert srv.calls[0]["json"]["background"] == "transparent" and "on a transparent background" in srv.calls[0]["json"]["prompt"]
+            assert "keyed" not in side(d, "a") and not os.path.exists(prax.raw_png(d, "a"))
+        # a server that cannot say: only with a key of the kind's own
+        srv.calls[:] = []
+        run(keyed(BASE_AND_COPY[:1]), backend="openai")
+        srv.answer = picture(on_colour(cutout_truth(), (0, 255, 0), jpeg=90))
+        d = keyed(BASE_AND_COPY[:1], "00ff00")
+        assert "draws the background in green (#00ff00)" in run(d, backend="openai")
+        plain, green = (c["json"] for c in srv.calls)
+        assert plain["background"] == "transparent" and "background" not in green and "green (#00ff00)" in green["prompt"], green
+        assert Image.open(prax.out_png(d, "a")).getpixel((0, 0))[3] == 0 and Image.open(prax.raw_png(d, "a")).format == "PNG"
+        # Pillow is asked for before anything is paid
+        srv.calls[:] = []
+        from PIL import ImageMath
+        new = ImageMath.lambda_eval
+        del ImageMath.lambda_eval  # as in Pillow 9
+        try:
+            assert "needs a newer Pillow" in run(keyed(BASE_AND_COPY[:1]), **KLEIN) and not srv.calls
+        finally:
+            ImageMath.lambda_eval = new
+        prax.has_pillow = lambda: False
+        d = keyed(BASE_AND_COPY[:1])
+        assert "cutting that out needs Pillow: uv run" in run(d, **KLEIN) and not srv.calls and not os.path.exists(os.path.join(d, "log.tsv"))
+    with_images(f)
+
+
+def test_a_picture_that_cannot_be_cut_is_filed_as_it_came():
+    def f(srv, run):
+        for came, broken, want in ((on_colour(cutout_truth(), (90, 140, 200)), False, "the background is not magenta (#ff00ff)"),
+                                   (on_colour(cutout_truth(), (255, 0, 255)), True, "MemoryError: no room")):
+            srv.answer, srv.calls[:] = picture(came), []
+            d, cut_out = keyed(BASE_AND_COPY[:1]), prax.cut_out
+
+            def fails(*a):
+                raise MemoryError("no room")
+            prax.cut_out = fails if broken else cut_out
+            try:
+                said = run(d, **KLEIN)
+            finally:
+                prax.cut_out = cut_out
+            assert f"a\tok" in said and f"filed as it came, not cut out: {want}" in said and "may have been charged" not in said, said
+            assert open(prax.out_png(d, "a"), "rb").read() == came and not os.path.exists(prax.raw_png(d, "a"))
+            assert f"no transparent background (not cut out: {want})" in quiet(prax.check, d, [])
+            run(d, **KLEIN)
+            assert len(srv.calls) == 1 and status_of(d) == {}
+            if broken:  # once the cause is gone it is cut without paying
+                assert "cut out again" in quiet(prax.rekey, d, []) and quiet(prax.check, d, []) == "a\tOK\n"
+                assert open(prax.raw_png(d, "a"), "rb").read() == came and "uncut" not in side(d, "a")["keyed"] and len(srv.calls) == 1
+            else:
+                assert "left as it is: the background is not magenta" in quiet(prax.rekey, d, [])
+                open(os.path.join(d, "out", "a.json"), "w").write('{"id"')  # cut off: check goes on
+                assert quiet(prax.check, d, []) == "a\tWARN no transparent background\n", quiet(prax.check, d, [])
+    with_images(f)
+
+
+def test_the_original_stays_with_its_picture():
+    def f(srv, run):
+        colours = iter([(255, 0, 255), (250, 0, 250), (245, 0, 245), (240, 0, 240)])
+        came = []
+
+        def answer(call):
+            came.append(on_colour(cutout_truth(), next(colours)))
+            return picture(came[-1])
+        srv.answer = answer
+        d = keyed(BASE_AND_COPY[:1])
+        raw, read = prax.raw_png(d, "a"), lambda *p: open(os.path.join(d, *p), "rb").read()
+        run(d, **KLEIN)
+        dst = prax.put_aside(d, "a", "no")
+        assert not os.path.exists(raw) and read("_rejected", "raw", "a.no.png") == came[0]
+        prax.put_back(d, "a", dst)
+        assert open(raw, "rb").read() == came[0] and not os.path.exists(os.path.join(d, "_rejected", "raw", "a.no.png"))
+        prax.verdict(d, "a", "reject", "no")
+        run(d, **KLEIN)
+        assert open(raw, "rb").read() == came[1] and read("_rejected", "raw", "a.no.png") == came[0]
+        json.dump([{"id": "a", "kind": "s", "subject": "other"}], open(os.path.join(d, "assets.json"), "w"))
+        run(d, stale="1", **KLEIN)
+        assert open(raw, "rb").read() == came[2] and read("_rejected", "raw", "a.stale.png") == came[1]
+        for ext in (".png", ".json"):  # moved by hand, as the skill says to, without the original
+            os.remove(prax.out_png(d, "a")[:-4] + ext)
+        run(d, **KLEIN)
+        assert open(raw, "rb").read() == came[3] and read("_rejected", "raw", "a.left.png") == came[2]
+        assert [i["id"] for i in prax.library(d)["items"]] == ["a"] and len(prax.library(d)["items"][0]["rejected"]) == 2
+        os.remove(prax.out_png(d, "a")[:-4] + ".json")  # a picture from elsewhere takes the place: the original is not its own
+        open(os.path.join(d, "new.png"), "wb").write(png_bytes())
+        quiet(prax.take, d, "a", os.path.join(d, "new.png"))
+        assert not os.path.exists(raw) and "not drawn on a key colour" in quiet(prax.rekey, d, ["a"])
+    with_images(f)
+
+
+def test_a_failed_filing_deletes_no_earlier_original():
+    # review: the original of a picture moved by hand went with the files of the one that could not be filed
+    def f(srv, run):
+        came = [on_colour(cutout_truth(), (255, 0, 255)), on_colour(cutout_truth(), (250, 0, 250))]
+        srv.answer, d = picture(came[0]), keyed(BASE_AND_COPY[:1])
+        run(d, **KLEIN)
+        for ext in (".png", ".json"):
+            os.remove(prax.out_png(d, "a")[:-4] + ext)
+        srv.answer, real, dump = picture(came[1]), prax.os.replace, prax.json.dump
+
+        sha1 = prax.file_sha1
+
+        def unreadable(path):
+            if path == prax.raw_png(d, "a"):
+                raise PermissionError("not yours")
+            return sha1(path)
+
+        def no_room(src, dst):
+            if "left" in dst:
+                raise OSError("no room")
+            return real(src, dst)
+
+        def no_json(*a, **kw):
+            if a and isinstance(a[0], dict) and "keyed" in a[0]:
+                raise OSError("no room")
+            return dump(*a, **kw)
+        try:
+            prax.os.replace = no_room
+            prax.file_sha1 = unreadable  # what was paid for is told and kept all the same
+            said = run(d, **KLEIN)
+            prax.file_sha1 = sha1
+            assert "a\tSTOP" in said and "may have been charged" in said and "what came is in _rejected/a.unfiled" in said, said
+            assert open(prax.raw_png(d, "a"), "rb").read() == came[0]
+            prax.os.replace, prax.json.dump = real, no_json
+            assert "a\tSTOP" in run(d, **KLEIN)  # past that: only the new one's files go
+        finally:
+            prax.os.replace, prax.json.dump, prax.file_sha1 = real, dump, sha1
+        assert os.listdir(os.path.join(d, "out")) == ["raw"] and os.listdir(os.path.join(d, "out", "raw")) == []
+        kept = [open(os.path.join(d, "_rejected", f), "rb").read() for f in sorted(os.listdir(os.path.join(d, "_rejected"))) if "unfiled" in f]
+        assert came[1] in kept and open(os.path.join(d, "_rejected", "raw", "a.left.png"), "rb").read() == came[0]
+    with_images(f)
+
+
+def test_a_picture_rejected_while_it_is_cut_again_stays_rejected():
+    def f(srv, run):
+        srv.answer = picture(on_colour(cutout_truth(), (255, 0, 255)))
+        d, cut_out, real = keyed(BASE_AND_COPY[:1]), prax.cut_out, prax.os.replace
+        run(d, **KLEIN)
+        Image.new("RGBA", (9, 9)).save(prax.out_png(d, "a"))
+
+        def slow(*a):
+            got = cut_out(*a)
+            prax.verdict(d, "a", "reject", "no")
+            return got
+        prax.cut_out = slow
+        try:
+            assert "it changed while it was being cut" in quiet(prax.rekey, d, [])
+        finally:
+            prax.cut_out = cut_out
+        assert not os.path.exists(prax.out_png(d, "a")) and not os.path.exists(prax.raw_png(d, "a"))
+        prax.put_back(d, "a", os.path.join(d, "_rejected", "a.no"))
+        import threading
+        late = threading.Thread(target=prax.verdict, args=(d, "a", "reject", "no"))
+
+        def between(src, dst):  # a verdict in the middle of the filing waits until it is whole
+            real(src, dst)
+            if dst == prax.out_png(d, "a") and not late.ident:
+                late.start()
+                late.join(0.3)
+                assert late.is_alive()
+        prax.os.replace = between
+        try:
+            assert "cut out again" in quiet(prax.rekey, d, [])
+            late.join()
+        finally:
+            prax.os.replace = real
+        assert os.listdir(os.path.join(d, "out")) == ["raw"] and os.path.exists(os.path.join(d, "_rejected", "raw", "a.no.png"))
+    with_images(f)
+
+
+def test_cutting_again_is_free_and_only_the_bake_is_older():
+    def f(srv, run):
+        srv.answer = picture(on_colour(cutout_truth(), (255, 0, 255)))
+        d = keyed([BASE_AND_COPY[0], {**BASE_AND_COPY[1], "refs": BASE_AND_COPY[1]["refs"][:1]}])
+        run(d, **KLEIN)
+        quiet(prax.bake, d, {})
+        _, specs, assets, _ = prax.load(d)
+        png, drawn = prax.out_png(d, "a"), side(d, "a")["drawn"]
+        good = open(png, "rb").read()
+        assert "a\tthe same as before" in quiet(prax.rekey, d, []) and prax.bake_old(d, specs, assets) == {"a": "", "b": ""}
+        Image.new("RGBA", (240, 360), (9, 9, 9, 9)).save(png)  # what an older version of the script made of it
+        os.utime(prax.baked_png(d, "a"))
+        open(os.path.join(d, "style.md"), "w").write(CLEAR % ', "key": "00ff00"')  # a key it was not drawn on: its own still counts
+        assert quiet(prax.rekey, d, ["a"]) == "a\tcut out again; bake it again\n" and open(png, "rb").read() == good
+        assert prax.bake_old(d, specs, assets) == {"a": "bake older than the drawing", "b": ""}
+        assert side(d, "a")["drawn"] == drawn and status_of(d) == {} and len(srv.calls) == 2
+        cut_short = {**side(d, "a"), "keyed": {**side(d, "a")["keyed"], "uncut": "MemoryError: "}}
+        cut_short["keyed"].pop("found")
+        json.dump(cut_short, open(os.path.join(d, "out", "a.json"), "w"))  # the picture was filed, and then the disk was full
+        assert "a\tcut out again" in quiet(prax.rekey, d, ["a"]) and "uncut" not in side(d, "a")["keyed"] and side(d, "a")["keyed"]["found"] == "ff00ff"
+        open(prax.raw_png(d, "a"), "wb").write(png_bytes())
+        assert "a\tleft as it is: its original is gone" in quiet(prax.rekey, d, ["a"]) and open(png, "rb").read() == good
+        assert "not in assets.json: x" in quiet(prax.rekey, d, ["x"])
+    with_images(f)
+
+
+def test_lint_knows_a_key_colour():
+    for spec, want in (('"alpha": true, "key": "ff00"', "six hex digits"), ('"alpha": true, "key": "#ff00ff"', "six hex digits"), ('"alpha": true, "key": 5', "six hex digits"),
+                       ('"key": "00ff00"', "does nothing without"), ('"alpha": true, "key": "00FF00"', "ok")):
+        d = project("## kind: s\nspec: {%s}\nx\n" % spec, [{"id": "a", "kind": "s", "subject": "x"}])
+        blocks, specs, assets, _ = prax.load(d)
+        err, warn = prax.lint(d, blocks, assets, specs)
+        assert want in " ".join(err + warn) if want != "ok" else not err + warn, (spec, err, warn)
+        assert bool(err) == (want == "six hex digits")
 
 
 THREE = [{"id": i, "kind": "s", "subject": "x"} for i in "abc"]
@@ -2006,7 +2456,7 @@ def test_run_draws_through_fal():
         assert all(c["auth"] is None for c in srv.calls if c["path"] == "/pic")  # the key does not go to the file host
         assert (side(d, "a")["model"], side(d, "b")["model"], side(d, "b")["cost"]) == ("f/klein", "f/klein/edit", 0.015)
         assert [l.split("\t")[6:] for l in open(os.path.join(d, "log.tsv")).read().splitlines()] == [["fal", "f/klein", "0.015"], ["fal", "f/klein/edit", "0.015"]]
-        assert "f/klein/edit: $0.01 per megapixels" in said and "cost: $0.0300" in said and "wants a transparent background" in said, said
+        assert "f/klein/edit: $0.01 per megapixels" in said and "cost: $0.0300" in said and "draws the background in magenta" in said, said
         # before paying: the second endpoint, its limit, what is no image model, the key
         n, d = len(srv.calls), sprites()
         for opts, want in (({"model": "f/klein"}, "f/klein takes no reference pictures; not so: b (2). Name the endpoint"),

@@ -2,7 +2,7 @@
 
 `run` draws through one of four backends. Everything around it (manifest, references, stale, check, bake, serve, export) is the same for all of them.
 
-**`openrouter` and `openai` have so far been tested only against a fake local server, not with a real model: tell the person so, and ask them to report how it went in a [GitHub issue](https://github.com/DozenTwelve/Praxinoscope/issues).** `fal` was tested live on 2026-12-17: 5 pictures with `fal-ai/flux-2/klein/4b` and its `/edit`, $0.04 in all.
+**`openrouter` and `openai` have so far been tested only against a fake local server, not with a real model: tell the person so, and ask them to report how it went in a [GitHub issue](https://github.com/DozenTwelve/Praxinoscope/issues).** `fal` was tested live on 2026-12-17: 5 pictures with `fal-ai/flux-2/klein/4b` and its `/edit`, $0.04; and on 2026-12-21: 4 cut-out ones, $0.025.
 
 | Backend | What it is | Needs in the environment | Cost |
 |---|---|---|---|
@@ -36,7 +36,7 @@ Addresses and keys are read only from the environment, never from project files,
 ## OpenRouter
 
 1. The person makes a key at https://openrouter.ai/settings/keys, adds credit, and exports `OPENROUTER_API_KEY`.
-2. Choose a model. The list is public; this prints the models that take reference pictures, how many, and whether they can draw a transparent background:
+2. Choose a model. The list is public; this prints the models that take reference pictures, how many, and whether they draw a transparent background themselves (`run` cuts it out for the others):
 
 ```sh
 curl -s https://openrouter.ai/api/v1/images/models | python3 -c 'import json, sys
@@ -70,7 +70,7 @@ Start the server, export `PRAX_IMAGE_URL` with the `/v1`, write `spec: {"backend
 ## What differs between models
 
 - **References**: some take none, some need one, some take only a few. OpenRouter and fal say so, and `run` checks every entry before the first picture. A self-hosted server does not say.
-- **Transparency**: for a kind with `"alpha": true`, `run` asks for a transparent background when the model has one, and warns before drawing when it does not; `check` would fail those pictures. Choose another model for such kinds.
+- **Transparency**: for a kind with `"alpha": true`, `run` asks for a transparent background when the model has one. Most have none: they draw one flat key colour behind the subject instead, and `run` cuts it out (needs Pillow). How, what it does badly, and `key` to cut again for free: [files.md](files.md#a-background-cut-out). A self-hosted server does not say: it is asked for transparency, unless the kind's `spec` names a `"key"` colour.
 - **Format**: `ar` is sent as the model's nearest aspect ratio (or a size of about one megapixel, to a self-hosted server and the fal models that take one), with a warning when the nearest is too far off for `check`. State the format in the kind's words all the same. When you change `ar` or `alpha` later, change the kind's words too: that is what marks the old pictures stale.
 - **The prompt**: the same text, without the sentences meant for Codex.
 

@@ -57,7 +57,7 @@ spec: {"backend": "openrouter", "model": "google/gemini-nano-banana-3"}
 
 A Gemini app subscription is not used. OpenRouter is a separate account: you need a key with credit on it, and you pay for each picture.
 
-The skill was tested, and its pictures below drawn, with Codex (exceptions are marked). Other models follow reference pictures better or worse, and many cannot draw a transparent background, so draw a small pilot batch before a large run. The OpenRouter and self-hosted backends have so far been tested only against a fake local server, not with a real model; if you try one, please say how it went in a [GitHub issue](https://github.com/DozenTwelve/Praxinoscope/issues). fal was tested live on 2026-12-17 with five pictures from `fal-ai/flux-2/klein/4b`. Details: [backends.md](skill/praxinoscope/references/backends.md).
+The skill was tested, and its pictures below drawn, with Codex (exceptions are marked). Other models follow reference pictures better or worse, and many cannot draw a transparent background (`run` has them draw a key colour and cuts it out), so draw a small pilot batch before a large run. The OpenRouter and self-hosted backends have so far been tested only against a fake local server, not with a real model; if you try one, please say how it went in a [GitHub issue](https://github.com/DozenTwelve/Praxinoscope/issues). fal was tested live with `fal-ai/flux-2/klein/4b`: five pictures on 2026-12-17, and four with the background cut out on 2026-12-21. Details: [backends.md](skill/praxinoscope/references/backends.md).
 
 ## What it does
 

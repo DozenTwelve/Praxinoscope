@@ -9,6 +9,7 @@ style.md        the style pack
 assets.json     the manifest
 anchors/        anchor pictures, references from the person
 out/<id>.png    the model's picture; out/<id>.json holds its exact prompt, refs, style version, backend, model, time, tokens and cost
+out/raw/<id>.png the picture as it came, when its key colour was cut out (below)
 log.tsv         one line per call: time, id, ok/FAIL/BLOCKED, seconds, tokens, error tail, backend (not Codex: also model, cost)
 review.tsv      the person's verdicts from serve: time (2026-12-21 18:00:00; lines of 0.2.0 and earlier have no year), id, keep/reject/accept, reason
 baked/<id>.png  the picture as the game uses it (bake)
@@ -16,7 +17,7 @@ baked/bake.json the bake: settings each baked picture was made with (bake), so a
 baked/<seq>.*   a sequence: .sheet.png + .sheet.json (for the engine), .gif and .onion.png (for people)
 export/atlas*   everything baked, packed for the engine (export)
 models/<id>.glb a 3D model lifted from out/<id>.png (lift); models/<id>.json says how and from which picture; models/pending/<id>.json: a submit not fetched yet (lift --resume)
-_rejected/      earlier pictures with their json, the reason in the name: <id>.<reason>.png, <reason>2 … (rejected; stale; dropped; replaced: by take)
+_rejected/      earlier pictures with their json, the reason in the name: <id>.<reason>.png, <reason>2 … (rejected; stale; dropped; replaced: by take); raw/ holds the originals of those that were cut out
 ```
 
 ## style.md
@@ -45,7 +46,7 @@ A `spec:` line under `## style` names the backend and model that draw the projec
 
 **State the format in the kind's words too** ("Portrait format 3:4, taller than wide"). Codex never sees `spec`, and for the other backends only `ar` and `alpha` become settings; `lint` warns when a kind has `ar` and the text does not say it (cards test: 6 of 30 came out landscape or square).
 
-A kind's `spec` is for `check`: `ar` aspect ratio (±5%), `alpha` must have a transparent background, `touch` edges it may touch, `tile` must tile seamlessly.
+A kind's `spec` is for `check`: `ar` aspect ratio (±5%), `alpha` must have a transparent background, `touch` edges it may touch, `tile` must tile seamlessly. `key`, with `alpha`, is for models that cannot draw a transparent background: the colour drawn behind the subject and then cut out, six hex digits, `"ff00ff"` unless said ([below](#a-background-cut-out)).
 
 `bake` is for `bake`, which turns the model's picture into the game's, written to `baked/<id>.png` (`out/` always keeps the original). Pictures with transparency are first cropped to the subject, then scaled keeping their shape:
 - `ar`: crop the middle to a fixed frame first (cards: `"5:7"`); Codex picks its own size near the one asked
@@ -75,9 +76,18 @@ Frames of one animation share `"seq": "girl.walk"` (frame order is manifest orde
 
 Exploration entries carry `"look": "NAME"` (a `## look: NAME` in `style.md`) and are written by `explore`, not by hand; `lint` reports a look that is not there.
 
-`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix; they name files, so `lint` refuses one with a slash or anything else a file name cannot have on macOS, Linux or Windows. To redraw: move both `out/<id>.png` and `out/<id>.json` to `_rejected/<id>.<reason>.png` and `.json`, never over an earlier one (`<reason>2`, `<reason>3` …; reject on the page does all this), change `subject` or `style.md`, then `run --only` those ids: a bare `run` draws every entry without a picture, also those that have not passed the pilot. When the old picture should guide its redraw ("same key, older shape"), copy it into `anchors/` and point `from` there, not into `_rejected/`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1 --only` those ids redraws it (without `--only` it also draws every entry not drawn yet).
+`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix; they name files, so `lint` refuses one with a slash or anything else a file name cannot have on macOS, Linux or Windows. To redraw: move both `out/<id>.png` and `out/<id>.json` to `_rejected/<id>.<reason>.png` and `.json` (and `out/raw/<id>.png`, if there is one, to `_rejected/raw/<id>.<reason>.png`), never over an earlier one (`<reason>2`, `<reason>3` …; reject on the page does all this), change `subject` or `style.md`, then `run --only` those ids: a bare `run` draws every entry without a picture, also those that have not passed the pilot. When the old picture should guide its redraw ("same key, older shape"), copy it into `anchors/` and point `from` there, not into `_rejected/`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1 --only` those ids redraws it (without `--only` it also draws every entry not drawn yet).
 
 Entries made by `turn` carry `"render"` instead of being drawn: [3d.md](3d.md).
+
+## A background cut out
+
+Keep writing "on a transparent background" in the kind: for a model that cannot draw one ([backends.md](backends.md)) `run` puts the key colour in those words' place, and lays references that are cut out already on the same colour. The words sent are in `out/<id>.json` under `keyed`; `prompt` stays the manifest's, so nothing goes stale.
+
+- **The colour** is magenta. For a kind with pink, magenta or purple in it, write `"key": "00ff00"` into its `spec`: what has the very colour of the background is cut out too, and what is close to it loses some at an edge without an outline.
+- **Look at the edges** of the pilot, on dark and on light (`sheet` with `--bg '#101014'`, then `'#f0f0ec'`). Outlined and plainly coloured subjects come out clean. Glass, smoke, a wide soft glow and the deep end of a narrow gap keep some of the key colour, and a model may mix a little of it into its dark outlines, a thin reddish rim on dark; a model that draws transparency itself is better for those.
+- **"not cut out"** on an entry's line, and in `check`, with the reason: the picture is filed as it came. "Not magenta" or "not even": the model drew no flat colour of that hue (its own shade of it is fine), often because of words about a floor, a room or a shadow in the kind or `subject`; drawing it again costs again. An error of this computer (no memory, no disk): once that is solved, `key` (below) cuts it for free.
+- **The picture as it came** stays in `out/raw/<id>.png` and moves to `_rejected/raw/` with its picture. `uv run --with pillow prax.py key PROJECT [ID ...]` cuts again from it, free: after an update of this script, or after changing `"key"` to the colour the model really drew. Copies of the picture stay current; bake it again. A `"key"` changed for the sake of new pictures says nothing about the old ones.
 
 ## Stale
 
