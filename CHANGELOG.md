@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+Found by two Codex reviews of the whole of 0.2.0, one of the code and one of the skill's texts, each checked against the code first.
+
+- A wrong command stops before anything is paid for, moved or written, and names the slip: an unknown option or one of another command, a missing or empty value, a word too many, an option given twice, a switch that is not 0 or 1, an id in `--only` (or for `check`) that the manifest does not have. `0` turns every switch off. `--key=value` works like `--key value`. Before, `run --onyl a`, `run --only=a` and `run --only ""` each drew the whole project, and `run --stale 0` redrew the stale pictures. The usage lists every option (`--effort` was missing) with its real default, and a self-check compares it with what the script takes.
+- A second `run` on a project that one is already drawing (or waiting in, with `--wait`) stops at once. Before, both found the same pictures missing and both paid for them. The lock is on the project folder itself: no file, and it goes when the process does, however it ends. Not on Windows.
+- `lift` never pays twice for an id by itself: while a request waits in `models/pending/`, a new one stops and prints the exact `--resume` command (`--force 1` submits anyway). The folder is made before the paid call and the request id printed right after it, so a disk that cannot be written no longer loses a paid request. `--resume` of a recorded request does not need the picture any more, and a download that is not a whole GLB (an error page, half a file) replaces nothing and can be fetched again.
+- `take` onto an id that has a picture moves the old picture and its json to `_rejected/<id>.replaced.png` first; before, both were overwritten. It takes only a whole PNG (before, the first eight bytes were enough), and when anything fails on the way the old pair is back in place.
+- `run --stale 1` moves aside only what it is about to redraw. A stale picture that a `BLOCKED` line keeps from being drawn, or a copy of one, stays and is named with the reason; before, it was moved to `_rejected/` and nothing replaced it. `run --only` stops, and gives the ids to add, when a selected entry copies a stale picture or needs a missing one that the run does not draw; before, it paid for a copy of the outdated picture, or ended `finished` with nothing drawn.
+- The texts: after a "no", redraw the named ids with `run --only`, not a bare `run`, which also draws what has not passed the pilot gate and sends again what "may have been charged" (that needs the person's word, for a charged `STOP` as for `UNSURE`). A redraw moves the picture and its json, numbered. A backend chosen with `--backend` is written into `style.md` before going on.
+- "Draw a few to try" starts without asking only when Codex draws. With a backend that charges per picture the agent first says how many pictures, which model and about what cost, and waits for a yes, unless a budget covers it.
+
 ## [0.2.0] - 2026-12-18
 
 - `references/lessons.md`: a platform or ledge is its own wide kind, and the kind's words say so. Tock: platforms asked for at 1:1 came out 3:1 or 3:2, which suits them better.

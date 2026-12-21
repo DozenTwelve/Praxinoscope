@@ -1,32 +1,38 @@
 #!/usr/bin/env python3
 """Praxinoscope: draw a game's art in bulk with an image model, keeping fixed what must stay fixed.
 
-    python3 prax.py run   PROJECT [--par 3] [--only ID,ID] [--wait 1800] [--stale 1]
+    python3 prax.py run   PROJECT [--only ID,ID] [--par 3] [--wait SECONDS] [--stale 0|1] [--effort low]
                                        [--backend codex|openrouter|fal|openai] [--model M] [--edit M]   # for this run only
+                                       # --wait: at a limit, sleep that long and go on; without it, stop. --effort: Codex's
     uv run --with pillow prax.py run PROJECT ...   # the same; every backend but codex may need Pillow to make a PNG
     python3 prax.py status PROJECT
     python3 prax.py lint  PROJECT
     uv run --with pillow prax.py check PROJECT [ID ...]
-    uv run --with pillow prax.py sheet PROJECT OUT.png ITEM [ITEM ...] [--h 300] [--bg #808080]
-    uv run --with pillow prax.py scene PROJECT OUT.png --size 1280x720 [--fill ITEM [--tile 1]] [--put ITEM:x:y:h ...]
-                                       [--say "NAME|LINE"] [--pixel N]   # an id: its baked picture; out/ID.png: the drawing
-    uv run --with pillow prax.py bake  PROJECT [--only ID,ID] [--force 1]   # sequences ("seq" in the manifest) as one
-    uv run --with pillow prax.py motion PROJECT ID|SEQ NAME [--bob 0.05] [--frames 4] [--swap aaaaaa:bbbbbb,...] [--ms 125]
-    uv run --with pillow prax.py export PROJECT [--out DIR] [--max 2048] [--pad 2] [--extrude 1] [--godot 1]
-    python3 prax.py turn  PROJECT MODEL.glb NAME --kind KIND [--views 8] [--angle 30] [--ortho 1] [--size 512]
+    uv run --with pillow prax.py sheet PROJECT OUT.png ITEM [ITEM ...] [--h 300] [--bg '#808080']
+    uv run --with pillow prax.py scene PROJECT OUT.png [--size 1280x720] [--fill ITEM [--tile 0|1]] [--put ITEM:x:y:h ...]
+                                       [--say "NAME|LINE"] [--pixel 1]   # an id: its baked picture; out/ID.png: the drawing
+    uv run --with pillow prax.py bake  PROJECT [--only ID_OR_SEQ,...] [--force 0|1]   # sequences ("seq" in the manifest) as one
+    uv run --with pillow prax.py motion PROJECT ID|SEQ NAME [--bob FRACTION [--frames 4]] [--swap aaaaaa:bbbbbb,...] [--ms 125]
+                                       # --bob 0.05: squash by 5% of the height and back; --swap: recolour. Give one or both
+    uv run --with pillow prax.py export PROJECT [--out DIR] [--max 2048] [--pad 2] [--extrude 1] [--godot 0|1]
+    python3 prax.py turn  PROJECT MODEL.glb NAME --kind KIND [--views 8] [--angle 30] [--ortho 1|0] [--size 512]
                                        [--action Walk] [--fps 12] [--light soft|studio|flat] [--exposure 0]
-                                       # Blender renders, not Codex drawings
+                                       # Blender renders, not Codex drawings; without --action, a still
     uv run --with pillow prax.py lift PROJECT ID [--model fal-ai/trellis-2] [--resolution 1024] [--faces 50000] [--seed 1]
-                                       [--resume REQUEST_ID] [--timeout 600] [--force 1]   # out/ID.png -> models/ID.glb (fal.ai, FAL_KEY)
-    python3 prax.py take  PROJECT ID [IMAGE]    # drawing in a Codex session: the prompt for ID; then file IMAGE as ID
-    python3 prax.py describe PROJECT PIC [PIC ...] --ask "Write a style guide …"   # Codex looks, writes, draws nothing
+                                       [--resume REQUEST_ID] [--timeout 600] [--force 0|1]   # out/ID.png -> models/ID.glb (fal.ai, FAL_KEY)
+    python3 prax.py take  PROJECT ID [IMAGE.png]    # drawing in a Codex session: the prompt for ID; then file IMAGE.png as ID
+    python3 prax.py describe PROJECT PIC [PIC ...] --ask "Write a style guide …" [--effort medium]   # Codex looks, writes, draws nothing
     uv run --with pillow prax.py ref   PROJECT URL NAME [--note "what it is"]     # a reference from the web
-    uv run --with pillow prax.py cut   PROJECT IMAGE --grid 6x4 [--box x0,y0,x1,y1] [--inset 0.03] [--name N]
+    uv run --with pillow prax.py cut   PROJECT IMAGE --grid 6x4 [--box x0,y0,x1,y1] [--inset 0] [--name N]
+                                       # --inset 0.03 trims 3% off every side of each cell
     python3 prax.py serve PROJECT [--port 8765] [--minutes N]   # the asset library in a browser; keep / reject / accept; --minutes: stops by itself
     python3 prax.py explore PROJECT [--kind K] [--subject NAME="what it is" ...]   # every "## look: X" x subject
     python3 prax.py explore PROJECT --drop NAME[,NAME]   # take subjects out of every look; their pictures move to _rejected/
     uv run --with pillow prax.py matrix PROJECT OUT.png [--h 240]   # rows: looks, columns: subjects, gaps shown
     python3 prax.py narrow PROJECT LOOK[,LOOK] NEWDIR               # a chosen look -> a new style pack's start
+
+A number or word shown is the default (of 0|1, the first), but for examples: --grid, --action. --key value and --key=value are
+the same. Only --put and --subject may be given more than once. A wrong command stops before anything is drawn, moved or written.
 
 PROJECT is a folder with style.md (the style pack), assets.json (the manifest) and anchors/; run writes out/<id>.png,
 out/<id>.json (the exact prompt, refs and style version behind the picture) and log.tsv; bake writes baked/<id>.png
@@ -39,7 +45,7 @@ openrouter: key in OPENROUTER_API_KEY. fal: key in FAL_KEY; "model" draws entrie
 names the endpoint for those with them. openai: any server with the OpenAI images API, its address in PRAX_IMAGE_URL
 (http://localhost:8000/v1), a key in PRAX_IMAGE_KEY if it wants one. Keys and the address come only from the environment.
 """
-import errno, glob, hashlib, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time
+import contextlib, errno, glob, hashlib, json, math, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 GEN = ("Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save "
@@ -244,6 +250,21 @@ def picture_type(data):
         "webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None
 
 
+def whole_png(data):
+    """Whether these bytes are a PNG from its header to its end, every part unharmed (no Pillow needed)."""
+    import zlib
+    at, kinds = 8, []
+    while data[:8] == b"\x89PNG\r\n\x1a\n" and at + 12 <= len(data):
+        end = at + 8 + int.from_bytes(data[at:at + 4], "big")
+        if zlib.crc32(data[at + 4:end]) != int.from_bytes(data[end:end + 4], "big") or end + 4 > len(data):
+            return False
+        kinds.append(data[at + 4:at + 8])
+        at = end + 4
+        if kinds[-1] == b"IEND":
+            return kinds[0] == b"IHDR" and b"IDAT" in kinds
+    return False
+
+
 def hide(secret, text):
     """A text for the terminal or a file, without the key in it."""
     return str(text).replace(secret, "***") if secret else str(text)
@@ -304,7 +325,8 @@ def http(url, auth=None, body=None, out=None, form=None, pictures=(), timeout=30
 def record(proj, a, version, src, text, secs=0, usage=None, **extra):
     """File a picture as out/<id>.png with the json that status, stale, bake and serve read."""
     os.makedirs(os.path.join(proj, "out"), exist_ok=True)
-    shutil.copy(src, out_png(proj, a["id"]))
+    if os.path.realpath(src) != os.path.realpath(out_png(proj, a["id"])):  # take: it may be drawn there already
+        shutil.copy(src, out_png(proj, a["id"]))
     with open(os.path.join(proj, "out", a["id"] + ".json"), "w") as f:  # closed here, or a full disk would go unnoticed
         json.dump({"id": a["id"], "kind": a["kind"], "style": version, "refs": [r["from"] for r in a.get("refs", [])],
                    "prompt": text, "drawn": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": secs, "usage": usage or {},
@@ -313,7 +335,8 @@ def record(proj, a, version, src, text, secs=0, usage=None, **extra):
 
 def take(proj, aid, image=None):
     """Form B, Codex drawing in its own session. Without IMAGE: the prompt and reference pictures for ID, exactly as
-    run would send them. With IMAGE: file that picture as out/ID.png, as run would, so the rest treats it alike."""
+    run would send them. With IMAGE: file that picture as out/ID.png, as run would, so the rest treats it alike. A
+    picture ID already has goes to _rejected/<id>.replaced.png first, with its json."""
     blocks, _, assets, version = load(proj)
     if aid not in assets or assets[aid].get("render"):
         sys.exit(f"{aid}: not a drawn entry in assets.json")
@@ -324,9 +347,31 @@ def take(proj, aid, image=None):
         for i, path in enumerate(refs):
             print(f"ref{i + 1}.png = {os.path.abspath(path)}" + ("" if os.path.exists(path) else "  (NOT DRAWN YET)"))
         return
-    if open(image, "rb").read(8) != b"\x89PNG\r\n\x1a\n":
-        sys.exit(f"{image}: not a PNG")
-    record(proj, a, version, image, prompt(blocks, a), by="session", backend="codex")
+    with open(image, "rb") as f:
+        data = f.read()  # before anything moves: IMAGE may be out/ID.png itself
+    if not whole_png(data):
+        sys.exit(f"{image}: not a whole PNG; nothing was filed")
+    old, out, text = None, out_png(proj, aid)[:-4], prompt(blocks, a)  # a broken entry stops here, before anything moves
+    # drawn straight into out/ and never filed: it stays where it is, there is no earlier picture to keep
+    there = os.path.exists(out + ".png") and os.path.samefile(out + ".png", image) and not os.path.exists(out + ".json")
+    with Scratch() as tmp:
+        new = out + ".png" if there else os.path.join(tmp, "new.png")
+        if not there:
+            with open(new, "wb") as f:
+                f.write(data)
+            if os.path.exists(out + ".png") or os.path.exists(out + ".json"):
+                old = put_aside(proj, aid, "replaced")
+        try:
+            record(proj, a, version, new, text, by="session", backend="codex")
+        except BaseException as e:  # whatever it is, the old picture comes back
+            discard(out + ".json", *([] if there else [out + ".png"]))  # half a record must not look drawn
+            if old:
+                put_back(proj, aid, old)
+            if not isinstance(e, OSError):
+                raise
+            sys.exit(f"take: {image} could not be filed ({e})" + ("; the old picture is still in place" if old else ""))
+    if old:
+        print(f"the picture it had is now {os.path.relpath(old, proj)}.png")
     with open(os.path.join(proj, "log.tsv"), "a") as f:
         f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\tok\t0s\t{{}}\ttaken from {image}\tcodex\n")
     print(out_png(proj, aid))
@@ -780,25 +825,120 @@ def api_error(how, code, got, ans):
 
 def put_aside(proj, aid, slug):
     """out/<id>.png and .json -> _rejected/<id>.<slug>.png and .json, or <slug>2, <slug>3...: never over an earlier one.
-    Returns where, without the ending."""
+    Returns where, without the ending. Both files move or neither does."""
     os.makedirs(os.path.join(proj, "_rejected"), exist_ok=True)
     dst, n = os.path.join(proj, "_rejected", f"{aid}.{slug}"), 2
     while os.path.exists(dst + ".png") or os.path.exists(dst + ".json"):
         dst, n = os.path.join(proj, "_rejected", f"{aid}.{slug}{n}"), n + 1
-    for ext in (".png", ".json"):
-        if os.path.exists(os.path.join(proj, "out", aid + ext)):
-            os.replace(os.path.join(proj, "out", aid + ext), dst + ext)
+    try:
+        for ext in (".png", ".json"):
+            if os.path.exists(os.path.join(proj, "out", aid + ext)):
+                os.replace(os.path.join(proj, "out", aid + ext), dst + ext)
+    except OSError:
+        put_back(proj, aid, dst)
+        raise
     return dst
+
+
+def put_back(proj, aid, dst):
+    """Undo put_aside."""
+    for ext in (".png", ".json"):
+        if os.path.exists(dst + ext):
+            os.replace(dst + ext, os.path.join(proj, "out", aid + ext))
+
+
+def chosen(cmd, args, known):
+    """--only as a set, None without it (everything). A name that is not there stops the command, and so does an empty
+    list: a slip must not become a run of everything, or of nothing."""
+    if args.get("only") is None:
+        return None
+    only = set(args["only"].split(",")) - {""}  # as they are: an id may begin or end with a space
+    if not only:
+        sys.exit(f"{cmd}: --only names nothing; leave it out for everything")
+    if only - set(known):
+        sys.exit(f"{cmd}: --only names what assets.json does not have: {', '.join(map(repr, sorted(only - set(known))))}")
+    return only
 
 
 RUN_GIVE_UP = 6 * 3600  # seconds of --wait in a row with nothing drawn: past the 5-hour limit, so not the limit
 
 
+@contextlib.contextmanager
+def locked(folder, cmd, busy=None):
+    """Hold a folder's lock: what looks whether something is paid for, and then pays, must not run twice at once. busy:
+    what to stop with when another process has it; without it, wait. The lock is on the folder itself, so it leaves no
+    file behind and ends with the process, however that ends. Windows cannot lock a folder, nor can some network disks:
+    there nothing stops a second one, and on a disk like that it says so."""
+    held = None
+    try:
+        import fcntl
+        held = os.open(folder, os.O_RDONLY)
+        fcntl.flock(held, fcntl.LOCK_EX | (fcntl.LOCK_NB if busy else 0))
+    except BlockingIOError:
+        os.close(held)
+        sys.exit(busy)
+    except ImportError:
+        pass
+    except FileNotFoundError:
+        pass  # no such project: load says it
+    except OSError as e:
+        if held is not None:
+            os.close(held)
+            held = None
+        if e.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.ENOLCK, errno.EBADF, errno.EINVAL):
+            sys.exit(f"{cmd}: cannot lock {folder} against a second {cmd} ({e}). Nothing was drawn or moved")
+        print(f"{cmd}: this disk cannot lock {folder} ({e}): don't start a second {cmd} there, both would pay for the same thing", flush=True)
+    try:
+        yield
+    finally:
+        if held is not None:
+            os.close(held)
+
+
 def run(proj, args):
+    with locked(proj, "run", f"run: another run is already drawing in {proj} (or waiting for a limit, with --wait). Nothing was "
+                "drawn or moved; let it finish, or stop it first"):
+        batch(proj, args)
+
+
+def unready(proj, assets, a, going, outdated):
+    """The pictures an entry is drawn from that will not be right when its turn comes: missing, or copied (keep) and
+    outdated, and not among those this run draws (going)."""
+    return [r["from"] for r in a.get("refs", []) if r["from"] in assets and r["from"] not in going
+            and (not os.path.exists(out_png(proj, r["from"])) or r.get("keep") and r["from"] in outdated)]
+
+
+def never(proj, assets, aid, blocked):
+    """Why run will not draw this one even when asked to, or ""."""
+    return "rendered: run turn again" if assets[aid].get("render") else \
+        "BLOCKED before, so not sent again: reword it as a new entry" if aid in blocked else ""
+
+
+def only_complete(proj, assets, first, outdated, blocked):
+    """Stop when --only leaves out a picture that a selected one is drawn from: the drawing would never start, or be a
+    copy of an outdated picture, stale and paid for again at once."""
+    going, lines, add, queue = {a["id"] for a in first}, [], [], list(first)
+    for a in queue:  # what is missing may itself be drawn from something missing: all of it in one message
+        for f in unready(proj, assets, a, going, outdated):
+            state = "not drawn yet" if not os.path.exists(out_png(proj, f)) else f"stale ({outdated[f]})"
+            no = never(proj, assets, f, blocked)
+            lines.append(f"  {a['id']} is drawn from {f}: {state}" + (f"; {no}" if no else ""))
+            if not no and f not in add:
+                add.append(f)
+                queue.append(assets[f])
+    if lines:
+        more = [i for i in assets if i in going or i in add]  # what this run would have drawn, and what that needs
+        old = any(os.path.exists(out_png(proj, i)) for i in more)
+        sys.exit("run: nothing was drawn or moved, because this run does not draw what the selected entries need:\n"
+                 + "\n".join(dict.fromkeys(lines)) + (f"\nadd them: --only {shlex.quote(','.join(more))}" + (" --stale 1" if old else "") if add else "")
+                 + ("\nor accept the stale ones as they are, in serve" if any(": stale" in l for l in lines) else ""))
+
+
+def batch(proj, args):
     par, wait_s = int(args.get("par", 3)), int(args.get("wait", 0))
-    only = set(args["only"].split(",")) if args.get("only") else None
     lock = threading.Lock()
     blocks, specs, assets, version = load(proj)
+    only = chosen("run", args, assets)
     err, warn = lint(proj, blocks, assets, specs)
     for w in warn:
         print("lint:", w)
@@ -809,16 +949,43 @@ def run(proj, args):
         blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
         return [a for a in assets.values() if (not os.path.exists(out_png(proj, a["id"])) or a["id"] in also)
                 and a["id"] not in blocked and (only is None or a["id"] in only) and not a.get("render")]  # renders come from turn
-    old = {k: v for k, v in stale(proj, blocks, assets).items() if only is None or k in only} if args.get("stale") else {}
+    near = list(only or ())  # and all they are drawn from: a broken record elsewhere stops nothing here
+    for i in near:
+        near += {r["from"] for r in assets[i].get("refs", []) if r["from"] in assets} - set(near)
+    outdated = stale(proj, blocks, assets if only is None else {i: assets[i] for i in assets if i in near}) if args.get("stale") or only is not None else {}
+    old = {k: v for k, v in outdated.items() if only is None or k in only} if args.get("stale") else {}
     first = wanted(assets, old)
+    blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
+    if only is not None:
+        only_complete(proj, assets, first, outdated, blocked)
+    going = {a["id"] for a in first}
+    while True:  # one left out leaves out what is drawn from it
+        wait_for = {a["id"]: lack for a in first for lack in [unready(proj, assets, a, going, outdated)] if lack}
+        if going.isdisjoint(wait_for):
+            break
+        going -= set(wait_for)
+    # not drawn yet, and it copies an outdated picture that stays: it would be stale, and paid for again, at once
+    held, more = set(), True
+    while more:  # nor what waits for one of these
+        more = {k for k, lack in wait_for.items() if k not in old and k not in held
+                and any(f in held or os.path.exists(out_png(proj, f)) for f in lack)}
+        held |= more
+    first = [a for a in first if a["id"] in going or a["id"] not in old and a["id"] not in held]
     how = connect(proj, assets, specs, *backend_of(specs, args), first)  # before anything is moved or paid
     api, checked = how["backend"] != "codex", {a["id"] for a in first}
     if args.get("stale"):  # move the stale ones aside (kept for comparison), then they are simply not drawn yet
+        why_not = lambda k: never(proj, assets, k, blocked) or "it is drawn from " + ", ".join(
+            f"{f} ({never(proj, assets, f, blocked) or 'left out too'})" for f in wait_for[k])
+        for k in [k for k in wait_for if k in held]:
+            print(f"{k}\tnot drawn: {why_not(k)}")
         for k in [k for k in old if assets[k].get("render")]:  # Codex does not draw these
             print(f"{k}\tstale ({old.pop(k)}), rendered: run turn again")
         for aid, why in old.items():
-            put_aside(proj, aid, "stale")
-            print(f"{aid}\tstale ({why}), redrawing")
+            if aid in going:
+                put_aside(proj, aid, "stale")
+                print(f"{aid}\tstale ({why}), redrawing")
+            else:  # nothing would draw it: the picture stays
+                print(f"{aid}\tstale ({why}), left as it is: {why_not(aid)}")
     for aid in [k for k, a in assets.items() if a.get("render") and not os.path.exists(out_png(proj, k))
                 and (only is None or k in only)]:  # rejected in serve, or deleted: Codex does not draw these
         print(f"{aid}\tnot rendered: run turn again")
@@ -829,7 +996,7 @@ def run(proj, args):
         if not api:  # connect checked the project as it was: what is edited or rejected during a --wait is for the next run
             blocks, specs, assets, version = load(proj)
             tries, fails = {}, [0]
-        todo = [a for a in wanted(assets) if a["id"] not in settled and (not api or a["id"] in checked)]
+        todo = [a for a in wanted(assets) if a["id"] not in settled and a["id"] not in held and (not api or a["id"] in checked)]
         quota, got, said = threading.Event(), [], {}
 
         def ready(a):  # a picture still being drawn may be there already, half written
@@ -948,6 +1115,8 @@ def status(proj):
 def check(proj, ids):
     from PIL import Image, ImageChops
     _, specs, assets, _ = load(proj)
+    if set(ids) - set(assets):
+        sys.exit(f"check: not in assets.json: {', '.join(sorted(set(ids) - set(assets)))}")
     for aid in ids or assets:
         path, a = out_png(proj, aid), assets[aid]
         if not os.path.exists(path):
@@ -1158,7 +1327,7 @@ def bake_fresh(proj, aid):
 def bake(proj, args):
     from PIL import Image
     _, specs, assets, _ = load(proj)
-    only = set(args["only"].split(",")) if args.get("only") else None
+    only = chosen("bake", args, [*assets, *seqs(assets)])
     os.makedirs(os.path.join(proj, "baked"), exist_ok=True)
     n, groups = 0, seqs(assets)
     # a render's frame is the camera's, the same for every view and frame: keep it whole, nothing to align
@@ -1622,7 +1791,37 @@ FAL_BROKE = r"(?i)\blocked\b|\bbalance\b"
 FAL_ACCOUNT = f"Check the account at {FAL_BILLING}, or ask fal support (a new account can stay locked for a while after a top-up)."
 
 
-def fal_fail(what, code, text, rid=None, model=None, aid=None):
+def fetch_later(proj, aid, model, rid, params):
+    """The command that fetches a request; quoted, since a project from someone else may say what the model is called."""
+    own = [w for opt, key, usual in (("--resolution", "resolution", 1024), ("--faces", "decimation_target", 50000), ("--seed", "seed", 1))
+           if params.get(key, usual) != usual for w in (opt, str(params[key]))]  # should the record of it be lost
+    return "  uv run --with pillow prax.py " + shlex.join(["lift", proj, aid, "--model", model, *own, "--resume", rid])
+
+
+def lift_waits(proj, aid, pending, force):
+    """Stop when a request for this id was paid for and not fetched yet, unless force gives it up."""
+    if not os.path.exists(pending):
+        return
+    try:
+        asked = json.load(open(pending))
+        later = fetch_later(proj, aid, asked["endpoint"], asked["request_id"], asked["params"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        later = f"  {pending} cannot be read: its request id is in what lift printed then, for lift ... --resume REQUEST_ID"
+    if not force:
+        sys.exit(f"lift: {aid} was submitted before and not fetched yet. Fetch it, without paying again:\n{later}\n"
+                 "or, to give it up and pay for a new one: --force 1")
+    print(f"lift: giving up an earlier request, which can still be fetched:\n{later}")
+
+
+def whole_glb(path):
+    """Whether a file is all of a binary glTF 2, by its header: not an error page, not a download cut short."""
+    with open(path, "rb") as f:
+        head = f.read(12)
+    return len(head) == 12 and head[:4] == b"glTF" and int.from_bytes(head[4:8], "little") == 2 \
+        and 12 < int.from_bytes(head[8:], "little") <= os.path.getsize(path)
+
+
+def fal_fail(what, code, text, later=""):
     try:
         detail = json.loads(text).get("detail", text)
     except (ValueError, AttributeError):
@@ -1630,8 +1829,8 @@ def fal_fail(what, code, text, rid=None, model=None, aid=None):
     msg = f"lift: {what} failed (HTTP {code}): {hide(os.environ.get('FAL_KEY', '').strip(), detail)[:400]}"
     if code in (401, 402, 403) or re.search(FAL_BROKE, str(detail)):
         msg += f"\nNot retried. {FAL_ACCOUNT}"
-    if rid:
-        msg += f"\nNothing more is charged by fetching it later: lift PROJECT {aid} --model {model} --resume {rid}"
+    if later:
+        msg += "\nNothing more is charged by fetching it later:\n" + later
     sys.exit(msg)
 
 
@@ -1640,23 +1839,36 @@ def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed
     request id, the picture's sha1, time and estimated price. One submit per call and never a retry, so a failure
     never charges twice; a timeout prints the request id for --resume, which only fetches. What was submitted (endpoint,
     parameters, the picture's sha1) waits in models/pending/<id>.json, so a resume files the model as what was asked
-    for, even if the picture was redrawn since. FAL_KEY is read from the environment and never written anywhere."""
+    for, even if the picture was redrawn or rejected since; while it waits, only force submits the id again. FAL_KEY is read from the environment and never written anywhere."""
     import base64, io
     from PIL import Image
     key = os.environ.get("FAL_KEY") or sys.exit("lift: FAL_KEY is not set. Make a key at https://fal.ai/dashboard/keys and "
                                                 "export it in your shell profile (e.g. ~/.zshrc); it is never written to the project.")
     src, glb, side = out_png(proj, aid), os.path.join(proj, "models", aid + ".glb"), os.path.join(proj, "models", aid + ".json")
     pending = os.path.join(proj, "models", "pending", aid + ".json")  # its own folder: "chest.pending" is an id too
-    if not os.path.exists(src):
+    asked = {}
+    if not resume:
+        lift_waits(proj, aid, pending, force)
+    elif os.path.exists(pending):
+        try:
+            asked = json.load(open(pending))
+        except ValueError:  # cut off while it was written: as good as none
+            pass
+    known = resume and asked.get("request_id") == resume  # submitted from here: the record says all, the picture may be gone
+    if not known and not os.path.exists(src):
         sys.exit(f"lift: no out/{aid}.png; draw it first")
-    sha = file_sha1(src)
-    if not resume and not force and os.path.exists(glb) and os.path.exists(side) and json.load(open(side)).get("source_sha1") == sha:
-        sys.exit(f"lift: models/{aid}.glb is already from this picture; --force 1 pays for it again")
+    sha = None if known else file_sha1(src)
+
+    def lifted():
+        if not force and os.path.exists(glb) and os.path.exists(side) and json.load(open(side)).get("source_sha1") == sha:
+            sys.exit(f"lift: models/{aid}.glb is already from this picture; --force 1 pays for it again")
+    if not resume:
+        lifted()
     params = {"resolution": resolution, "decimation_target": faces, "texture_size": 2048, "seed": seed}
     base, t = "https://queue.fal.run/" + "/".join(model.split("/")[:2]), time.time()
     if resume:
-        rid, asked = resume, json.load(open(pending)) if os.path.exists(pending) else {}
-        if asked.get("request_id") == rid:
+        rid = resume
+        if known:
             model, params, sha = asked["endpoint"], asked["params"], asked["source_sha1"]
             base = "https://queue.fal.run/" + "/".join(model.split("/")[:2])
         else:
@@ -1672,39 +1884,66 @@ def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed
         buf = io.BytesIO()
         im.save(buf, "PNG")
         body = {"image_url": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(), **params}
-        code, text = http("https://queue.fal.run/" + model, "Key " + key, body)  # the one call that costs money
-        if code != 200:
-            fal_fail("submit", code, text)
-        sub = json.loads(text)
-        rid, status_url, response_url = sub["request_id"], sub["status_url"], sub["response_url"]
-        os.makedirs(os.path.dirname(pending), exist_ok=True)
-        json.dump({"request_id": rid, "endpoint": model, "params": params, "source_sha1": sha}, open(pending, "w"), indent=1)
-        print(f"lift: submitted {aid} to {model}, request {rid}", flush=True)
+        try:
+            os.makedirs(os.path.dirname(pending), exist_ok=True)  # models/ too, before anything is paid
+        except OSError as e:
+            sys.exit(f"lift: cannot make {os.path.dirname(pending)}/ for the model ({e}); nothing was submitted")
+        with locked(os.path.dirname(pending), "lift"):  # only until it is noted: a second lift waits, then sees it
+            if not force:  # another lift may have submitted, or even finished, since
+                lift_waits(proj, aid, pending, force)
+                lifted()
+            code, text = http("https://queue.fal.run/" + model, "Key " + key, body)  # the one call that costs money
+            if code != 200:
+                fal_fail("submit", code, text)
+            sub = json.loads(text)
+            rid, status_url, response_url = sub["request_id"], sub["status_url"], sub["response_url"]
+            with contextlib.suppress(OSError):  # whoever read this is gone, or its log is full: it is paid for, so note it
+                print(f"lift: submitted {aid} to {model}, request {rid}", flush=True)  # first: the disk may fail next
+            try:
+                with open(pending + ".part", "w") as f:
+                    json.dump({"request_id": rid, "endpoint": model, "params": params, "source_sha1": sha}, f, indent=1)
+                os.replace(pending + ".part", pending)
+            except OSError as e:
+                discard(pending + ".part")
+                with contextlib.suppress(OSError):
+                    print(f"lift: the request could not be noted in {pending} ({e}); keep its id", flush=True)
+    later = fetch_later(proj, aid, model, rid, params)
     while True:
         code, text = http(status_url, "Key " + key)
         if code not in (200, 202):
-            fal_fail("status", code, text, rid, model, aid)
+            fal_fail("status", code, text, later)
         state = json.loads(text).get("status")
         if state == "COMPLETED":
             break
         if time.time() - t > timeout:
-            sys.exit(f"lift: still {state} after {timeout} s; fetch it later without paying again:\n"
-                     f"  lift PROJECT {aid} --model {model} --resume {rid}")
+            sys.exit(f"lift: still {state} after {timeout} s; fetch it later without paying again:\n{later}")
         time.sleep(FAL_POLL)
     code, text = http(response_url, "Key " + key)
     if code != 200 or "model_glb" not in text:
-        fal_fail("result", code, text, rid, model, aid)
+        fal_fail("result", code, text, later)
     os.makedirs(os.path.join(proj, "models"), exist_ok=True)
-    code, err = http(json.loads(text)["model_glb"]["url"], out=glb + ".part")  # a public file: no key
-    if code != 200:
-        fal_fail("download", code, err, rid, model, aid)
-    os.replace(glb + ".part", glb)
-    price = FAL_PRICE.get(model, {}).get(params["resolution"])
-    json.dump({"id": aid, "endpoint": model, "params": params, "request_id": rid, "source": f"out/{aid}.png",
-               "source_sha1": sha, "lifted": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(time.time() - t),
-               "price_usd": price}, open(side, "w"), indent=1)
-    if os.path.exists(pending) and json.load(open(pending)).get("request_id") == rid:
-        os.remove(pending)
+    part = f"{glb}.{os.urandom(4).hex()}.part"  # its own: another --resume may be fetching too while this one waits for the lock
+    try:
+        code, err = http(json.loads(text)["model_glb"]["url"], out=part)  # a public file: no key
+        if code != 200:
+            fal_fail("download", code, err, later)
+        if not whole_glb(part):
+            fal_fail("download", code, "what came is not a whole GLB file", later)
+        with locked(os.path.dirname(pending), "lift"):  # or a submit in between would lose its note
+            os.replace(part, glb)
+            price = FAL_PRICE.get(model, {}).get(params["resolution"])
+            json.dump({"id": aid, "endpoint": model, "params": params, "request_id": rid, "source": f"out/{aid}.png",
+                       "source_sha1": sha, "lifted": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(time.time() - t),
+                       "price_usd": price}, open(side, "w"), indent=1)
+            try:
+                with open(pending, "rb") as f:
+                    mine = f'"{rid}"'.encode() in f.read()  # not a newer one, submitted with --force meanwhile; it may be cut off
+                if mine:
+                    os.remove(pending)
+            except OSError:
+                pass
+    finally:
+        discard(part)
     print(f"models/{aid}.glb\t{os.path.getsize(glb) // 1024} KB\t{round(time.time() - t)} s\t~${price}\t"
           f"next: turn PROJECT models/{aid}.glb NAME --kind K")
 
@@ -1925,6 +2164,9 @@ def explore(proj, subjects=(), kind=None):
     lks, old = looks(blocks), [a for a in assets.values() if a.get("look")]
     if not lks:
         sys.exit("explore: style.md has no '## look: NAME' sections")
+    odd = [s for s in subjects if not all(x.strip() for x in s.partition("="))]
+    if odd:
+        sys.exit("explore: --subject wants NAME=\"what it is\", not " + ", ".join(map(repr, odd)))
     kind = kind or next((a["kind"] for a in old), None)
     subs = ({n: (t, kind) for n, t in (s.split("=", 1) for s in subjects)} or
             {a["id"][len(a["look"]) + 1:]: (a["subject"], a["kind"]) for a in old})
@@ -1984,9 +2226,7 @@ def drop(proj, names):
             moved.append((aid, put_aside(proj, aid, "dropped")))
     except OSError as e:
         for aid, dst in moved:  # all or nothing, so the same command works once the cause is gone
-            for ext in (".png", ".json"):
-                if os.path.exists(dst + ext):
-                    os.replace(dst + ext, out_png(proj, aid)[:-4] + ext)
+            put_back(proj, aid, dst)
         save(entries)
         sys.exit(f"explore: nothing dropped, cannot move pictures to _rejected/ ({e})")
     print(f"dropped {', '.join(names)}: {len(gone)} entries" + (f", {len(drawn)} pictures moved to _rejected/<id>.dropped.png" if drawn else ""))
@@ -2103,19 +2343,111 @@ def narrow(proj, picks, dest):
         print("where a ref is like its subject (two monsters), or shows it, point \"from\" at another anchor in assets.json before run")
 
 
-if __name__ == "__main__":
-    argv, opts, pos, puts = sys.argv[1:], {}, [], []
-    if len(argv) < 2 or argv[0] in ("-h", "--help"):
-        sys.exit(__doc__)
-    i = 0
+# ---------- the command line ----------
+
+def switch(v):
+    if v not in ("0", "1"):
+        raise ValueError("takes 0 or 1")
+    return v == "1"
+
+
+def whole(v, least=0):
+    if not re.fullmatch(r"\d+", v) or int(v) < least:
+        raise ValueError(f"takes a whole number, {least} or more")
+    return int(v)
+
+
+def count(v):
+    return whole(v, 1)
+
+
+def number(v):
+    if not re.fullmatch(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?", v):
+        raise ValueError("takes a number")
+    return float(v)
+
+
+def text(v):
+    return v
+
+
+def many(v):
+    return [v]
+
+
+# What each command takes: the words after PROJECT ([...]: may be left out, ...: any number of them) and its options.
+# The usage at the top says the same to people and agents; test_prax.py compares the two.
+TAKES = {
+    "run": ("", {"only": str, "par": count, "wait": whole, "stale": switch, "effort": str, "backend": str, "model": str, "edit": str}),
+    "status": ("", {}),
+    "lint": ("", {}),
+    "check": ("[ID...]", {}),
+    "sheet": ("OUT.png ITEM...", {"h": count, "bg": str}),
+    "scene": ("OUT.png", {"size": str, "fill": str, "tile": switch, "put": many, "say": text, "pixel": count}),
+    "bake": ("", {"only": str, "force": switch}),
+    "motion": ("ID|SEQ NAME", {"bob": number, "frames": count, "swap": str, "ms": count}),
+    "export": ("", {"out": str, "max": count, "pad": whole, "extrude": whole, "godot": switch}),
+    "turn": ("MODEL.glb NAME", {"kind": str, "views": count, "angle": number, "ortho": switch, "size": count, "action": str,
+                                "fps": number, "light": str, "exposure": number}),
+    "lift": ("ID", {"model": str, "resolution": count, "faces": count, "seed": whole, "resume": str, "timeout": whole, "force": switch}),
+    "take": ("ID [IMAGE.png]", {}),
+    "describe": ("PIC...", {"ask": text, "effort": str}),
+    "ref": ("URL NAME", {"note": text}),
+    "cut": ("IMAGE", {"grid": str, "box": str, "inset": number, "name": str}),
+    "serve": ("", {"port": whole, "minutes": number}),
+    "explore": ("", {"kind": str, "subject": many, "drop": str}),
+    "matrix": ("OUT.png", {"h": count}),
+    "narrow": ("LOOK[,LOOK] NEWDIR", {}),
+}
+
+
+def command_line(argv):
+    """argv -> (command, [PROJECT, ...], {option: value}). Anything a command does not take stops it here, by name."""
+    cmd = argv[0]
+    if cmd not in TAKES:
+        sys.exit(f"prax.py: no command {cmd!r}; there are {', '.join(TAKES)}")
+    words, takes = ["PROJECT", *TAKES[cmd][0].split()], TAKES[cmd][1]
+    pos, opts, i = [], {}, 1
     while i < len(argv):
-        if argv[i].startswith("--"):
-            key, val = argv[i][2:], argv[i + 1]
-            puts.append(val) if key in ("put", "subject") else opts.__setitem__(key, val)
-            i += 2
-        else:
-            pos.append(argv[i]); i += 1
-    cmd, proj = pos[0], pos[1]
+        word, i = argv[i], i + 1
+        if word in ("-h", "--help"):
+            sys.exit(__doc__)
+        if not word.startswith("--"):
+            pos.append(word)
+            continue
+        key, given, val = word[2:].partition("=")
+        if key not in takes:
+            sys.exit(f"{cmd}: no option --{key}; " + (f"it takes --{', --'.join(takes)}" if takes else "it takes none"))
+        free = takes[key] in (text, many)  # words for people: they may start with --, unless that is the next option
+        if not given:
+            if i == len(argv) or argv[i].startswith("--") and (not free or argv[i][2:].partition("=")[0] in takes):
+                sys.exit(f"{cmd}: --{key} has no value" + (f" (if {argv[i]!r} is the value, write --{key}={argv[i]!r})" if i < len(argv) else ""))
+            val, i = argv[i], i + 1
+        if not val:
+            sys.exit(f"{cmd}: --{key} is empty")
+        try:
+            val = takes[key](val)
+        except ValueError as e:
+            sys.exit(f"{cmd}: --{key} {e}, not {val!r}")
+        if key in opts and takes[key] is not many:
+            sys.exit(f"{cmd}: --{key} is there twice; give it once" + (", as a,b" if key in ("only", "drop") else ""))
+        opts[key] = opts.get(key, []) + val if takes[key] is many else val
+    need = [w for w in words if not w.startswith("[")]
+    if len(pos) < len(need):
+        sys.exit(f"{cmd}: {need[len(pos)].rstrip('.')} is missing; it goes {cmd} {' '.join(words)}")
+    if len(pos) > len(words) and "..." not in words[-1]:
+        sys.exit(f"{cmd}: {pos[len(words)]!r} is one word too many; it goes {cmd} {' '.join(words)} "
+                 "(a list is one word: a,b; a text with spaces needs quotes)")
+    if "" in pos:
+        sys.exit(f"{cmd}: {words[min(pos.index(''), len(words) - 1)].strip('[].')} is empty")
+    return cmd, pos, opts
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        sys.exit(__doc__)
+    cmd, pos, opts = command_line(sys.argv[1:])
+    proj = pos[0]
     if cmd == "run":
         run(proj, opts)
     elif cmd == "status":
@@ -2126,48 +2458,43 @@ if __name__ == "__main__":
         print("\n".join([f"error: {x}" for x in e] + [f"warn: {x}" for x in w]) or "ok")
         sys.exit(1 if e else 0)
     elif cmd == "check":
-        check(proj, pos[2:])
+        check(proj, pos[1:])
     elif cmd == "sheet":
-        sheet(proj, pos[2], pos[3:], int(opts.get("h", 300)), opts.get("bg", "#808080"))
+        sheet(proj, pos[1], pos[2:], opts.get("h", 300), opts.get("bg", "#808080"))
     elif cmd == "scene":
-        scene(proj, pos[2], opts.get("size", "1280x720"), opts.get("fill"), puts, opts.get("say"), int(opts.get("pixel", 1)), opts.get("tile") == "1")
+        scene(proj, pos[1], opts.get("size", "1280x720"), opts.get("fill"), opts.get("put", ()), opts.get("say"), opts.get("pixel", 1),
+              opts.get("tile", False))
     elif cmd == "bake":
         bake(proj, opts)
     elif cmd == "motion":
-        motion(proj, pos[2], pos[3], float(opts.get("bob", 0)), int(opts.get("frames", 4)), opts.get("swap", ""),
-               int(opts.get("ms", 125)))
+        motion(proj, pos[1], pos[2], opts.get("bob", 0), opts.get("frames", 4), opts.get("swap", ""), opts.get("ms", 125))
     elif cmd == "export":
-        export(proj, opts.get("out"), int(opts.get("max", 2048)), int(opts.get("pad", 2)), int(opts.get("extrude", 1)),
-               opts.get("godot", "0") not in ("0", ""))
+        export(proj, opts.get("out"), opts.get("max", 2048), opts.get("pad", 2), opts.get("extrude", 1), opts.get("godot", False))
     elif cmd == "turn":
-        turn(proj, pos[2], pos[3], opts.get("kind") or sys.exit("turn: --kind KIND (a '## kind:' in style.md)"),
-             int(opts.get("views", 8)), float(opts.get("angle", 30)), opts.get("ortho", "1") not in ("0", ""),
-             int(opts.get("size", 512)), opts.get("action"), float(opts.get("fps", 12)), opts.get("light", "soft"),
-             float(opts.get("exposure", 0)))
+        turn(proj, pos[1], pos[2], opts.get("kind") or sys.exit("turn: --kind KIND (a '## kind:' in style.md)"),
+             opts.get("views", 8), opts.get("angle", 30.0), opts.get("ortho", True), opts.get("size", 512), opts.get("action"),
+             opts.get("fps", 12.0), opts.get("light", "soft"), opts.get("exposure", 0.0))
     elif cmd == "lift":
-        lift(proj, pos[2], opts.get("model", "fal-ai/trellis-2"), int(opts.get("resolution", 1024)),
-             int(opts.get("faces", 50000)), int(opts.get("seed", 1)), opts.get("resume"), int(opts.get("timeout", 600)),
-             opts.get("force", "0") not in ("0", ""))
+        lift(proj, pos[1], opts.get("model", "fal-ai/trellis-2"), opts.get("resolution", 1024), opts.get("faces", 50000), opts.get("seed", 1),
+             opts.get("resume"), opts.get("timeout", 600), opts.get("force", False))
     elif cmd == "take":
-        take(proj, pos[2], pos[3] if len(pos) > 3 else None)
+        take(proj, *pos[1:])
     elif cmd == "describe":
-        describe(proj, pos[2:], opts["ask"], opts.get("effort", "medium"))
+        describe(proj, pos[1:], opts.get("ask") or sys.exit("describe: --ask \"what to write\" is missing"), opts.get("effort", "medium"))
     elif cmd == "ref":
-        ref(proj, pos[2], pos[3], opts.get("note", ""))
+        ref(proj, pos[1], pos[2], opts.get("note", ""))
     elif cmd == "cut":
-        cut(proj, pos[2], opts["grid"], opts.get("box"), opts.get("name"), float(opts.get("inset", 0)))
+        cut(proj, pos[1], opts.get("grid") or sys.exit("cut: --grid COLUMNSxROWS is missing"), opts.get("box"), opts.get("name"), opts.get("inset", 0.0))
     elif cmd == "explore":
         if "drop" in opts:
-            if puts or "kind" in opts:
+            if "subject" in opts or "kind" in opts:
                 sys.exit("explore: --drop goes alone; add subjects in a second call")
             drop(proj, opts["drop"].split(","))
         else:
-            explore(proj, puts, opts.get("kind"))
+            explore(proj, opts.get("subject", ()), opts.get("kind"))
     elif cmd == "matrix":
-        matrix(proj, pos[2], int(opts.get("h", 240)))
+        matrix(proj, pos[1], opts.get("h", 240))
     elif cmd == "narrow":
-        narrow(proj, pos[2].split(","), pos[3])
+        narrow(proj, pos[1].split(","), pos[2])
     elif cmd == "serve":
-        serve(proj, int(opts.get("port", 8765)), float(opts.get("minutes", 0)))
-    else:
-        sys.exit(__doc__)
+        serve(proj, opts.get("port", 8765), opts.get("minutes", 0))

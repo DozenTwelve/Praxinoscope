@@ -15,7 +15,7 @@ baked/<id>.png  the picture as the game uses it (bake)
 baked/<seq>.*   a sequence: .sheet.png + .sheet.json (for the engine), .gif and .onion.png (for people)
 export/atlas*   everything baked, packed for the engine (export)
 models/<id>.glb a 3D model lifted from out/<id>.png (lift); models/<id>.json says how and from which picture; models/pending/<id>.json: a submit not fetched yet (lift --resume)
-_rejected/      rejected pictures, the reason in the name: <id>.<reason>.png
+_rejected/      earlier pictures with their json, the reason in the name: <id>.<reason>.png, <reason>2 … (rejected; stale; dropped; replaced: by take)
 ```
 
 ## style.md
@@ -48,7 +48,8 @@ A kind's `spec` is for `check`: `ar` aspect ratio (±5%), `alpha` must have a tr
 
 `bake` is for `bake`, which turns the model's picture into the game's, written to `baked/<id>.png` (`out/` always keeps the original). Pictures with transparency are first cropped to the subject, then scaled keeping their shape:
 - `ar`: crop the middle to a fixed frame first (cards: `"5:7"`); Codex picks its own size near the one asked
-- size: `size` long side, `h` height or `w` width, in pixels; `resample`: `"box"` for pixel art, lanczos by default
+- size: `size` long side, `h` height or `w` width, in pixels; `resample`: `"box"` for pixel art, `"nearest"` to take single pixels, lanczos by default
+- `crop`: `false` keeps the whole picture with its empty margin, for a sequence too
 - colour: `palette`, a list of hex colours (fixed palette for pixel art), or `colors`, a count
 - `alpha`: a threshold; transparency becomes all or nothing (pixel art)
 - `seamless`: for tiles; blends in a copy shifted by half so it always tiles
@@ -73,7 +74,7 @@ Frames of one animation share `"seq": "girl.walk"` (frame order is manifest orde
 
 Exploration entries carry `"look": "NAME"` (a `## look: NAME` in `style.md`) and are written by `explore`, not by hand; `lint` reports a look that is not there.
 
-`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix; they name files, so `lint` refuses one with a slash or anything else a file name cannot have on macOS, Linux or Windows. To redraw one: move it to `_rejected/<id>.<reason>.png`, change `subject` or `style.md`, `run`. When the old picture should guide its redraw ("same key, older shape"), copy it into `anchors/` and point `from` there, not into `_rejected/`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1` redraws it.
+`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix; they name files, so `lint` refuses one with a slash or anything else a file name cannot have on macOS, Linux or Windows. To redraw: move both `out/<id>.png` and `out/<id>.json` to `_rejected/<id>.<reason>.png` and `.json`, never over an earlier one (`<reason>2`, `<reason>3` …; reject on the page does all this), change `subject` or `style.md`, then `run --only` those ids: a bare `run` draws every entry without a picture, also those that have not passed the pilot. When the old picture should guide its redraw ("same key, older shape"), copy it into `anchors/` and point `from` there, not into `_rejected/`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1 --only` those ids redraws it (without `--only` it also draws every entry not drawn yet).
 
 Entries made by `turn` carry `"render"` instead of being drawn: [3d.md](3d.md).
 

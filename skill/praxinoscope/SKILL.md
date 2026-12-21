@@ -50,11 +50,11 @@ The agent cannot tell whether something "belongs to this family" (doomer test: t
 3. **Pilot**: 2–5 of each kind first; the person sees sheets and previews before the bulk run.
 4. **Spot check**: after the bulk run, a sheet per family.
 
-When the person asks straight away for a trial batch ("draw a few to try"), don't stop to ask first. Before the first `run`, in one message, state the entry point, the references (none: say the look is the model's first picture, and offer to explore at gate 3), the assumed display size and the viewpoint you chose; then draw the pilot. At gate 3 put the references sheet next to the pilot and the baked pictures, and let the person confirm or overturn every assumption there.
+When the person asks straight away for a trial batch ("draw a few to try"), don't stop to ask first if Codex draws (their own quota). **A backend that charges per picture needs a yes before its first `run`**: say how many pictures, which model, about what cost, unless a budget they gave covers it; redraws and explorations count against it. Before the first `run`, in one message, state the entry point, the references (none: say the look is the model's first picture, and offer to explore at gate 3), the assumed display size and the viewpoint you chose; then draw the pilot. At gate 3 put the references sheet next to the pilot and the baked pictures, and let the person confirm or overturn every assumption there.
 
 Between gates the agent runs on its own: draw, `check`, compare against the style pack, redraw what is plainly broken. If the person says "it's all yours", gates can be skipped, but note which ones and have them looked at afterwards.
 
-**Every "no" from the person becomes a rule in that project's style pack**: write it into `style.md` with a reason, bump the version, redraw, and show old and new side by side. A rule about one game's taste stays in that game's `style.md`; it does not belong in this skill.
+**Write down every "no" from the person**: about one picture, change its `subject`; about the kind, a rule with its reason in `style.md`, version bumped. Redraw those ids and show old and new side by side. One game's taste stays in its `style.md`, never in this skill.
 
 ## Two kinds of consistency, opposite use of references
 
@@ -115,36 +115,36 @@ The frame for this kind: aspect, composition, transparent background … {settin
 The script is this skill's `scripts/prax.py`.
 
 ```sh
-python3 prax.py run PROJECT --par 2 --wait 1800      # draw everything not drawn yet; --only a,b for just those
-python3 prax.py run PROJECT --stale 1                  # move stale pictures to _rejected/<id>.stale.png and redraw
-python3 prax.py status PROJECT                         # drawn, blocked, stale, manifest mistakes
-python3 prax.py serve PROJECT [--minutes 60]          # the asset library at http://127.0.0.1:8765: keep / reject / accept
-python3 prax.py take PROJECT ID [PICTURE]              # Codex drawing in its own session: the prompt, then file the picture
-python3 prax.py describe PROJECT refs/a.png refs/b.png --ask "…"   # Codex looks and writes; no Codex: do it yourself
-uv run --with pillow prax.py ref PROJECT URL NAME --note "…"      # one reference from the web, source recorded
+python3 prax.py run PROJECT --par 2 --wait 1800  # draw everything not drawn yet; --only a,b for just those
+python3 prax.py run PROJECT --stale 1  # move stale pictures to _rejected/ and redraw them
+python3 prax.py status PROJECT  # drawn, blocked, stale, manifest mistakes
+python3 prax.py serve PROJECT [--minutes 60]  # the asset library at http://127.0.0.1:8765: keep / reject / accept
+python3 prax.py take PROJECT ID [PICTURE.png]  # Codex drawing in its own session: the prompt, then file the picture
+python3 prax.py describe PROJECT refs/a.png refs/b.png --ask "…"  # Codex looks and writes; no Codex: do it yourself
+uv run --with pillow prax.py ref PROJECT URL NAME --note "…"  # one reference from the web, source recorded
 uv run --with pillow prax.py cut PROJECT IMAGE --grid 6x4 --box x0,y0,x1,y1 --inset 0.03
-python3 prax.py lint PROJECT                           # manifest only: missing refs, duplicates, cycles, unknown kind, roles
-uv run --with pillow prax.py check PROJECT             # aspect, transparency, edges, tile seams, silhouette drift
+python3 prax.py lint PROJECT  # manifest only: missing refs, duplicates, cycles, unknown kind, roles
+uv run --with pillow prax.py check PROJECT  # aspect, transparency, edges, tile seams, silhouette drift
 uv run --with pillow prax.py sheet PROJECT out.png anchors/a.png / girl girl.cry girl.smile --h 300
 uv run --with pillow prax.py scene PROJECT shot.png --fill bg.room-night --put girl:640:720:600 --say "Her|…"
-uv run --with pillow prax.py bake PROJECT              # game-size pictures per the bake: lines; --only, --force 1
-uv run --with pillow prax.py motion PROJECT girl girl.idle --bob 0.03 --frames 6       # frames made in code
+uv run --with pillow prax.py bake PROJECT  # game-size pictures per the bake: lines; --only, --force 1
+uv run --with pillow prax.py motion PROJECT girl girl.idle --bob 0.03 --frames 6  # frames made in code
 uv run --with pillow prax.py motion PROJECT girl.walk girl.walk.red --swap ff2d95:c8102e  # recolour, exact hex
-uv run --with pillow prax.py export PROJECT --max 2048 --pad 2 --godot 1   # atlas pages + JSON for the engine
-python3 prax.py explore PROJECT --kind probe --subject hero="…" --subject coin="…"   # every look x subject
-uv run --with pillow prax.py matrix PROJECT matrix.png --h 240   # looks x subjects, labelled, gaps kept
-python3 prax.py narrow PROJECT woodblock ../pack                  # picked look(s) -> a new style pack's start
-python3 prax.py turn PROJECT models/fox.glb fox --kind fox --views 8 --angle 30 --action Walk --fps 12   # Blender, not Codex
-uv run --with pillow prax.py lift PROJECT chest       # out/chest.png -> models/chest.glb on fal.ai (FAL_KEY); --resume REQUEST_ID
+uv run --with pillow prax.py export PROJECT --max 2048 --pad 2 --godot 1  # atlas pages + JSON for the engine
+python3 prax.py explore PROJECT --kind probe --subject hero="…" --subject coin="…"  # every look x subject
+uv run --with pillow prax.py matrix PROJECT matrix.png --h 240  # looks x subjects, labelled, gaps kept
+python3 prax.py narrow PROJECT woodblock ../pack  # picked look(s) -> a new style pack's start
+python3 prax.py turn PROJECT models/fox.glb fox --kind fox --views 8 --angle 30 --action Walk --fps 12  # Blender, not Codex
+uv run --with pillow prax.py lift PROJECT chest  # out/chest.png -> models/chest.glb on fal.ai (FAL_KEY); --resume REQUEST_ID
 ```
 
-To redraw one: move it to `_rejected/<id>.<reason>.png`, change `subject` or `style.md`, `run`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1` redraws it.
+To redraw: move `out/<id>.png` and `.json` to `_rejected/<id>.<reason>.*` (`<reason>2` if taken), change `subject` or `style.md`, `run --only ID,ID`; a bare `run` also draws what has not passed the pilot. An entry named in "may have been charged" is sent again only if the person says so. After changing the style pack or the manifest, `status` lists what is stale; `run --stale 1 --only` those ids.
 
 ## After each batch
 
 1. `check`, a `sheet` per family, `scene` for a few typical frames.
-2. Look first yourself; move the plainly broken to `_rejected/` with a reason and redraw.
+2. Look first yourself; redraw the plainly broken (above).
 3. Write "lessons from this batch" in `style.md` or the project notes: what drifted and how it was fixed.
 4. Start `serve` (or show sheets and previews) and wait for the person.
 
-**After a review, read the new lines in `review.tsv`: for each reject, decide whether it is about that picture (change its `subject`) or the whole kind (a rule in `style.md`, version bumped), then `run`.**
+**After a review, read the new lines in `review.tsv`: for each reject, decide whether it is about that picture or the whole kind, then `run --only` the rejected ids; it stops and names any stale base they also need.**

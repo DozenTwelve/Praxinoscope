@@ -11,7 +11,11 @@
 | `fal` | image models on fal.ai, one or two endpoints per project | `FAL_KEY` (the same as for `lift`) | per picture or megapixel, from fal credit |
 | `openai` | any server with the OpenAI images API, such as a self-hosted vLLM-Omni | `PRAX_IMAGE_URL` (`http://localhost:8000/v1`), `PRAX_IMAGE_KEY` if it wants a key | the server's |
 
-**Codex is the only backend this skill's lessons were learned on.** Models differ a lot in how well they follow references: one person gave Flux Klein the same reference pictures and got far worse results than with Codex. So with a new model draw one pilot batch, with at least one entry that keeps something from another picture, and show it to the person before a large run.
+**Codex is the only backend this skill's lessons were learned on.** Models differ a lot in how well they follow references: one person gave Flux Klein the same reference pictures and got far worse results than with Codex. So with a new model, once the money is agreed (below), draw one pilot batch, with at least one entry that keeps something from another picture, and show it to the person before a large run.
+
+## Ask before the first paid picture
+
+Drawing "a few to try" without asking is for Codex only, which uses the person's own quota. With a backend that charges per picture (OpenRouter, fal, a paid server), before the first `run` say how many pictures, which model and about what they cost together (the model's page has the price; say so when you cannot find it), and wait for a yes. If the person already gave a budget that covers it, go ahead. Redraws and explorations come out of the same budget: keep count, and ask again before going over it.
 
 ## Choosing
 
@@ -23,7 +27,7 @@ spec: {"backend": "openrouter", "model": "google/gemini-nano-banana-3"}
 The style paragraph …
 ```
 
-For one run only: `prax.py run PROJECT --backend openrouter --model google/gemini-nano-banana-3 --only a,b`. To compare models, copy the project into a new folder per model without `out/`, `baked/` and `log.tsv` (keep `anchors/`, `refs/` and whatever else a `from` points at), `run` each with `--only` a few entries, and put the results in one `sheet` (it takes full paths to pictures too).
+For one run only: `prax.py run PROJECT --backend openrouter --model google/gemini-nano-banana-3 --only a,b`. The next `run` without them goes back to the project's choice, or to Codex: once a model is chosen, write the `spec:` line before going on. To compare models, copy the project into a new folder per model without `out/`, `baked/` and `log.tsv` (keep `anchors/`, `refs/` and whatever else a `from` points at), `run` each with `--only` a few entries, and put the results in one `sheet` (it takes full paths to pictures too).
 
 Changing the backend or the model makes nothing stale: what is drawn stays, only new pictures and redraws come from the new model. A family drawn by two models may not look like one batch; look at a sheet. `run` never changes to another backend by itself: when the chosen one is not ready, it stops and says what is missing.
 
@@ -61,7 +65,7 @@ Prompts and reference pictures go to fal, and the drawn picture gets a public, h
 
 ## A self-hosted server
 
-Start the server, export `PRAX_IMAGE_URL` with the `/v1`, then `run --backend openai`. An entry with references goes to `/images/edits`, one without to `/images/generations`; a model that only edits or only generates fails on the other kind. This is made for servers like vLLM-Omni, which take any size and repeated `image` fields; OpenAI's own API is not tested (its GPT Image models are on OpenRouter). With one model on the server, `model` can be left out. One GPU draws one picture at a time: use `--par 1`, since a request gets 20 minutes, waiting in line included.
+Start the server, export `PRAX_IMAGE_URL` with the `/v1`, write `spec: {"backend": "openai"}` under `## style` (with `"model"` when the server has several), then `run`. An entry with references goes to `/images/edits`, one without to `/images/generations`; a model that only edits or only generates fails on the other kind. This is made for servers like vLLM-Omni, which take any size and repeated `image` fields; OpenAI's own API is not tested (its GPT Image models are on OpenRouter). With one model on the server, `model` can be left out. One GPU draws one picture at a time: use `--par 1`, since a request gets 20 minutes, waiting in line included.
 
 ## What differs between models
 
@@ -77,8 +81,10 @@ Start the server, export `PRAX_IMAGE_URL` with the `/v1`, then `run --backend op
 In `log.tsv`, besides `ok`, `FAIL` (not charged; tried twice in all) and `BLOCKED` (moderation, not retried):
 
 - `LIMIT`: too many requests, or the server is busy. The batch stops; with `--wait` it waits and goes on. Edits to `style.md` and `assets.json` meanwhile count from the next `run`; don't change reference pictures during a batch.
-- `STOP`: the key was refused, or the credit or the key's limit is used up. The batch stops at once, also under `--wait`, and says what to do.
-- `UNSURE`: the request timed out or was cut off, the server failed in a way its documentation does not call free (for a self-hosted server any 5xx but 503 and 529), or what came back could not be filed (it is then kept in `_rejected/`, if the disk lets it). It may have been charged, so this run does not send it again, but the next `run` would. Ask the person first (the account's activity page or the server's log shows whether it was charged); until they answer, run the others with `--only`.
+- `STOP`: the key was refused, or the credit or the key's limit is used up. The batch stops at once, also under `--wait`, and says what to do. It can have been charged too (a refusal with a cost, a picture that could not be filed).
+- `UNSURE`: the request timed out or was cut off, the server failed in a way its documentation does not call free (for a self-hosted server any 5xx but 503 and 529), or what came back could not be filed (it is then kept in `_rejected/`, if the disk lets it). This run does not send it again, but the next `run` would.
+
+**An entry that `run` names under "may have been charged", `UNSURE` or `STOP`, is sent again only when the person says so.** Look for its picture in `_rejected/` first (`<id>.unfiled-…`); the account's activity page or the server's log shows whether it was charged. Until they answer, run the others with `--only`.
 
 Three failures (`FAIL` or `UNSURE`) in a row stop the batch: find out why from `log.tsv` before running anything again.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Self-check for prax.py's local parts (no Codex calls):  uv run --with pillow test_prax.py"""
-import glob, json, os, sys, tempfile
+import glob, json, os, shutil, sys, tempfile
 
 from PIL import Image, ImageChops, ImageDraw
 
@@ -507,6 +507,10 @@ def test_explore_drops_a_subject_and_keeps_its_pictures():
     run = lambda *a: subprocess.run([sys.executable, prax.__file__, "explore", d, *a], capture_output=True, text=True)
     p = run("--drop", "hero", "--subject", "bell=a bell")
     assert p.returncode and "--drop goes alone" in p.stderr and len(prax.load(d)[2]) == 3, p
+    before = json.load(open(path))
+    for slip in ("hero=", "=a hero", "hero"):  # an empty text would have replaced every hero's description
+        p = run("--subject", slip)
+        assert p.returncode and "NAME=" in p.stderr and json.load(open(path)) == before, p
     assert run("--drop", "hero").returncode == 0 and prax.load(d)[2] == {}
 
 
@@ -931,6 +935,61 @@ def test_take_files_a_session_picture_like_run():
     assert prax.stale(d, blocks, assets) == {"base": "prompt changed"}
 
 
+def test_take_keeps_the_picture_an_id_already_has():
+    # review of 0.2.0: take over a drawn id overwrote the picture and its prompt; eight bytes of a PNG were enough
+    d = project("## kind: s\nx\n", [{"id": "a", "kind": "s", "subject": "x"}, {"id": "b", "kind": "s", "subject": "y"}])
+    read, there = lambda f: open(os.path.join(d, f), "rb").read(), lambda f: sorted(os.listdir(os.path.join(d, f)))
+    new = lambda name, colour: Image.new("RGB", (40, 40), colour).save(os.path.join(d, name)) or os.path.join(d, name)
+    prax.take(d, "a", new("one.png", "red"))
+    one, two = read("out/a.png"), new("two.png", "blue")
+    side = read("out/a.json")
+    whole = read("two.png")
+    for bad in (whole[:8], whole[:-1], whole[:-12], whole[:60] + b"?" + whole[61:], b"GIF89a"):
+        open(os.path.join(d, "bad.png"), "wb").write(bad)
+        try:
+            prax.take(d, "a", os.path.join(d, "bad.png"))
+            assert False, "took half a PNG"
+        except SystemExit as e:
+            assert "not a whole PNG" in str(e)
+        assert read("out/a.png") == one and read("out/a.json") == side and not os.path.exists(os.path.join(d, "_rejected"))
+    real = prax.record, prax.os.replace
+
+    def half(proj, a, *rest, **kw):
+        open(prax.out_png(proj, a["id"]), "w").write("half")
+        raise OSError("disk full")
+
+    def no_json(src, dst):
+        if dst.endswith("replaced.json"):
+            raise OSError("no room")
+        real[1](src, dst)
+    def broken(*a, **kw):
+        raise KeyError("from")
+    for prax.record, prax.os.replace in ((half, real[1]), (broken, real[1]), (real[0], no_json)):  # whatever fails, the old pair is back
+        try:
+            prax.take(d, "a", two)
+            assert False
+        except (SystemExit, OSError, KeyError):
+            pass
+        finally:
+            prax.record, prax.os.replace = real
+        assert read("out/a.png") == one and read("out/a.json") == side and there("_rejected") == []
+    prax.record = half
+    try:
+        prax.take(d, "b", two)
+        assert False
+    except SystemExit:
+        assert there("out") == ["a.json", "a.png"]  # a new id: half a record does not look drawn
+    finally:
+        prax.record = real[0]
+    prax.take(d, "a", two)
+    prax.take(d, "a", prax.out_png(d, "a"))  # its own source
+    assert read("out/a.png") == whole and read("_rejected/a.replaced.png") == one and read("_rejected/a.replaced.json") == side
+    assert there("_rejected") == ["a.replaced.json", "a.replaced.png", "a.replaced2.json", "a.replaced2.png"]
+    os.remove(os.path.join(d, "out", "a.json"))
+    prax.take(d, "a", prax.out_png(d, "a"))  # drawn straight into out/, never filed: nothing to keep
+    assert len(there("_rejected")) == 4 and read("out/a.png") == whole and os.path.exists(os.path.join(d, "out", "a.json"))
+
+
 FAKE_CODEX = r'''#!%s
 # a stand-in for codex exec: counts its calls, fails the first FAKE_FAILS of them, else draws a new out.png and
 # ends with a JSON line cut off half way, as a timeout leaves it
@@ -986,6 +1045,205 @@ def test_run_survives_a_cut_off_line_and_keeps_every_stale_picture():
     fake_codex(test)
 
 
+def test_the_usage_and_the_command_line_name_the_same_options():
+    # review of 0.2.0: --effort was accepted and in no usage; what the usage prints is the contract
+    import re
+    said = {}
+    for line in prax.__doc__.split("PROJECT is a folder")[0].split("\nA number or word shown")[0].splitlines():
+        cmd = re.search(r"prax\.py ([a-z]+) ", line)
+        now = cmd.group(1) if cmd else now if said else None
+        if now:
+            said.setdefault(now, set()).update(re.findall(r"--([a-z]+)", line.replace("--with pillow", "")))
+    assert said == {cmd: set(takes) for cmd, (_, takes) in prax.TAKES.items()}
+
+
+def test_a_wrong_command_stops_and_names_the_slip():
+    # review of 0.2.0: --onyl a, --only=a and --only "" each drew the whole project, and --stale 0 redrew
+    def wrong(*argv):
+        try:
+            got = prax.command_line(list(argv))
+        except SystemExit as e:
+            return str(e)
+        assert False, got
+    for argv, word in ((("run", "P", "--onyl", "a"), "--onyl"), (("run", "P", "--godot", "1"), "--godot"), (("run", "P", "--only"), "--only has no value"),
+                       (("run", "P", "--only", "--par", "1"), "--only has no value"), (("run", "P", "--only", ""), "--only is empty"),
+                       (("run", "P", "--only="), "--only is empty"), (("run", "P", "a"), "'a' is one word too many"),
+                       (("run", "P", "--only", "a,", "b"), "'b' is one word too many"), (("run", "P", "--only", "a", "--only", "b"), "twice"),
+                       (("run", "P", "--stale", "yes"), "--stale takes 0 or 1"), (("run", "P", "--par", "0"), "1 or more"),
+                       (("run", "P", "--wait", "-5"), "0 or more"), (("run",), "PROJECT is missing"), (("run", ""), "PROJECT is empty"),
+                       (("draw", "P"), "'draw'"), (("motion", "P", "a"), "NAME is missing"), (("sheet", "P", "o.png"), "ITEM is missing"),
+                       (("motion", "P", "a", "b", "--bob", "much"), "takes a number"), (("describe", "P", "a.png", "--ask", "--effort", "low"), "--ask has no value"),
+                       (("explore", "P", "--kind", "a", "--subject", "x=y", "--kind", "b"), "--kind is there twice"), (("scene", "P", "o.png", "--tile", "2"), "0 or 1"),
+                       (("scene", "P", "o.png", "--say="), "--say is empty"), (("scene", "P", "o.png", "--put", ""), "--put is empty")):
+        assert word in wrong(*argv), (argv, wrong(*argv))
+    assert prax.command_line(["run", "P", "--only=a,b", "--par", "2", "--stale", "0"]) == ("run", ["P"], {"only": "a,b", "par": 2, "stale": False})
+    assert prax.command_line(["scene", "P", "o.png", "--say", "--A=B|--no--", "--put", "a:1:2:3", "--put=b:1:2:3"])[2] == \
+        {"say": "--A=B|--no--", "put": ["a:1:2:3", "b:1:2:3"]}  # a person's words may look like an option
+    assert prax.command_line(["explore", "P", "--subject", "--x=a=b", "--subject=c=--d"])[2] == {"subject": ["--x=a=b", "c=--d"]}
+    assert prax.command_line(["describe", "P", "a.png", "--ask=--effort?"])[2] == {"ask": "--effort?"}
+    assert prax.command_line(["turn", "P", "m.glb", "n", "--ortho", "0", "--exposure", "-1"])[2] == {"ortho": False, "exposure": -1.0}
+
+
+def test_a_slip_in_only_draws_nothing_and_zero_is_off():
+    import subprocess
+
+    def test(d, say, calls):
+        open(os.path.join(d, "style.md"), "a").write('bake: {"size": 4}\n')
+        px = lambda *a: subprocess.run([sys.executable, prax.__file__, *a], capture_output=True, text=True)
+        for only in ("", ",", "b", "a,b", "a "):
+            p = px("run", d, "--only", only)
+            assert p.returncode and "--only" in p.stderr and not os.path.exists(os.path.join(d, "calls")), p
+        assert px("run", d, "--only=a", "--stale=0").returncode == 0 and calls() == 1
+        json.dump([{"id": "a", "kind": "s", "subject": "other"}], open(os.path.join(d, "assets.json"), "w"))
+        px("run", d, "--stale", "0")
+        assert calls() == 1 and not os.path.exists(os.path.join(d, "_rejected"))
+        assert px("bake", d).stdout == "baked 1\n" and px("bake", d, "--force", "0").stdout == "baked 0\n"
+        for argv in (("bake", d, "--only", "b"), ("check", d, "b")):
+            p = px(*argv)
+            assert p.returncode and "b" in p.stderr and "Traceback" not in p.stderr, p
+    fake_codex(test)
+
+
+def test_a_second_run_stops_until_the_first_has_ended():
+    # review of 0.2.0: two runs on one project both found the picture missing, and both paid for it
+    import signal, subprocess, time
+
+    def test(d, say, calls):
+        os.environ["FAKE_FAILS"] = "2"
+        os.symlink(d, d + "-link")
+        px = lambda *a: subprocess.run([sys.executable, prax.__file__, *a], capture_output=True, text=True)
+        there = lambda: sorted(set(os.listdir(d)) - {"calls", "log.tsv"})
+        before = there()
+        first = subprocess.Popen([sys.executable, prax.__file__, "run", d, "--wait", "60"], stdout=subprocess.PIPE, text=True)
+        try:
+            for line in first.stdout:  # it met the limit and sleeps: nothing is being drawn, the lock is held all the same
+                if "waiting 60s" in line:
+                    break
+            assert calls() == 2
+            for name in (d, d + "-link"):
+                p = px("run", name)
+                assert p.returncode and "another run is already drawing" in p.stderr and calls() == 2, p
+            assert px("status", d).returncode == 0 and px("take", d, "a").returncode == 0
+            assert there() == before  # no lock file for git to pick up
+        finally:
+            first.send_signal(signal.SIGKILL)
+            first.wait()
+            os.remove(d + "-link")
+        assert px("run", d).returncode == 0 and calls() == 3 and os.path.exists(prax.out_png(d, "a"))
+        os.remove(prax.out_png(d, "a"))
+        import errno, fcntl
+        real = fcntl.flock
+
+        def fails(code):
+            def flock(*a):
+                raise OSError(code, os.strerror(code))
+            return flock
+        try:
+            fcntl.flock = fails(errno.EACCES)  # no lock for a reason we do not know: better no run than two
+            try:
+                prax.run(d, {})
+                assert False
+            except SystemExit as e:
+                assert "cannot lock" in str(e) and calls() == 3
+            fcntl.flock = fails(errno.ENOLCK)  # a disk without locks: it goes on, and says so
+            prax.run(d, {})
+        finally:
+            fcntl.flock = real
+        assert "this disk cannot lock" in say() and calls() == 4 and os.path.exists(prax.out_png(d, "a"))
+    if os.name != "nt":
+        fake_codex(test)
+
+
+def test_stale_moves_only_what_it_redraws_and_only_must_be_complete():
+    # review of 0.2.0: --stale 1 moved a picture aside that a BLOCKED line in the log kept it from drawing; and
+    # --only of a copy paid for a drawing of its outdated base, or ended "finished" with the base missing
+    def test(d, say, calls):  # --par 1: the stand-in counts its calls in a file
+        def manifest(**words):
+            copy = lambda aid, base: {"id": aid, "kind": "s", "subject": words.get(aid, aid), "refs": [{"from": base, "keep": "all"}]}
+            json.dump([{"id": "a", "kind": "s", "subject": words.get("a", "x")}, copy("b", "a"), copy("c", "b"), {"id": "z", "kind": "s", "subject": words.get("z", "z")},
+                       {"id": "hand", "kind": "s", "subject": "h", "refs": [{"from": "z"}]}], open(os.path.join(d, "assets.json"), "w"))
+        there = lambda: sorted(f[:-4] for f in os.listdir(os.path.join(d, "out")) if f.endswith(".png")) if os.path.isdir(os.path.join(d, "out")) else []
+        n = lambda: calls() if os.path.exists(os.path.join(d, "calls")) else 0
+
+        def stops(opts, *words):
+            before = n(), there()
+            try:
+                prax.run(d, {"par": "1", **opts})
+            except SystemExit as e:
+                assert all(w in str(e) for w in words), e
+            else:
+                assert False, say()
+            assert (n(), there()) == before and not os.path.exists(os.path.join(d, "_rejected"))
+        manifest()
+        stops({"only": "c"}, "c is drawn from b: not drawn yet", "b is drawn from a: not drawn yet", "add them: --only a,b,c")
+        stops({"only": "hand"}, "hand is drawn from z: not drawn yet", "--only z,hand")  # a style reference that is missing counts too
+        prax.run(d, {"par": "1", "only": "a,b,c,z"})
+        assert n() == 4
+        manifest(a="other", z="other")
+        prax.run(d, {"par": "1", "only": "hand"})  # one only borrowed from, outdated: fine
+        assert n() == 5
+        stops({"only": "c", "stale": "1"}, "c is drawn from b: stale (drawn from stale a)", "b is drawn from a: stale (prompt changed)", "--only a,b,c --stale 1", "accept")
+        open(os.path.join(d, "log.tsv"), "a").write("12-01 00:00:00\ta\tBLOCKED\t0s\t{}\t\tcodex\n")
+        stops({"only": "a,b", "stale": "1"}, "b is drawn from a: stale (prompt changed); BLOCKED before")
+        prax.run(d, {"par": "1", "stale": "1"})  # z is redrawn; a was blocked once, so it stays, and so do its copies
+        assert n() == 6 and there() == ["a", "b", "c", "hand", "z"] and sorted(os.listdir(os.path.join(d, "_rejected"))) == ["z.stale.json", "z.stale.png"]
+        for line in ("z\tstale (prompt changed), redrawing", "a\tstale (prompt changed), left as it is: BLOCKED before",
+                     "b\tstale (drawn from stale a), left as it is: it is drawn from a (BLOCKED", "c\tstale (drawn from stale b), left as it is: it is drawn from b (left out too)"):
+            assert line in say(), say()
+        os.remove(prax.out_png(d, "c"))
+        prax.run(d, {"par": "1", "stale": "1"})  # nor is a missing copy of it drawn: it would be stale at once
+        assert n() == 6 and "c\tnot drawn: it is drawn from b (left out too)" in say(), say()
+        shutil.copy(prax.out_png(d, "b"), prax.out_png(d, "c"))
+        os.remove(prax.out_png(d, "b"))
+        os.remove(prax.out_png(d, "c"))
+        real, sent, prax.connect = prax.connect, [], lambda *a: sent.append([x["id"] for x in a[-1]]) or real(*a)
+        path = os.path.join(d, "assets.json")
+        text = open(path).read()
+        entries = {e["id"]: e for e in json.loads(text)}
+        entries["c"]["refs"].append({"from": "gone", "keep": "all"})  # c also waits for one that was blocked before it was drawn
+        gone = {"id": "gone", "kind": entries["c"]["kind"], "subject": "x"}
+        open(os.path.join(d, "log.tsv"), "a").write("12-01 00:00:00\tgone\tBLOCKED\t0s\t{}\t\tcodex\n")
+        try:
+            for order in ("abc", "cba"):  # c waits for b, which is held: the backend is not asked about either
+                json.dump([entries[k] for k in order] + [entries["z"], entries["hand"], gone], open(path, "w"))
+                before = len(say())
+                prax.run(d, {"par": "1", "stale": "1"})
+                assert "c\tnot drawn: it is drawn from b (left out too), gone (BLOCKED" in say()[before:], say()[before:]
+        finally:
+            prax.connect = real
+            open(path, "w").write(text)
+        assert n() == 6 and sent == [[], []], sent
+        shutil.copy(prax.out_png(d, "a"), prax.out_png(d, "b"))
+        shutil.copy(prax.out_png(d, "a"), prax.out_png(d, "c"))
+        prax.run(d, {"par": "1", "only": "a", "stale": "1"})
+        assert n() == 6 and "a" in there()
+        os.remove(prax.out_png(d, "a"))  # never drawn again: its copies must not be moved away to wait for it
+        prax.run(d, {"par": "1", "stale": "1"})
+        assert n() == 6 and there() == ["b", "c", "hand", "z"]
+
+    def advice(d, say, calls):  # the ids it says to add draw what was asked for, and no more
+        entry = lambda aid, subject, *refs: {"id": aid, "kind": "s", "subject": subject, "refs": [{"from": r, "keep": "all"} for r in refs]}
+
+        def says(entries, **opts):
+            json.dump(entries, open(os.path.join(d, "assets.json"), "w"))
+            try:
+                prax.run(d, {"par": "1", **opts})
+            except SystemExit as e:
+                return str(e)
+            return ""
+        assert says([entry("a", "x"), entry("b", "x", "a"), entry("z", "x")]) == ""
+        now = [entry("a", "new"), entry("b", "x", "a"), entry("c", "x", "a"), entry("z", "new")]
+        assert "add them: --only a,c --stale 1" in says(now, only="c,z")  # z is stale too, but was not asked for with --stale
+        os.remove(prax.out_png(d, "a"))
+        assert "add them: --only a,b --stale 1" in says([entry("a", "x"), entry("b", "new", "a"), entry("z", "x")], only="b", stale="1")
+        open(os.path.join(d, "out", "z.json"), "w").close()  # half a record: a plain run does not look at what is drawn
+        assert says([entry("a", "x"), entry("b", "x", "a"), entry("z", "x")]) == "" and calls() == 4
+        assert says([entry("a", "x"), entry("n", "x", "a"), entry("z", "x")], only="n") == "" and calls() == 5  # nor --only, elsewhere
+        assert "add them: --only 'red fox,m'" in says([entry("red fox", "x"), entry("m", "x", "red fox")], only="m")
+    fake_codex(test)
+    fake_codex(advice)
+
+
 def test_run_wait_sees_the_limit_with_one_left_and_gives_up_when_waiting_never_helps():
     # review: one entry gets 2 tries, never the 3 failures in a row that mean the limit, so --wait ended at once;
     # and a failure waiting does not cure (not logged in) made --wait retry every 30 minutes for ever
@@ -1013,6 +1271,7 @@ def test_run_wait_sees_the_limit_with_one_left_and_gives_up_when_waiting_never_h
 FAKE_CURL = r'''#!%s
 # a stand-in for curl that answers like fal's queue; it logs each call's command line and whether a key came in
 import json, os, sys
+GLB = b"glTF" + (2).to_bytes(4, "little") + (16).to_bytes(4, "little") + b"fake"
 args, conf = sys.argv[1:], sys.stdin.read() if "-K" in sys.argv else ""
 url, mode = conf.split('url = "')[1].split('"')[0], open(os.environ["FAKE_MODE"]).read()
 call = {"url": url, "argv": args, "key": "Authorization: Key " in conf}
@@ -1032,7 +1291,7 @@ elif url.endswith("/status"):
 elif url == base:
     body, code = {"model_glb": {"url": "https://v3.fal.media/files/x.glb"}}, 200
 else:
-    open(args[args.index("-o") + 1], "wb").write(b"glTF fake model")
+    open(args[args.index("-o") + 1], "wb").write(GLB)
     body, code = "", 200
 sys.stdout.write((json.dumps(body) if body else "") + "\n" + str(code))
 '''
@@ -1081,7 +1340,7 @@ def test_lift_submits_once_keeps_the_key_secret_and_goes_stale_with_its_picture(
         assert calls[0]["size"] == [1024, 512], calls[0]  # the picture goes up at 1024 on its long side
         rec = json.load(open(os.path.join(d, "models", "chest.json")))
         assert rec["request_id"] == "r1" and rec["price_usd"] == 0.30 and rec["params"]["resolution"] == 1024
-        assert open(os.path.join(d, "models", "chest.glb"), "rb").read() == b"glTF fake model"
+        assert open(os.path.join(d, "models", "chest.glb"), "rb").read() == b"glTF" + bytes([2, 0, 0, 0, 16, 0, 0, 0]) + b"fake"
         for root, _, files in os.walk(d):  # the key is nowhere: no file, no command line, no output
             for f in files:
                 assert secret not in open(os.path.join(root, f), "rb").read().decode(errors="replace"), f
@@ -1882,6 +2141,139 @@ def test_lift_resume_keeps_what_was_submitted():
     finally:
         for k, v in env.items():
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
+def test_lift_never_pays_twice_for_what_is_still_waiting():
+    # review of 0.2.0: a second lift while the first waited in fal's queue paid again and forgot the first request; a
+    # models/ that could not be made lost the id of a paid one; an error page or half a download replaced a good model
+    import contextlib, io, shlex, threading
+    d = project("## kind: lift\nx\n", [{"id": "chest", "kind": "lift", "subject": "x"}])
+    os.makedirs(os.path.join(d, "out"))
+    Image.new("RGBA", (8, 8), (200, 100, 0, 255)).save(prax.out_png(d, "chest"))
+    glb, pending = os.path.join(d, "models", "chest.glb"), os.path.join(d, "models", "pending", "chest.json")
+    good = b"glTF" + (2).to_bytes(4, "little") + (16).to_bytes(4, "little") + b"good"
+    state, submits, real, poll, key = {"queue": True, "file": good}, [], prax.http, prax.FAL_POLL, os.environ.get("FAL_KEY")
+
+    def http(url, auth=None, body=None, out=None, **kw):
+        if body:
+            submits.append(url)
+            return 200, json.dumps({"request_id": f"r{len(submits)}", "status_url": "u/status", "response_url": "u"})
+        if out:
+            open(out, "wb").write(state["file"])
+            fetched.set()
+            return 200, ""
+        return 200, json.dumps({"status": "IN_QUEUE" if state["queue"] else "COMPLETED"} if url.endswith("status") else {"model_glb": {"url": "x"}})
+
+    def lift(**kw):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            try:
+                prax.lift(d, "chest", timeout=-1, **kw)
+            except SystemExit as e:
+                said.write("EXIT " + str(e))
+        return said.getvalue()
+
+    @contextlib.contextmanager
+    def waiting(**kw):  # a lift that comes while another one holds the lock; what it says goes to got
+        import fcntl
+        held = os.open(os.path.dirname(pending), os.O_RDONLY)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        t = threading.Thread(target=lambda: got.append(lift(**kw)))
+        t.start()
+        t.join(0.3)
+        try:
+            assert t.is_alive()
+            yield
+        finally:
+            os.close(held)
+            t.join()
+    got, fetched, parts = [], threading.Event(), lambda: glob.glob(os.path.join(d, "models", "*.part"))
+    prax.http, prax.FAL_POLL, os.environ["FAL_KEY"] = http, 0, "k"
+    try:
+        open(os.path.join(d, "models"), "w").close()  # a file where the folder should be
+        assert "nothing was submitted" in lift() and not submits
+        os.remove(os.path.join(d, "models"))
+        first = lift(resolution=512)
+        cmd = f"lift {shlex.quote(d)} chest --model fal-ai/trellis-2 --resolution 512 --resume r1"
+        assert len(submits) == 1 and cmd in first, first
+        again = lift()
+        assert len(submits) == 1 and cmd in again and "--force 1" in again, again
+        os.remove(prax.out_png(d, "chest"))  # rejected meanwhile: what was paid for is fetched all the same
+        assert cmd in lift(), "said only: draw it first"
+        whole = open(pending).read()
+        open(pending, "w").write(whole[:40])
+        assert "cannot be read" in lift() and len(submits) == 1  # cut off while it was written: still no second payment
+        open(pending, "w").write(whole.replace("fal-ai/trellis-2", "x; touch owned"))
+        assert "--model 'x; touch owned'" in lift()
+        open(pending, "w").write(whole)
+        state["queue"] = False
+        open(glb, "wb").write(b"an earlier model")
+        for bad in (b"<html>busy</html>", good[:-1], good[:8], b"", b"glTF" + (1).to_bytes(4, "little") + good[8:]):
+            state["file"] = bad
+            said = lift(resume="r1")
+            assert "not a whole GLB" in said and cmd in said, said
+            assert open(glb, "rb").read() == b"an earlier model" and os.path.exists(pending) and not parts()
+        state["file"] = good
+        said = lift(resume="r1")
+        assert "EXIT" not in said and open(glb, "rb").read() == good and not os.path.exists(pending), said
+        assert json.load(open(os.path.join(d, "models", "chest.json")))["params"]["resolution"] == 512
+        assert "draw it first" in lift(resume="r9")  # no record of it: the picture has to say what it was
+        state["queue"] = True
+        Image.new("RGBA", (8, 8)).save(prax.out_png(d, "chest"))
+        lift()
+        said = lift(force=True)
+        assert said.count("--resume r2") == 1 and len(submits) == 3, said  # paid again only when asked to; the old id is said
+        os.remove(pending)
+
+        class Gone(io.StringIO):  # whoever read the output has gone
+            def flush(self):
+                raise BrokenPipeError
+        with contextlib.redirect_stdout(Gone()):
+            try:
+                prax.lift(d, "chest", timeout=-1)
+            except SystemExit:
+                pass
+        assert json.load(open(pending))["request_id"] == f"r{len(submits)}"  # paid for, so noted all the same
+        submits.pop()
+        os.remove(pending)
+        if os.name != "nt":  # two at once: the second waits until the first is noted
+            with waiting():
+                assert len(submits) == 3
+                open(pending, "w").write(whole)
+            assert cmd in got[0] and len(submits) == 3, got
+            os.remove(pending)
+            with waiting():  # and when the first has finished by then, it is not paid again
+                json.dump({"source_sha1": prax.file_sha1(prax.out_png(d, "chest"))}, open(os.path.join(d, "models", "chest.json"), "w"))
+            assert "already from this picture" in got[1] and len(submits) == 3, got
+            state["queue"] = False
+            open(pending, "wb").write(whole[:40].encode() + b"\xff")  # cut off, and not even text
+            assert '"r1"' in whole[:40]
+            assert "EXIT" not in lift(resume="r3") and os.path.exists(pending)  # another one's record, cut off: it stays
+            lift(resume="r1")  # its own: fetched, nothing waits any more
+            assert not os.path.exists(pending)
+            open(pending, "w").write(whole)
+            open(glb, "wb").write(b"an earlier model")
+            fetched.clear()
+            with waiting(resume="r1"):  # it has come in while another lift notes a newer request, and a third fetches half a file
+                assert fetched.wait(10) and open(glb, "rb").read() == b"an earlier model"
+                state["file"] = good[:-1]
+                assert "not a whole GLB" in lift(resume="r1")
+                state["file"] = good
+                open(pending, "w").write(whole.replace('"r1"', '"r3"'))
+            assert "EXIT" not in got[2] and open(glb, "rb").read() == good and '"r3"' in open(pending).read() and not parts(), got
+            os.remove(pending)
+            state["queue"] = True
+            os.remove(glb)
+        os.chmod(os.path.dirname(pending), 0o555)  # it cannot be written: the id was printed before that was tried
+        if not os.access(os.path.dirname(pending), os.W_OK):  # root can
+            said = lift()
+            assert "request r4" in said and "could not be noted" in said and "--resume r4" in said and len(submits) == 4, said
+    finally:
+        prax.http, prax.FAL_POLL = real, poll
+        if os.path.isdir(os.path.dirname(pending)):
+            os.chmod(os.path.dirname(pending), 0o755)
+        os.environ.pop("FAL_KEY") if key is None else os.environ.__setitem__("FAL_KEY", key)
+
 
 if __name__ == "__main__":
     for name, f in list(globals().items()):

@@ -7,7 +7,7 @@ Everything in SKILL.md holds when Codex itself is the agent; only drawing and th
 - Draw in your own session, one entry at a time, in manifest order (an entry waits until the entries it references are drawn):
   1. `python3 prax.py take PROJECT ID` prints the exact prompt `run` would send and which file is `ref1.png`, `ref2.png` …
   2. Look at those reference pictures, then draw from that prompt with your built-in image tool.
-  3. `python3 prax.py take PROJECT ID PICTURE` files the picture (it lands in `$CODEX_HOME/generated_images/<thread>/`) as `out/ID.png` with its json, so `status`, `stale`, `check`, `bake` and `serve` treat it like any other. A redraw (rejected or stale) is the same three steps; move the old picture to `_rejected/` first.
+  3. `python3 prax.py take PROJECT ID PICTURE` files the picture (it lands in `$CODEX_HOME/generated_images/<thread>/`) as `out/ID.png` with its json, so `status`, `stale`, `check`, `bake` and `serve` treat it like any other. A redraw (rejected or stale) is the same three steps; `take` moves a picture the id still has, with its json, to `_rejected/ID.replaced.*`. To have the reason in the name, move both files there yourself first, never over an earlier one.
 - In the `workspace-write` sandbox (no network, nothing written outside the project):
   - With Codex drawing, `run` fails at once: its nested `codex exec` cannot write `$CODEX_HOME`. It works only with full access; for an overnight batch, ask the person to run it in their own terminal.
   - `uv run --with pillow` cannot fetch Pillow or write uv's cache. Ask the person to start Codex with `--add-dir "$(uv cache dir)"` (enough once Pillow is cached) or to allow network.
