@@ -2,7 +2,7 @@
 
 `run` draws through one of four backends. Everything around it (manifest, references, stale, check, bake, serve, export) is the same for all of them.
 
-**`openrouter` and `openai` have so far been tested only against a fake local server, not with a real model: tell the person so, and ask them to report how it went in a [GitHub issue](https://github.com/DozenTwelve/Praxinoscope/issues).** `fal` was tested live on 2026-12-17: 5 pictures with `fal-ai/flux-2/klein/4b` and its `/edit`, $0.04; and on 2026-12-21: 4 cut-out ones, $0.025.
+**`openai` has been tested only against a fake local server: tell the person so, and ask them to report in a [GitHub issue](https://github.com/DozenTwelve/Praxinoscope/issues).** Tested live: `fal` with Flux 2 Klein 4B (9 pictures, about $0.007 each); `openrouter` on 2026-12-24 with `google/gemini-nano-banana-3` (4, $0.043 each) and Klein 4B (4, $0.015 each).
 
 | Backend | What it is | Needs in the environment | Cost |
 |---|---|---|---|

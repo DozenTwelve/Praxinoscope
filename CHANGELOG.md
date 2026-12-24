@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.3] - 2026-12-24
+
+The OpenRouter backend is now tested with real models: on 2026-12-24 `google/gemini-nano-banana-3`, which draws transparency itself, and `black-forest-labs/flux.2-klein-4b`, whose background `run` cuts out, drew the same four pictures (a character, the same one waving, a wire birdcage, a potion). All eight came at the first try and passed `check`, for $0.23 as reported. Nano Banana 3 kept the character's face, clothes and hands; Klein gave her a third hand and the birdcage's bars kept a little magenta, which `check` cannot see. The self-hosted backend is still tested only against a fake server.
 
 The third and last part of the two Codex reviews of 0.2.0: each finding was checked against the code first, and each fix has a test that fails without it. No picture of an existing project becomes stale, moves or is redrawn because of these changes.
 
