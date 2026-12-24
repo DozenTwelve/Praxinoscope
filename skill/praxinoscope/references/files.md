@@ -48,19 +48,20 @@ A `spec:` line under `## style` names the backend and model (and quality) that d
 
 A kind's `spec` is for `check`: `ar` aspect ratio (±5%), `alpha` must have a transparent background, `touch` edges it may touch, `tile` must tile seamlessly. `key`, with `alpha`, is for models that cannot draw a transparent background: the colour drawn behind the subject and then cut out, six hex digits, `"ff00ff"` unless said ([below](#a-background-cut-out)).
 
-`bake` is for `bake`, which turns the model's picture into the game's, written to `baked/<id>.png` (`out/` always keeps the original). Pictures with transparency are first cropped to the subject, then scaled keeping their shape:
+`bake` is for `bake`, which turns the model's picture into the game's, `baked/<id>.png` (`out/` keeps the original). Pictures with transparency are cropped to the subject, then scaled keeping their shape:
 - `ar`: crop the middle to a fixed frame first (cards: `"5:7"`); Codex picks its own size near the one asked
 - size: `size` long side, `h` height or `w` width, in pixels; `resample`: `"box"` for pixel art, `"nearest"` to take single pixels, lanczos by default
-- `crop`: `false` keeps the whole picture with its empty margin, for a sequence too
-- colour: `palette`, a list of hex colours, `["ff2d95", "101014"]` (fixed palette for pixel art), or `colors`, a count
+- `crop`: `false` keeps the whole picture with its margin, for a sequence too; another entry's id [crops it like that one](bake-sequences-motion.md#sizes-and-turning-points)
+- colour: `palette`, a list of hex colours, `["ff2d95", "101014"]` (for pixel art), or `colors`, a count
 - `alpha`: a threshold; transparency becomes all or nothing (pixel art)
-- `seamless`: for square tiles, with a `size`; blends in a copy shifted by half. A strong line through the middle can still leave a seam: look at the baked tile repeated (`scene --tile 1`)
-- transparent pixels always get the colour of their opaque neighbours (the model leaves coloured halos under alpha 0, which engines bleed into the edge when they filter); visible pixels are unchanged
-- `glow`: for lights added in-game; the model's "black" becomes pure black and the edges fade out, otherwise it adds a box
+- `fill`: a hex colour put behind what is see-through inside the drawing ([when](bake-sequences-motion.md#holes-in-the-drawing))
+- `seamless`: for square tiles, with a `size`; blends in a copy shifted by half. A strong line in the middle can still leave a seam: look at it repeated (`scene --tile 1`)
+- transparent pixels always get the colour of their opaque neighbours (else engines bleed the model's halos into the edge); visible ones are unchanged
+- `glow`: for lights added in-game; the model's "black" becomes pure black and the edges fade out, or it adds a box
 - `anchor`: the point it stands on or turns about, shares of the drawing: `[0.5, 0.4]`
-- `align`: `false` for a sequence that is meant to change size or place (an explosion, growing); its frames are then neither aligned nor pinned, only cropped to one box and scaled alike
+- `align`: `false` for a sequence meant to change size or place (an explosion, growing): its frames are cropped to one box and scaled alike, not aligned or pinned
 
-How `bake` treats a sequence, when to set `anchor`: [bake-sequences-motion.md](bake-sequences-motion.md).
+Sequences, when to set `anchor`: [bake-sequences-motion.md](bake-sequences-motion.md).
 
 ## assets.json
 
@@ -77,9 +78,9 @@ Frames of one animation share `"seq": "girl.walk"` (frame order is manifest orde
 
 An entry's own `"bake": {"w": 82}` goes over its kind's `bake:` line ([how](bake-sequences-motion.md#sizes-and-turning-points)).
 
-Exploration entries carry `"look": "NAME"` (a `## look: NAME` in `style.md`) and are written by `explore`, not by hand; `lint` reports a look that is not there.
+Exploration entries carry `"look": "NAME"` (a `## look: NAME` in `style.md`) and are written by `explore`, not by hand; `lint` reports one that is not there.
 
-`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix; they name files, so `lint` refuses one with a slash or anything else a file name cannot have on macOS, Linux or Windows. Two that differ only in upper and lower case, or in how an accent is written, are one file on macOS and Windows: `lint` stops there and warns elsewhere. To redraw: move both `out/<id>.png` and `out/<id>.json` to `_rejected/<id>.<reason>.png` and `.json` (and `out/raw/<id>.png`, if there is one, to `_rejected/raw/<id>.<reason>.png`), never over an earlier one (`<reason>2`, `<reason>3` …; reject on the page does all this), change `subject` or `style.md`, then `run --only` those ids: a bare `run` draws every entry without a picture, also those that have not passed the pilot. When the old picture should guide its redraw ("same key, older shape"), copy it into `anchors/` and point `from` there, not into `_rejected/`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1 --only` those ids redraws it (without `--only` it also draws every entry not drawn yet).
+`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix; they name files, so `lint` refuses one with a slash or anything else a file name cannot have on macOS, Linux or Windows. Two that differ only in case, or in how an accent is written, are one file on macOS and Windows: `lint` stops there and warns elsewhere. To redraw: move `out/<id>.png` and `.json` to `_rejected/<id>.<reason>.png` and `.json` (and `out/raw/<id>.png`, if there is one, to `_rejected/raw/<id>.<reason>.png`), never over an earlier one (`<reason>2`, `<reason>3` …; reject on the page does all this), change `subject` or `style.md`, then `run --only` those ids: a bare `run` draws every entry without a picture, also those that have not passed the pilot. When the old picture should guide its redraw ("same key, older shape"), copy it into `anchors/` and point `from` there, not into `_rejected/`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1 --only` those ids redraws it (without `--only` it also draws every entry not drawn yet).
 
 Entries made by `turn` carry `"render"` instead of being drawn: [3d.md](3d.md).
 
@@ -89,7 +90,7 @@ Keep writing "on a transparent background" in the kind: for a model that cannot 
 
 - **The colour** is magenta. For a kind with pink, magenta or purple in it, write `"key": "00ff00"` into its `spec`: what has the very colour of the background is cut out too, and what is close to it loses some at an edge without an outline.
 - **Look at the edges** of the pilot, on dark and on light (`sheet` with `--bg '#101014'`, then `'#f0f0ec'`). Outlined and plainly coloured subjects come out clean. Glass, smoke, a wide soft glow and the deep end of a narrow gap keep some of the key colour, and a model may mix a little of it into its dark outlines, a thin reddish rim on dark; a model that draws transparency itself is better for those.
-- **"not cut out"** on an entry's line, and in `check`, with the reason: the picture is filed as it came. "Not magenta" or "not even": the model drew no flat colour of that hue (its own shade of it is fine), often because of words about a floor, a room or a shadow in the kind or `subject`; drawing it again costs again. An error of this computer (no memory, no disk): once that is solved, `key` (below) cuts it for free.
+- **"not cut out"** on an entry's line, and in `check`, with the reason: the picture is filed as it came. "Not magenta" or "not even": the model drew no flat colour of that hue (its own shade is fine), often because the kind or `subject` speaks of a floor, a room or a shadow; drawing it again costs again. An error of this computer (no memory, no disk): once solved, `key` (below) cuts it for free.
 - **The picture as it came** stays in `out/raw/<id>.png` and moves to `_rejected/raw/` with its picture. `uv run --with pillow prax.py key PROJECT [ID ...]` cuts again from it, free: after an update of this script, or after changing `"key"` to the colour the model really drew. Copies of the picture stay current; bake it again. A `"key"` changed for the sake of new pictures says nothing about the old ones.
 
 ## Stale

@@ -438,12 +438,126 @@ def test_an_entry_has_bake_settings_of_its_own():
     assert not [w for w in prax.lint(d, blocks, listed, specs)[1] if "bake" in w]
 
 
+def test_an_entry_is_cropped_like_another():
+    # Neon: the smashed bar had lost its stools, was cropped to what was left, and the counter jumped when it broke
+    d = project('## kind: s\nbake: {"w": 50}\nx\n', [
+        {"id": "bar", "kind": "s", "subject": "x", "bake": {"alpha": 100}},
+        {"id": "bar.broken", "kind": "s", "subject": "x", "bake": {"crop": "bar", "anchor": [0.5, 0.5]}},
+        {"id": "bar.ruin", "kind": "s", "subject": "x", "bake": {"crop": "bar.broken"}},  # through another one
+        {"id": "f0", "kind": "s", "subject": "x", "seq": "fall", "bake": {"crop": "bar", "align": False}}, {"id": "f1", "kind": "s", "subject": "x", "seq": "fall"}])
+    os.makedirs(os.path.join(d, "out"))
+    clock = [os.path.getmtime(d) - 1000]
+
+    def draw(aid, *parts, size=(200, 200)):
+        im = Image.new("RGBA", size)
+        for x0, y0, x1, y1, colour in parts:
+            ImageDraw.Draw(im).rectangle((x0, y0, x1, y1), fill=colour)
+        im.save(prax.out_png(d, aid))
+        clock[0] += 1
+        os.utime(prax.out_png(d, aid), (clock[0], clock[0]))
+    counter, stools = (50, 60, 149, 99, "gray"), (60, 100, 139, 139, "white")
+
+    def edit(aid, bake):
+        path = os.path.join(d, "assets.json")
+        json.dump([{**a, "bake": bake} if a["id"] == aid else a for a in json.load(open(path))], open(path, "w"))
+    old = lambda: prax.bake_old(d, *prax.load(d)[1:3])
+    size = lambda aid: Image.open(prax.baked_png(d, aid)).size
+    grey = lambda aid: Image.open(prax.baked_png(d, aid)).convert("RGBA").getpixel((25, 10))
+    draw("bar.broken", counter)
+    draw("bar.ruin", (100, 120, 299, 199, "gray"), size=(400, 400))  # the counter, on a canvas twice as big
+    draw("f0", counter), draw("f1", (50, 80, 149, 99, "gray"))
+    said = quiet(prax.bake, d, {})
+    assert "bar.broken\tnot baked: it takes its crop from another entry, but bar is not drawn yet, or was rejected" in said and "fall\tnot baked" in said and "baked 0" in said, said
+    draw("bar", counter, stools)
+    said = quiet(prax.bake, d, {})
+    assert "baked 5" in said and "WARN" not in said, said
+    assert [size(i) for i in ("bar", "bar.broken", "bar.ruin", "f0", "f1")] == [(50, 40)] * 5
+    assert grey("bar") == grey("bar.broken") == grey("bar.ruin") == (128, 128, 128, 255) and Image.open(prax.baked_png(d, "bar.broken")).getpixel((25, 30))[3] == 0
+    assert prax.anchor_of(d, *prax.load(d)[1:3], "bar.broken") == [25, 20]  # (100, 100) of its own drawing
+    assert not any(old().values()) and "baked 0" in quiet(prax.bake, d, {})
+    assert json.load(open(os.path.join(d, "baked", "bake.json")))["bar.ruin"]["crop"] == {"as": "bar", "alpha": 100}
+    # redrawn: what is cropped like it is out of date, and says so
+    later = os.path.getmtime(prax.baked_png(d, "f1")) + 5
+    clock[0] = later
+    draw("bar", counter, stools, (150, 60, 169, 99, "gray"))
+    assert old()["bar.broken"] == "bake older than the drawing of bar, which it is cropped like" and old()["f1"] == old()["f0"] == old()["bar.broken"], old()
+    assert "bar.broken\tSTALE BAKE: bake older than the drawing of bar" in quiet(prax.export, d)
+    os.utime(prax.out_png(d, "bar"), (clock[0] - 500, clock[0] - 500))
+    quiet(prax.bake, d, {"force": True})
+    assert size("bar") == size("bar.broken") == (50, 33) and not any(old().values())
+    edit("bar", {"alpha": 100, "crop": False})  # and when that one is cropped another way
+    assert old()["bar.broken"] == "bake: line changed since the bake"
+    quiet(prax.bake, d, {})
+    assert size("bar.broken") == size("bar.ruin") == size("f1") == (50, 50) and not any(old().values())
+    os.rename(prax.out_png(d, "bar"), os.path.join(d, "bar.png"))  # rejected
+    assert old()["bar.broken"] == "it is cropped like bar, whose drawing was rejected or is gone"
+    assert "bar.broken\tSTALE BAKE: it is cropped like bar, whose" in quiet(prax.export, d) and "not baked: it takes" in quiet(prax.bake, d, {})
+    # a crop that cuts through a hole does not open it: the frames are filled whole, as a single picture is
+    edit("bar", {"alpha": 100})
+    draw("bar", (100, 60, 149, 99, "gray"))
+    for aid in ("bar.broken", "f0", "f1"):
+        draw(aid, counter, (80, 70, 120, 90, (128, 128, 128, 0)))
+    edit("bar.broken", {"crop": "bar", "fill": "808080"}), edit("f0", {"crop": "bar", "fill": "808080", "align": False})
+    quiet(prax.bake, d, {"force": True})
+    assert [Image.open(prax.baked_png(d, i)).getchannel("A").getextrema()[0] for i in ("bar.broken", "f0", "f1")] == [255] * 3
+    draw("bar", (199, 0, 199, 199, "gray"))  # its last column, on a canvas half as big: still inside
+    assert prax.with_crop(d, {"crop": {"as": "bar"}}, (100, 100))["crop"] == (99, 0, 100, 100)
+    # another shape of canvas cannot lie on it: said, and baked by its shares
+    edit("bar", {"alpha": 100})
+    draw("bar", (75, 30, 224, 69, "gray"), size=(300, 100))
+    assert "bar.broken\tWARN 200x200, and bar, which it is cropped like, 300x100: not one shape" in quiet(prax.bake, d, {"force": True})
+    # canvases of two sizes: the same pixels all the same, though the crop does not fall on whole pixels in both
+    clock[0] -= 1000
+    edit("bar", {})
+    draw("bar", (40, 40, 140, 119, "gray"))
+    draw("bar.broken", (20, 20, 70, 59, "gray"), size=(100, 100))
+    for line in ({}, {"w": 101}, {"h": 33}, {"size": 77}):
+        edit("bar", line), edit("bar.broken", {**line, "crop": "bar"})
+        quiet(prax.bake, d, {"force": True})
+        assert size("bar") == size("bar.broken"), (line, size("bar"), size("bar.broken"))
+    # a sheet of motion's, made from it, goes out of date with the other too
+    assert "4 frames" in quiet(prax.motion, d, "bar.broken", "rock", 0.1)
+    assert "OUTDATED" not in quiet(prax.export, d)
+    draw("bar", counter)
+    assert "rock\tOUTDATED: bar, which bar.broken is cropped like, was redrawn or rejected" in quiet(prax.export, d)
+    os.remove(os.path.join(d, "baked", "rock.sheet.json"))
+    assert prax.users(d, *prax.load(d)[1:3], ["bar"]) == ["bar.broken uses bar", "f0 uses bar", "f1 uses bar"]
+    edit("f1", {"crop": "bar"}), edit("f0", {})  # frame 0 goes too, so frame 1's own counts
+    assert prax.users(d, *prax.load(d)[1:3], ["bar", "f0"]) == ["bar.broken uses bar", "f1 uses bar"]
+    edit("f0", {"crop": "bar", "align": False})
+    for line in ({"seamless": True, "size": 32}, {"size": 32, "shape": "bar"}):  # a tile stays square; an unknown key does nothing
+        edit("bar", line), edit("bar.broken", {**line, "crop": "bar"})
+        assert "Traceback" not in quiet(prax.bake, d, {"force": True}) and size("bar") == size("bar.broken"), line
+    # its own frame's ratio is the other's
+    edit("bar", {"ar": "1:1"})
+    draw("bar", counter)
+    edit("bar.broken", {"crop": "bar", "ar": "3:1"})
+    quiet(prax.bake, d, {"force": True})
+    assert size("bar") == size("bar.broken") == (50, 50)
+
+    def lint(aid, bake):
+        edit(aid, bake)
+        blocks, specs, assets, _ = prax.load(d)
+        err, warn = prax.lint(d, blocks, assets, specs)
+        assert not err
+        return [w for w in warn if w.startswith(aid + ":")]
+    assert lint("bar", {}) == [] and lint("bar.broken", {"crop": "bar"}) == [] and lint("f0", {"crop": "bar"}) == []
+    but = "bar.broken: it takes its crop from another entry, but "
+    assert lint("bar.broken", {"crop": {}}) and old()  # no setting at all: told, and the rest goes on
+    assert lint("bar.broken", {"crop": "pub"}) == [but + "there is no entry 'pub'"]
+    assert "bar.broken\tnot baked: it takes its crop from another entry, but there is no entry 'pub'" in quiet(prax.bake, d, {"force": True})
+    assert lint("bar.broken", {"crop": "bar.broken"}) == [but + "the crops go round in a circle: bar.broken -> bar.broken"]
+    assert lint("bar.broken", {"crop": "bar.ruin"}) == [but + "the crops go round in a circle: bar.broken -> bar.ruin -> bar.broken"]
+    assert lint("bar.broken", {"crop": "f1"})[0].startswith(but + "f1 is a frame of fall")
+    assert lint("bar.broken", {"crop": "bar", "size": 40}) == ['bar.broken: cropped like bar, but scaled by {"size": 40}, not {"w": 50}: the two will not fit on each other']
+
+
 def test_lint_names_what_bake_would_not_understand():
     good = {"size": 56, "w": 1.5, "h": 8, "crop": False, "seamless": True, "glow": True, "align": False, "ar": "2.5:3.5", "resample": "lanczos",
-            "palette": ["ff2d95", "#101014"], "colors": 14, "alpha": 0, "anchor": [0.5, 1]}
+            "palette": ["ff2d95", "#101014"], "colors": 14, "alpha": 0, "anchor": [0.5, 1], "fill": "#cfcfcf"}
     assert set(good) == set(prax.BAKE) and prax.bake_slips(good) == []
     bad = {"size": "56", "w": 0, "h": True, "crop": 0, "seamless": "yes", "glow": 1, "align": None, "ar": 0.7, "resample": "bilinear",
-           "palette": "ff2d95", "colors": 1.5, "alpha": 256, "anchor": [627, 690]}
+           "palette": "ff2d95", "colors": 1.5, "alpha": 256, "anchor": [627, 690], "fill": "grey"}
     assert set(bad) == set(prax.BAKE) and len(prax.bake_slips(bad)) == len(bad), prax.bake_slips(bad)
     d = project('## kind: s\nbake: {"sise": 32}\nx\n', [{"id": "a", "kind": "s", "subject": "x", "bake": {"pivot": [0.5, 0.5], "size": "56"}}])
     blocks, specs, assets, _ = prax.load(d)
@@ -524,6 +638,59 @@ def test_an_atlas_of_several_pages_has_a_list_for_phaser():
     os.remove(os.path.join(there, "atlas.png"))
     quiet(prax.export, d, there)
     assert sorted(os.listdir(there)) == ["atlas.json", "atlas.png"] and "textures" not in read("atlas.json")
+
+
+def test_export_reduces_the_atlas_to_a_palette_when_asked():
+    # Neon's ink set: 4.7 MB of black, white and grey in full colour, 0.5 MB in 256 colours
+    from PIL import ImageFilter
+    d = project('## kind: s\nbake: {"crop": false}\nx\n', [{"id": i, "kind": "s", "subject": "x"} for i in "ab"])
+    os.makedirs(os.path.join(d, "out"))
+    for i, ink in (("a", (20, 20, 20)), ("b", (216, 30, 20))):
+        im, a = Image.effect_noise((200, 200), 12).convert("RGB"), Image.new("L", (200, 200))
+        ImageDraw.Draw(im).ellipse((40, 40, 160, 160), outline=ink, width=12)
+        ImageDraw.Draw(a).ellipse((40, 40, 160, 160), fill=255)
+        im.putalpha(a.filter(ImageFilter.GaussianBlur(2)))  # soft edges
+        im.save(prax.out_png(d, i))
+    quiet(prax.bake, d, {})
+    page, side = (os.path.join(d, "export", "atlas" + end) for end in (".png", ".json"))
+    assert "colours" not in quiet(prax.export, d)
+    full, text, weight = Image.open(page), open(side).read(), os.path.getsize(page)
+    full.load()
+    assert "at most 256 colours a page" in quiet(prax.export, d, colors=256)
+    few = Image.open(page)
+    assert few.mode == "P" and len(few.convert("RGBA").getcolors(1 << 20)) <= 256 and open(side).read() == text
+    assert os.path.getsize(page) < weight / 2, (os.path.getsize(page), weight)
+    few, on = few.convert("RGBA"), lambda im: Image.alpha_composite(Image.new("RGBA", im.size, (16, 16, 24, 255)), im).convert("RGB")
+    assert few.size == full.size and max(hi for _, hi in ImageChops.difference(on(full), on(few)).getextrema()) < 40
+    assert len(set(few.getchannel("A").tobytes())) > 4  # soft edges, not all or nothing
+    quiet(prax.export, d)
+    assert Image.open(page).mode == "RGBA" and os.path.getsize(page) == weight
+    # few colours are kept as they are, and what is clear stays clear
+    two = Image.new("RGBA", (20, 20), "#000000")
+    two.paste("#1f0000", (10, 0, 20, 20))
+    assert prax.reduced(two, 2).mode == "P" and prax.reduced(two, 2).convert("RGBA").tobytes() == two.tobytes()
+    two.paste(Image.merge("RGBA", [Image.linear_gradient("L")] * 3 + [Image.new("L", (256, 256))]).resize((20, 10)), (0, 0))  # what bake puts under alpha 0
+    assert sorted(prax.reduced(two, 3).convert("RGBA").getcolors()) == [(100, (0, 0, 0, 255)), (100, (31, 0, 0, 255)), (200, (0, 0, 0, 0))]
+    spot = Image.new("RGBA", (100, 100))  # the clear pixels do not count: red stays, whatever stands first
+    spot.paste((255, 0, 0, 255), (40, 40, 60, 60))
+    spot.putpixel((50, 30), (0, 0, 0, 1))
+    assert prax.reduced(spot, 2).convert("RGBA").getpixel((50, 50))[3] > 250 and prax.reduced(Image.new("RGBA", (4, 4)), 256).convert("RGBA").getextrema()[3] == (0, 0)
+    many = Image.merge("RGBA", [Image.linear_gradient("L"), Image.linear_gradient("L").rotate(90), Image.new("L", (256, 256), 7), Image.new("L", (256, 256), 30)])
+    many.paste((0, 0, 0, 0), (100, 100, 140, 140))
+    for n in (2, 16, 256):
+        out = prax.reduced(many, n)
+        assert len(out.convert("RGBA").getcolors()) <= n
+        with tempfile.TemporaryFile() as f:
+            out.save(f, "PNG", optimize=True)
+            back = Image.open(f).convert("RGBA").getchannel("A")
+        assert back.crop((100, 100, 140, 140)).getextrema() == (0, 0) and back.getpixel((5, 5)) > 20, n
+    for bad in ("1", "257", "many"):
+        try:
+            prax.command_line(["export", d, "--colors", bad])
+        except SystemExit as e:
+            assert "takes a whole number" in str(e), e
+        else:
+            assert False, bad
 
 
 def explored():
@@ -1167,6 +1334,8 @@ calls = os.environ["FAKE_CALLS"]
 n = (int(open(calls).read()) if os.path.exists(calls) else 0) + 1
 open(calls, "w").write(str(n))
 if n <= int(os.environ["FAKE_FAILS"]):
+    if os.environ.get("FAKE_SAYS"):
+        sys.exit(print(os.environ["FAKE_SAYS"]) or 1)
     sys.exit("error: not logged in")
 from PIL import Image
 Image.new("RGB", (8, 8), (n * 20 %% 256, 0, 0)).save("out.png")
@@ -1184,7 +1353,7 @@ def fake_codex(test):
     os.makedirs(bin_)
     open(os.path.join(bin_, "codex"), "w").write(FAKE_CODEX % sys.executable)
     os.chmod(os.path.join(bin_, "codex"), 0o755)
-    env, out = {k: os.environ.get(k) for k in ("PATH", "FAKE_CALLS", "FAKE_FAILS")}, io.StringIO()
+    env, out = {k: os.environ.get(k) for k in ("PATH", "FAKE_CALLS", "FAKE_FAILS", "FAKE_SAYS")}, io.StringIO()
     os.environ.update(PATH=bin_ + os.pathsep + os.environ["PATH"], FAKE_CALLS=os.path.join(d, "calls"), FAKE_FAILS="0")
     give_up, generated, prax.GENERATED = prax.RUN_GIVE_UP, prax.GENERATED, os.path.join(d, "generated")
     try:
@@ -1482,6 +1651,62 @@ def test_run_wait_sees_the_limit_with_one_left_and_gives_up_when_waiting_never_h
         assert "STOPPED (only failures: usage limit?) - not drawn: a" in say() and calls() == 12, say()
     fake_codex(limit)
     fake_codex(never)
+
+
+def test_run_says_once_what_codex_said_and_never_a_key():
+    # Neon's ink set: 35 tries were refused with "out of credits", and the console said only "usage limit?"
+    own = "Your workspace is out of credits. Add credits to continue."
+    refused = lambda text: "\n".join(json.dumps(e) for e in (
+        {"type": "thread.started", "thread_id": "t1"}, {"type": "item.completed", "item": {"type": "agent_message", "text": "I will draw it."}},
+        {"type": "error", "message": text}, {"type": "turn.failed", "error": {"message": text}}))
+
+    def waits(d, say, calls):
+        json.dump([{"id": i, "kind": "s", "subject": i} for i in "abc"], open(os.path.join(d, "assets.json"), "w"))
+        os.environ.update(FAKE_FAILS="999", FAKE_SAYS=refused(own))
+        prax.RUN_GIVE_UP = 2
+        prax.run(d, {"wait": "1", "par": 1})
+        assert say().count("Codex says: " + own + "\n") == 1 and say().count("usage limit? waiting 1s, 3 left") == 2, say()
+        assert say().index("Codex says") < say().index("usage limit?") and "STOPPED (nothing drawn after waiting" in say(), say()
+
+    def stops(d, say, calls):
+        os.environ.update(FAKE_FAILS="999", FAKE_SAYS=refused(json.dumps({"error": {"message": "Incorrect API key provided: sk-proj-Ab1."}})))
+        prax.run(d, {})
+        assert "Codex says: Incorrect API key provided: ***\nSTOPPED (only failures: usage limit?)" in say(), say()
+    def turns(d, say, calls):  # A, B, A: each of them once
+        os.environ.update(FAKE_FAILS="999", FAKE_SAYS="")
+        prax.RUN_GIVE_UP = 2
+        said, prax.codex_says = prax.codex_says, lambda *_: "the reason is " + "AABBAA"[calls() - 1]
+        try:
+            prax.run(d, {"wait": "1"})
+        finally:
+            prax.codex_says = said
+        assert calls() == 6 and [say().count("the reason is " + c) for c in "AB"] == [1, 1], say()
+    sleep, prax.time.sleep = prax.time.sleep, lambda s: None  # run counts what it asked for
+    try:
+        fake_codex(waits)
+        fake_codex(stops)
+        fake_codex(turns)
+    finally:
+        prax.time.sleep = sleep
+    assert prax.codex_says([], "warning: x\nerror: not logged in\n") == "error: not logged in"
+    assert prax.codex_says([json.loads(l) for l in refused("x").splitlines()[:2]], "noise") == "I will draw it."
+    assert prax.codex_says([{"type": "error"}, {"type": "turn.failed", "error": None}, {"type": "item.completed", "item": None}], "") == ""
+    for secret in ("sk-abc", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc", "sess-************************wxyz"):
+        for text in ("bad %s here", "Bearer %s", "see https://x.example/a?sig=%s now", '{"api_key": "%s"}'):
+            shown = prax.codex_says([], text % secret)
+            assert not any(part in shown for part in (secret, "wxyz", "sk-abc", "eyJ")), shown
+    for name, key in (("FAL_KEY", "a-b-c:hunter2"), ("CODEX_API_KEY", "ab1"), ("OPENAI_API_KEY", "key")):
+        had, os.environ[name] = os.environ.get(name), key
+        try:
+            assert prax.codex_says([], "no: " + key) == "no: ***" and "hunter2" not in prax.codex_says([], "api_key: hunter2")
+        finally:
+            os.environ.pop(name) if had is None else os.environ.__setitem__(name, had)
+    assert prax.codex_says([{"type": "turn.failed", "error": "connection lost"}, {"type": "item.completed", "item": "x"}], "") == "connection lost"
+    for text in ("Bearer hunter2", "token: Bearer hunter2", "headers[Authorization] = Key hunter2", "https://x.example/reset?hunter2==", "https://x.example/?auth=basic password: hunter2", "https://x.example/?auth=Basic hunter2", '"api_key": "Basic hunter2"', "Bearer  hunter2", "basic\thunter2", "Authorization: Key 12345678-1234-1234-1234-123456789012:hunter2", "password: hunter2", '"token":"hunter2"', "https://x.example/?t=hunter2"):
+        assert "hunter2" not in prax.codex_says([], text), text
+    assert prax.codex_says([], 'password: "!@#$%="') == "password: ***"
+    assert prax.codex_says([], "The 'gpt-5.2-codex' model is not supported, see https://chatgpt.com/codex/settings/usage") .endswith("/codex/settings/usage")
+    assert prax.codex_says([], "a\x1b[31mred\tb") == "a [31mred b"
 
 
 FAKE_CURL = r'''#!%s
@@ -3940,6 +4165,85 @@ def test_check_sees_the_transparency_of_a_palette_picture():
     Image.new("RGB", (64, 64)).save(prax.out_png(d, "c"))
     said = quiet(prax.check, d, []).splitlines()
     assert said[0] == "a\tOK" and said[1].startswith("b\tWARN silhouette moved") and said[2] == "c\tWARN silhouette not compared with a: the picture has no transparency", said
+
+
+def test_check_names_a_grey_part_the_removal_of_the_background_took():
+    # Neon's ink set: soft holes in the grey of three props, check said OK, and on a dark page one looked through them
+    from PIL import ImageFilter
+
+    def thing(inside, ring=(0, 0, 0, 255)):
+        """A 400 px prop, grey with a black outline; inside(draw) paints on its body, whose alpha then replaces what was there."""
+        im = Image.new("RGBA", (400, 400))
+        ImageDraw.Draw(im).rounded_rectangle((40, 40, 359, 359), 30, (207, 207, 207, 255), ring, 8)
+        return inside(im) or im
+
+    def hole(im, box=(120, 120, 280, 280), least=0, blur=20):
+        a = Image.new("L", im.size, 255)
+        ImageDraw.Draw(a).rectangle(box, fill=least)
+        im.putalpha(ImageChops.darker(im.getchannel("A"), a.filter(ImageFilter.GaussianBlur(blur))))
+
+    def glass(im):  # the pane ends at its outline
+        ImageDraw.Draw(im).rectangle((100, 100, 300, 199), (200, 210, 215, 90), (0, 0, 0, 255), 6)
+        ImageDraw.Draw(im).rectangle((100, 200, 300, 300), (200, 210, 215, 220), (0, 0, 0, 255), 6)
+
+    def cage(im):
+        for x in range(60, 330, 30):
+            ImageDraw.Draw(im).rectangle((x, 60, x + 20, 340), (0, 0, 0, 0))
+
+    def lamp(im):  # a yellow light that fades, in a ring
+        light = Image.new("RGBA", im.size, (255, 210, 60, 255))
+        light.putalpha(Image.radial_gradient("L").resize(im.size).point(lambda v: 255 - v))
+        im.paste(light.crop((60, 60, 340, 340)), (60, 60))
+
+    def halo(im):  # soft all round: nothing encloses it
+        im.putalpha(im.getchannel("A").filter(ImageFilter.GaussianBlur(9)))
+    wrong = {"hole": thing(hole), "faint": thing(lambda im: hole(im, least=215)), "white": thing(lambda im: im.paste((255, 255, 255, 255), (80, 80, 320, 320)) or hole(im))}
+    right = {"whole": thing(lambda im: None), "glass": thing(glass), "cage": thing(cage), "lamp": thing(lamp), "halo": thing(halo)}
+    d = project('## kind: s\nspec: {"alpha": true}\nx\n\n## kind: light\nbake: {"size": 64, "glow": true}\nx\n',
+                [{"id": i, "kind": "s", "subject": "x"} for i in [*wrong, *right]] + [{"id": "glow", "kind": "light", "subject": "x"}])
+    os.makedirs(os.path.join(d, "out"))
+    for i, im in {**wrong, **right, "glow": wrong["hole"]}.items():
+        im.save(os.path.join(d, "out", i + ".png"))
+    said = dict(l.split("\t") for l in quiet(prax.check, d, []).splitlines())
+    assert [i for i in said if "half see-through inside" in said[i]] == list(wrong), said
+    assert [said[i] for i in right] == ["OK"] * len(right), said
+    # the repair is asked for, entry by entry; then check has nothing more to say
+    grey = {"fill": "#cfcfcf", "crop": False}
+    old, new = prax.bake_one(wrong["hole"], {"crop": False}), prax.bake_one(wrong["hole"], grey)
+    assert old.getpixel((200, 200))[3] < 10 and new.getpixel((200, 200)) == (207, 207, 207, 255)
+    assert new.getpixel((5, 5))[3] == 0 and new.getpixel((44, 200)) == (0, 0, 0, 255)
+    assert ImageChops.difference(prax.bake_one(right["halo"], grey), prax.bake_one(right["halo"], {"crop": False})).getbbox() is None
+    assets = json.load(open(os.path.join(d, "assets.json")))
+    json.dump([{**a, "bake": {"fill": "cfcfcf"}} for a in assets], open(os.path.join(d, "assets.json"), "w"))
+    assert "hole\tOK" in quiet(prax.check, d, ["hole"])
+    # one pixel wide, from outside into the hole: check, which looks at a small copy, sees it, but no fill would stay in
+    big = wrong["hole"].resize((1600, 1600))
+    ImageDraw.Draw(big).line((800, 0, 800, 800), (0, 0, 0, 0))
+    big.save(os.path.join(d, "out", "hole.png"))
+    assert "its \"fill\" does not reach it" in quiet(prax.check, d, ["hole"])
+    for fill in (False, "xx"):  # lint names it; check goes on
+        json.dump([{"id": "hole", "kind": "s", "subject": "x", "bake": {"fill": fill}}], open(os.path.join(d, "assets.json"), "w"))
+        assert "or give its \"bake\" a \"fill\"" in quiet(prax.check, d, [])
+    for alpha in (241, 245):  # a pane that is nearly solid
+        pane = thing(lambda im: ImageDraw.Draw(im).rectangle((100, 100, 300, 300), (200, 210, 215, alpha), (0, 0, 0, 255), 6) and None)
+        assert prax.eaten(pane) == 0, alpha
+    both = Image.new("RGBA", (400, 400), (200, 200, 200, 255))  # such a pane does not hide a hole beside it
+    hole(both, (30, 30, 70, 70), 100, 4)
+    ImageDraw.Draw(both).rectangle((110, 10, 390, 390), (200, 200, 200, 245), (0, 0, 0, 255), 6)
+    assert prax.eaten(both) > 0
+    ImageDraw.Draw(both).rectangle((10, 10, 90, 90), (200, 200, 200, 100), (0, 0, 0, 255), 4)  # two panes, neither of which fades
+    assert prax.eaten(both) == 0
+    gap = Image.new("RGBA", (256, 256), (200, 200, 200, 255))  # a gap with a soft edge, one pixel of it
+    ImageDraw.Draw(gap).rectangle((32, 32, 223, 223), (200, 200, 200, 0), (200, 200, 200, 220))
+    assert prax.eaten(gap) == 0
+    for at in (300, 301):  # wherever it falls on the grid of the small copy
+        im = Image.new("RGBA", (1024, 1024), (200, 200, 200, 255))
+        hole(im, (at, at, at + 423, at + 423), 64, 10)
+        assert 0.15 < prax.eaten(im) < 0.25, at
+    json.dump([{"id": i, "kind": "s", "subject": "x", "seq": "walk"} for i in ("whole", "faint")], open(os.path.join(d, "assets.json"), "w"))
+    assert "give the \"bake\" of whole a \"fill\", for all frames of walk" in quiet(prax.check, d, ["faint"])
+    open(os.path.join(d, "style.md"), "w").write("## kind: s\nbake: 64\nx\n")  # lint names it; check still looks
+    assert "faint\tWARN half see-through" in quiet(prax.check, d, [])
 
 
 def test_words_that_look_like_settings_and_colours_with_a_hash():

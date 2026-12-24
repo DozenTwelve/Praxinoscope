@@ -124,7 +124,7 @@ python3 prax.py describe PROJECT refs/a.png refs/b.png --ask "…"  # Codex look
 uv run --with pillow prax.py ref PROJECT URL NAME --note "…"  # one reference from the web, source recorded
 uv run --with pillow prax.py cut PROJECT IMAGE --grid 6x4 --box x0,y0,x1,y1 --inset 0.03
 python3 prax.py lint PROJECT  # manifest only: missing refs, duplicates, cycles, unknown kind, roles
-uv run --with pillow prax.py check PROJECT  # aspect, transparency, edges, tile seams, silhouette drift
+uv run --with pillow prax.py check PROJECT  # aspect, transparency, holes, edges, tile seams, silhouette drift
 uv run --with pillow prax.py sheet PROJECT out.png anchors/a.png / girl girl.cry girl.smile --h 300
 uv run --with pillow prax.py scene PROJECT shot.png --fill bg.room-night --put girl:640:720:600 --say "Her|…"
 uv run --with pillow prax.py bake PROJECT  # game-size pictures per the bake: lines; --only, --force 1

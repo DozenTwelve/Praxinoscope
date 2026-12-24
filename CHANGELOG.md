@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+Five gaps that drawing Neon's second art set (ink) showed. Existing projects bake and export byte for byte as before.
+
+- `check` names a picture with a soft hole in it: light grey or white parts inside the drawing that Codex's image tool took away with the background. Three of ink's 65 pictures had one and `check` said OK. On the 546 pictures of the test projects and the two demo sets it names those three and no other. `"fill": "cfcfcf"` in an entry's `"bake"` puts a colour behind them.
+- `run` prints Codex's own words once when it starts to wait or stops, `Codex says: Your workspace is out of credits. Add credits to continue.`; until now it only guessed "usage limit?" and the sentence stood in `log.tsv`. What looks like a key is masked. When it waits, retries and stops is unchanged.
+- `"bake": {"crop": "prop.bar"}`: an entry can be cropped like another one, so a smashed bar that lost its stools stays where the whole one stood instead of being cropped to what is left. When the other is redrawn, rejected or cropped another way, this bake is out of date and says so. `lint` names an id that is not there, a circle and sizes that do not match.
+- A lesson: line width as a share of the picture, thicker for what is small on screen, judged at the baked size before the bulk run.
+- `export --colors 256` reduces each atlas page to a palette with transparency: ink's atlas goes from 4.7 MB to 0.5 MB. For flat line art and pixel art; a soft glow comes out in rings, and `export.md` says so.
+
 ## [0.2.4] - 2026-12-24
 
 Three gaps that building Neon showed, a playable game seen from above. Existing projects bake and export byte for byte as before; an export of several pages gets one more file.

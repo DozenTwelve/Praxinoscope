@@ -17,6 +17,7 @@
     uv run --with pillow prax.py motion PROJECT ID|SEQ NAME [--bob FRACTION [--frames 4]] [--swap aaaaaa:bbbbbb,...] [--ms 125]
                                        # --bob 0.05: squash by 5% of the height and back; --swap: recolour. Give one or both
     uv run --with pillow prax.py export PROJECT [--out DIR] [--max 2048] [--pad 2] [--extrude 1] [--godot 0|1]
+                                       [--colors 256]   # reduce each page to so many: a light file; not for soft glows or paintings
     python3 prax.py turn  PROJECT MODEL.glb NAME --kind KIND [--views 8] [--angle 30] [--ortho 1|0] [--size 512]
                                        [--action Walk] [--fps 12] [--light soft|studio|flat] [--exposure 0]
                                        # Blender renders, not Codex drawings; without --action, a still
@@ -48,7 +49,7 @@ names the endpoint for those with them. openai: any server with the OpenAI image
 (http://localhost:8000/v1), a key in PRAX_IMAGE_KEY if it wants one. Keys and the address come only from the environment.
 "quality": "low" in the same line, or --quality, for a model that has the setting (not Codex); run names the values.
 """
-import contextlib, datetime, errno, functools, glob, hashlib, json, math, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time, unicodedata, urllib.parse
+import array, contextlib, datetime, errno, functools, glob, hashlib, itertools, json, math, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time, unicodedata, urllib.parse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 GEN = ("Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save "
@@ -308,11 +309,13 @@ def numeric(v, low, high=math.inf):
 
 BAKE = {  # what bake: and an entry's "bake" may say: the value in words, and its test
     **dict.fromkeys(("size", "w", "h"), ("a number of pixels, 1 or more", lambda v: numeric(v, 1))),
-    **dict.fromkeys(("crop", "seamless", "glow", "align"), ("true or false", lambda v: isinstance(v, bool))),
+    "crop": ("true, false or the id of another entry", lambda v: isinstance(v, (bool, str))),
+    **dict.fromkeys(("seamless", "glow", "align"), ("true or false", lambda v: isinstance(v, bool))),
     "ar": ('a ratio like "5:7"', lambda v: isinstance(v, str) and bool(re.fullmatch(r"\d*\.?\d+:\d*\.?\d+", v))),
     "resample": ('"box", "nearest" or "lanczos"', lambda v: v in ("box", "nearest", "lanczos")),
     "palette": ('a list of hex colours, ["ff2d95", "101014"]', lambda v: isinstance(v, list) and bool(v) and all(isinstance(c, str) and good_key(c.lstrip("#")) for c in v)),
     "colors": ("a whole number from 1 to 256", lambda v: isinstance(v, int) and numeric(v, 1, 256)),
+    "fill": ('a hex colour, "cfcfcf"', lambda v: isinstance(v, str) and good_key(v.lstrip("#"))),
     "alpha": ("a number from 0 to 255", lambda v: numeric(v, 0, 255)),
     "anchor": ("two shares of the drawing, across and down, [0.5, 0.5]", lambda v: isinstance(v, list) and len(v) == 2 and all(numeric(n, 0, 1) for n in v)),
 }
@@ -334,12 +337,19 @@ def lint(proj, blocks, assets, specs=None):
             warn.append(f"{name}/ is a link to a folder outside the project: what goes there is written to {os.path.realpath(os.path.join(proj, name))}")
     exact = {os.path.realpath(out_png(proj, o)): o for o in assets if not bad_name(o)}
     drawings = {**{file_key(path): o for path, o in exact.items()}, **exact}
+    specs = specs or {}
     for aid, a in assets.items():
         if bad_name(aid):
             err.append(f"{aid}: the id {bad_name(aid)}")
         if "ms" in a and (isinstance(a["ms"], bool) or not isinstance(a["ms"], (int, float)) or a["ms"] <= 0):
             warn.append(f"{aid}: its ms {a['ms']!r} is no time a frame can last; give whole milliseconds, 125")
         warn += [f"{aid}: {w}" for w in bake_slips(a.get("bake", {}))]
+        if isinstance((settings(specs, assets, aid) or {}).get("crop"), str) and (not a.get("seq") or seqs(assets)[a["seq"]][0] == aid):
+            like, why = crop_owner(specs, assets, aid)
+            sizes = [{k: v for k, v in (settings(specs, assets, i) or {}).items() if k in ("size", "w", "h")} for i in (aid, like)] if not why else [0, 0]
+            if why or sizes[0] != sizes[1]:
+                warn.append(f"{aid}: " + (f"it takes its crop from another entry, but {why}" if why else
+                            f"cropped like {like}, but scaled by {json.dumps(sizes[0])}, not {json.dumps(sizes[1])}: the two will not fit on each other"))
         if a.get("seq") and bad_name(a["seq"]):
             err.append(f"{aid}: its seq {a['seq']!r} {bad_name(a['seq'])}")
         if not a.get("subject"):
@@ -524,6 +534,31 @@ def cut_off(path):
 def hide(secret, text):
     """A text for the terminal or a file, without the key in it."""
     return str(text).replace(secret, "***") if secret else str(text)
+
+
+def codex_says(events, stderr):
+    """Codex's own words for why there is no picture, for the terminal: its last error, else its last reply, else the end of
+    stderr. Whatever looks like a key is masked: a refused login can come with half of one."""
+    inner = lambda e, k: e[k] if isinstance(e.get(k), dict) else {}
+    error = lambda e: e.get("message") if e.get("type") == "error" else inner(e, "error").get("message", e.get("error")) if e.get("type") == "turn.failed" else None
+    reply = lambda e: inner(e, "item").get("text") if inner(e, "item").get("type") == "agent_message" else None
+    said = [m for find in (reply, error) for m in map(find, events) if isinstance(m, str) and m.strip()] or stderr.strip().splitlines() or [""]
+    text = said[-1]
+    with contextlib.suppress(ValueError, KeyError, TypeError):  # the service's answer as it came: {"error": {"message": ...}}
+        text = str(json.loads(text)["error"]["message"])
+    keys = sorted((v.strip() for k, v in os.environ.items() if k in ("CODEX_API_KEY", "OPENAI_API_KEY") or len(v.strip()) > 5
+                   and re.search(r"KEY|TOKEN|SECRET|PASS", k.upper())), key=len, reverse=True)
+    for key in keys:
+        text = hide(key if len(key) > 5 else "", text)
+    text = " ".join("".join(c if c.isprintable() else " " for c in text).split())[:2000]
+    # after a label, or in an address's query, all the rest goes: what belongs to it cannot be told for sure
+    text = re.sub(r"\?\S.*", "?***", text)
+    text = re.sub(r"(?i)((authorization|key|token|secret|password|passwd)\W*?[:=]).*", r"\1 ***", text)
+    text = re.sub(r"(?i)\bsk-\S+|\b(bearer|basic) \S+", "***", text)
+    text = re.sub(r"[\w+/=.~*:-]{20,}", lambda m: "***" if re.search(r"[\d*]", m.group()) else m.group(), text)
+    for key in keys:  # a short one, a stand-in like "key", only now: it would break up the words looked for above
+        text = hide(key, text)
+    return text[:300]
 
 
 class Scratch(tempfile.TemporaryDirectory):
@@ -920,7 +955,7 @@ def draw(proj, blocks, assets, version, a, args):
             record(proj, a, version, got, text, round(time.time() - t), usage, backend="codex")
     blob = (stderr + stdout)[-2000:]
     state = "ok" if ok else "BLOCKED" if re.search(r"moderation|safety_violations", blob) else "FAIL"
-    return state, round(time.time() - t), usage, "" if ok else (blob + why)[-300:].replace("\n", " ").replace("\t", " ")
+    return state, round(time.time() - t), usage, "" if ok else (blob + why)[-300:].replace("\n", " ").replace("\t", " "), "" if ok else codex_says(events, stderr)
 
 
 # The other backends. Their calls cost money, so: everything that can be checked is checked before the first one
@@ -1600,7 +1635,7 @@ def batch(proj, args):
     for aid in [k for k, a in assets.items() if a.get("render") and not os.path.exists(out_png(proj, k))
                 and (only is None or k in only)]:  # rejected in serve, or deleted: Codex does not draw these
         print(f"{aid}\tnot rendered: run turn again")
-    idle = 0  # seconds waited since the last picture was drawn
+    idle, told = 0, set()  # seconds waited since the last picture was drawn; what Codex said of it
     settled, unsure, costs = set(), [], []  # over all rounds: blocked or maybe charged, so not tried again; maybe charged; USD
     tries, fails = {}, [0]  # for an API over all rounds too: an entry gets two tries, not two after every limit
     while True:
@@ -1616,12 +1651,12 @@ def batch(proj, args):
 
         def one(a):
             try:
-                state, secs, usage, err = draw_api(proj, blocks, specs, assets, version, a, how) if api else \
+                state, secs, usage, err, *own = draw_api(proj, blocks, specs, assets, version, a, how) if api else \
                     draw(proj, blocks, assets, version, a, args)
             except OSError as no:  # no room for the request's files, no curl: stop, but still with the totals below
                 if not api:
                     raise
-                state, secs, usage, err = "STOP", 0, {}, f"cannot send the request ({type(no).__name__}: {no})"
+                state, secs, usage, err, *own = "STOP", 0, {}, f"cannot send the request ({type(no).__name__}: {no})"
             for root in {os.path.abspath(proj), os.path.realpath(proj)}:  # the log is shared with the project
                 err = err.replace(root + os.sep, "")
             cost = (usage or {}).get("cost")
@@ -1630,6 +1665,8 @@ def batch(proj, args):
                 if state == "LIMIT":  # turned away, not tried
                     tries[a["id"]] -= 1
                 said["FAIL" if state == "UNSURE" else state] = err
+                if state == "FAIL" and any(own):  # Codex's words; an API's stand in err, on the entry's own line
+                    said["words"] = own[0]
                 paid = state == "UNSURE" or state not in ("ok", "BLOCKED") and any((usage or {}).get(k) for k in ("cost", "billable_units", "unread_cost", "unfiled"))
                 if state == "BLOCKED" or paid or (api and state == "ok"):  # ok too: rejected during a --wait, it waits for
                     settled.add(a["id"])                                  # the next run instead of being paid for again as it was
@@ -1679,6 +1716,9 @@ def batch(proj, args):
         idle = 0 if "ok" in got else idle
         # an API says when it is the limit; from Codex a row of failures is all there is to go by
         limit = quota.is_set() and (not api or "LIMIT" in said and "STOP" not in said)
+        if quota.is_set() and "words" in said and said["words"] not in told:  # once, not after every wait
+            told.add(said["words"])
+            print(f"Codex says: {said['words']}", flush=True)
         if limit and wait_s and idle < RUN_GIVE_UP:
             s = min(wait_s, RUN_GIVE_UP - idle)  # the last wait only up to the limit, then one more try
             print((f"{said['LIMIT']}; " if api else "usage limit? ") + f"waiting {s}s, {len(left)} left", flush=True)
@@ -1726,6 +1766,47 @@ def status(proj):
 
 # ---------- look ----------
 
+def enclosed(solid):
+    """Where a mask (255: solid) has gaps that nothing leads to from outside the picture."""
+    from PIL import ImageDraw, ImageOps
+    m = ImageOps.expand(solid, 1, 0)
+    ImageDraw.floodfill(m, (0, 0), 255)
+    return ImageOps.invert(ImageOps.crop(m, 1))
+
+
+def filled(im, b):
+    """An RGBA picture with the "fill" of these settings behind what is see-through inside the drawing."""
+    from PIL import Image
+    if "fill" not in b:
+        return im
+    under = Image.alpha_composite(Image.new("RGBA", im.size, "#" + b["fill"].lstrip("#")), im)
+    return Image.composite(under, im, enclosed(im.getchannel("A").point(lambda v: 255 if v > 249 else 0)))
+
+
+def eaten(im):
+    """How much of an RGBA picture is half see-through inside the drawing, the way an image tool's removal of the background
+    leaves a light grey or white part: a wide grey patch that fades into what is solid around it. Not that: a gap (clear,
+    with a thin soft edge), glass (it ends at its outline), a coloured glow. On a small copy, whose pixels each stand for a
+    square: one pixel in it that is solid, or clear, decides for all."""
+    from PIL import ImageChops, ImageFilter
+    k, a = max(1, max(im.size) // 256), im.getchannel("A")
+    some = lambda test: a.point(lambda v: 255 if test(v) else 0).reduce(k).point(lambda v: 255 if v else 0)
+    solid = some(lambda v: v > 249)
+    half = ImageChops.subtract(enclosed(solid), some(lambda v: v <= 8))
+    share = lambda m: m.histogram()[255] / (m.width * m.height)
+    if share(half.filter(ImageFilter.MinFilter(3))) < 0.005:  # without its rim, or every soft edge counts. On 348 pictures: 0.02% at most
+        return 0                                              # where nothing is wrong, 7% and more where it is
+    low, rim = a.reduce(k), ImageChops.darker(half, solid.filter(ImageFilter.MaxFilter(3)))
+    # it fades: nearly solid beside what is solid, or, where it is steep, less so one step further in. A pane is the same all over
+    step = ImageChops.subtract(low, low.filter(ImageFilter.MinFilter(3)))
+    steep = step.point(lambda v: 255 if v >= 8 else 0)
+    fades = ImageChops.lighter(low.point(lambda v: 255 if v >= 240 else 0), ImageChops.darker(low.point(lambda v: 255 if v > 215 else 0), steep)).histogram(rim)
+    r, g, b = im.convert("RGB").reduce(k).split()
+    tint = ImageChops.subtract(ImageChops.lighter(ImageChops.lighter(r, g), b), ImageChops.darker(ImageChops.darker(r, g), b)).histogram(half)
+    deep = sum(low.histogram(ImageChops.darker(half, step.point(lambda v: 255 if v else 0)))[:240])  # and it goes deeper by degrees
+    return share(half) if fades[255] > fades[0] and deep > 0.002 * low.width * low.height and sum(tint[:41]) > sum(tint) / 2 else 0
+
+
 def check(proj, ids):
     from PIL import Image, ImageChops
     _, specs, assets, _ = load(proj)
@@ -1755,6 +1836,15 @@ def check(proj, ids):
                 bad = [e for e in hit if e not in spec.get("touch", [])]
                 if bad:
                     warn.append("touches the " + "/".join(bad) + " edge")
+        line = {k: v for k, v in (bake_line(specs, assets, aid) or {}).items() if k != "fill" or BAKE[k][1](v)}  # lint names a wrong one
+        share = eaten(filled(im.convert("RGBA"), line)) if alpha is not None and not line.get("glow") else 0
+        if share:
+            first = seqs(assets)[a["seq"]][0] if a.get("seq") else aid
+            warn.append(f"half see-through inside the drawing ({share:.0%} of the picture): did the removal of the background take a light part "
+                        "with it? Look at it on dark (sheet --bg '#101014'); redraw it" + (
+                            "; its \"fill\" does not reach it, a gap leads there from outside" if "fill" in line else
+                            ", or give its \"bake\" a \"fill\"" if first == aid else
+                            f", or give the \"bake\" of {first} a \"fill\", for all frames of {a['seq']}"))
         if spec.get("tile"):
             px, mean = im.convert("L"), lambda d: sum(i * n for i, n in enumerate(d.histogram())) / (d.width * d.height)
             l, r = px.crop((0, 0, 1, im.height)), px.crop((im.width - 1, 0, im.width, im.height))
@@ -1884,7 +1974,10 @@ def ar_box(w, h, ar):
 
 
 def kept_box(im, b):
-    """The part of the model's picture that bake_one keeps: the thing without its margin, then the middle in the ratio "ar"."""
+    """The part of the model's picture that bake_one keeps: the thing without its margin, then the middle in the ratio "ar"; or
+    the box with_crop found."""
+    if isinstance(b.get("crop"), tuple):  # never from a file: JSON has none
+        return b["crop"]
     box = (0, 0, *im.size)
     if not b.get("glow") and b.get("crop", True) and im.getchannel("A").getextrema()[0] < 255:  # the margin the model leaves varies
         box = im.getchannel("A").point(lambda v: 255 if v > b.get("alpha", 128) else 0).getbbox() or box
@@ -1894,16 +1987,31 @@ def kept_box(im, b):
     return box
 
 
+def with_crop(proj, b, size):
+    """The settings b for a picture of this size, with a crop that is another entry's worked out: the box that one keeps of
+    its own picture, at the same shares of this one. The other's "ar" is in it, so b's own is left out."""
+    from PIL import Image
+    if not isinstance(b.get("crop"), dict):
+        return b
+    other = filled(Image.open(out_png(proj, b["crop"]["as"])).convert("RGBA"), b["crop"])
+    whole = kept_box(other, b["crop"])
+    x0, y0, x1, y1 = [round(v * size[i % 2] / other.size[i % 2]) for i, v in enumerate(whole)]
+    x0, y0 = min(x0, size[0] - 1), min(y0, size[1] - 1)
+    fits = abs(size[0] * other.height / (size[1] * other.width) - 1) <= 0.02  # "shape": scaled as that one's crop is, to the pixel
+    return {**{k: v for k, v in b.items() if k != "ar"}, "crop": (x0, y0, max(x1, x0 + 1), max(y1, y0 + 1)),
+            "shape": (whole[2] - whole[0], whole[3] - whole[1]) if fits else None}
+
+
 def share_in(p, size, box):
     """A point as shares of a picture of this size -> as shares of a box cut out of it; outside the box, below 0 or above 1."""
     return [(p[i] * size[i] - box[i]) / (box[i + 2] - box[i]) for i in (0, 1)]
 
 
 def bake_one(im, b):
-    """The model's picture -> the game's: crop to the thing, scale keeping its shape, palette, hard alpha, wrap, glow.
+    """The model's picture -> the game's: fill, crop to the thing, scale keeping its shape, palette, hard alpha, wrap, glow.
     b is the kind's bake: line, e.g. {"size": 56, "resample": "box", "palette": ["0b0710", ...], "alpha": 110}."""
     from PIL import Image, ImageChops
-    im = im.convert("RGBA")
+    im = filled(im.convert("RGBA"), b)
     box = kept_box(im, b)
     if b.get("glow"):  # added in-game: the model's "black" is dark grey and its glow runs to the edge; both show as a box
         w, h = im.size
@@ -1922,8 +2030,9 @@ def bake_one(im, b):
         mask.putdata([int(255 * min(1, 2.5 * min(x, w - 1 - x) / w) * min(1, 2.5 * min(y, h - 1 - y) / h))
                       for y in range(h) for x in range(w)])
         im = Image.composite(im, ImageChops.offset(im, w // 2, h // 2), mask)
-    s = b["w"] / im.width if "w" in b else b["h"] / im.height if "h" in b else b["size"] / max(im.size) if "size" in b else 1
-    im = im.resize((max(1, round(im.width * s)), max(1, round(im.height * s))), rs)
+    w, h = b["shape"] if isinstance(b.get("shape"), tuple) and not b.get("seamless") else im.size
+    s = b["w"] / w if "w" in b else b["h"] / h if "h" in b else b["size"] / max(w, h) if "size" in b else 1
+    im = im.resize((max(1, round(w * s)), max(1, round(h * s))), rs)
     a = im.getchannel("A")
     if "palette" in b or "colors" in b:
         if "palette" in b:
@@ -1962,18 +2071,50 @@ def baked_png(proj, aid):
     return os.path.join(proj, "baked", aid + ".png")
 
 
-def bake_line(specs, assets, aid):
+def settings(specs, assets, aid):
     """The settings an entry is baked with, its own "bake" laid over its kind's bake: line, or None when it has neither.
     A sequence has those of its frame 0. An entry's size, w or h takes the place of all three, and so do its palette or
     colors: bake_one looks at one of each, and the kind's could be the one it looks at."""
     seq = assets[aid].get("seq")
     a = assets[seqs(assets)[seq][0]] if seq else assets[aid]
     b = specs.get("kind: " + a["kind"], {}).get("bake", {} if seq else None)
+    b = b if isinstance(b, dict) else None  # bake: 64, say: lint names it
     if "bake" in a:
         gone = {k for one in (("size", "w", "h"), ("palette", "colors")) if set(one) & set(a["bake"]) for k in one}
         b = {**{k: v for k, v in (b or {}).items() if k not in gone}, **a["bake"]}
+    if isinstance((b or {}).get("crop"), dict):  # no setting, lint says so; and bake_line writes one
+        b = {**b, "crop": True}
     # a render's frame is the camera's, the same for every view and frame: keep it whole, nothing to align
     return {**b, "align": False, "crop": False} if a.get("render") and b is not None else b
+
+
+def crop_owner(specs, assets, aid):
+    """The entry whose crop this one takes, also through one that takes its own from a third, and "" or why it can't."""
+    path = [aid]
+    while isinstance(name := (settings(specs, assets, path[-1]) or {}).get("crop"), str):
+        path.append(name)
+        if name not in assets:
+            return name, f"there is no entry {name!r}"
+        if name in path[:-1]:
+            return name, "the crops go round in a circle: " + " -> ".join(path)
+        if assets[name].get("seq"):
+            return name, f"{name} is a frame of {assets[name]['seq']}, and a sequence has one crop for all its frames; name a single picture"
+    return path[-1], ""
+
+
+def bake_line(specs, assets, aid):
+    """The settings an entry is baked with (settings), or None. A "crop" that names another entry becomes that entry and what
+    its own crop goes by, {"as": ID, "alpha": 110}: so a change over there shows in the notes too."""
+    b = settings(specs, assets, aid)
+    if not isinstance((b or {}).get("crop"), str):
+        return b
+    like, why = crop_owner(specs, assets, aid)
+    return b if why else {**b, "crop": {"as": like, **{k: v for k, v in (settings(specs, assets, like) or {}).items() if k in ("crop", "alpha", "ar", "glow", "fill")}}}
+
+
+def crop_from(b):
+    """The entry that a bake_line takes its crop from, or None."""
+    return b["crop"]["as"] if isinstance((b or {}).get("crop"), dict) else None
 
 
 def bake_notes(proj):
@@ -1989,10 +2130,10 @@ def anchor_of(proj, specs, assets, aid):
     if assets[aid].get("seq"):
         return json.load(open(os.path.join(proj, "baked", assets[aid]["seq"] + ".sheet.json")))["anchor"]
     b = bake_notes(proj).get(aid, bake_line(specs, assets, aid)) or {}
-    if "anchor" not in b:
+    if "anchor" not in b or crop_from(b) and not os.path.exists(out_png(proj, crop_from(b))):  # that one rejected: bake_old says so
         return None
     im = Image.open(out_png(proj, aid)).convert("RGBA")
-    return [round(p * side) for p, side in zip(share_in(b["anchor"], im.size, kept_box(im, b)), Image.open(baked_png(proj, aid)).size)]
+    return [round(p * side) for p, side in zip(share_in(b["anchor"], im.size, kept_box(filled(im, b), with_crop(proj, b, im.size))), Image.open(baked_png(proj, aid)).size)]
 
 
 def bake_old(proj, specs, assets):
@@ -2002,9 +2143,12 @@ def bake_old(proj, specs, assets):
     notes, why, sheets = bake_notes(proj), {}, under_sheet(proj, assets, *seqs(assets))
     for aid in assets:
         src, dst, b = out_png(proj, aid), baked_png(proj, aid), bake_line(specs, assets, aid)
+        like = crop_from(b)
         why[aid] = "not baked" if not os.path.exists(dst) or aid in sheets else \
             "its drawing was rejected or is gone" if not os.path.exists(src) else \
             "bake older than the drawing" if os.path.getmtime(dst) < os.path.getmtime(src) else \
+            f"it is cropped like {like}, whose drawing was rejected or is gone" if like and not os.path.exists(out_png(proj, like)) else \
+            f"bake older than the drawing of {like}, which it is cropped like" if like and os.path.getmtime(dst) < os.path.getmtime(out_png(proj, like)) else \
             "" if notes.get(aid, b) == b else \
             "bake: line changed since the bake" if b is not None else "its kind has no bake: line any more"
     for name, ids in seqs(assets).items():
@@ -2042,13 +2186,28 @@ def bake_all(proj, args, specs, assets, only):
             unknown.extend(ids)
             note(ids, b)
         return True
+
+    def placed(what, aid, b):
+        """b with the crop it takes from another entry worked out, or None when there is none to take."""
+        if not isinstance(b.get("crop"), (str, dict)):
+            return b
+        like, why = crop_owner(specs, assets, aid)
+        why = why or ("" if os.path.exists(out_png(proj, like)) else f"{like} is not drawn yet, or was rejected")
+        if why:
+            print(f"{what}\tnot baked: it takes its crop from another entry, but {why}")
+            return None
+        size, other = (Image.open(out_png(proj, i)).size for i in (aid, like))
+        line = with_crop(proj, b, size)
+        if not line["shape"]:
+            print("{}\tWARN {}x{}, and {}, which it is cropped like, {}x{}: not one shape, so the two will not fit on each other".format(what, *size, like, *other))
+        return line
     for aid in assets:
         b = bake_line(specs, assets, aid)
         if assets[aid].get("seq") or b is None or not os.path.exists(out_png(proj, aid)) or (only and aid not in only):
             continue
-        if not current([aid], b):
+        if not current([aid], b) and (line := placed(aid, aid, b)) is not None:
             with placing(baked_png(proj, aid)) as part:
-                bake_one(Image.open(out_png(proj, aid)), b).save(part, "PNG")
+                bake_one(Image.open(out_png(proj, aid)), line).save(part, "PNG")
             note([aid], b)  # after the picture: cut off in between, it is baked again
             n += 1
     for name, ids in groups.items():  # a sequence is baked as one: one crop box, one scale, aligned to frame 0
@@ -2058,8 +2217,8 @@ def bake_all(proj, args, specs, assets, only):
             print(f"{name}\tnot every frame is drawn yet")
             continue
         b = bake_line(specs, assets, ids[0])
-        if not current(ids, b):
-            bake_seq(proj, name, ids, assets, b)
+        if not current(ids, b) and (line := placed(name, ids[0], b)) is not None:
+            bake_seq(proj, name, ids, assets, line)
             note(ids, b)
             n += len(ids)
     if unknown:
@@ -2180,7 +2339,10 @@ def bake_seq(proj, name, ids, assets, b):
     boxes = [ink(f).point(lambda v, n=least(f): 255 if v > n else 0).getbbox() for f in frames] if b.get("crop", True) else []
     boxes = [x for x in boxes if x] or [(0, 0, *ims[0].size)]
     box = (min(x[0] for x in boxes), min(x[1] for x in boxes), max(x[2] for x in boxes), max(x[3] for x in boxes))
-    out = [bake_one(f.crop(box), {**b, "crop": False}) for f in frames]
+    if isinstance(b.get("crop"), tuple):  # another entry's
+        box = b["crop"]
+    b, fill = {k: v for k, v in b.items() if k != "fill"}, b  # before the crop, which may cut a hole open
+    out = [bake_one(filled(f, fill).crop(box), {**b, "crop": False}) for f in frames]
     side = os.path.join(proj, "out", ids[0] + ".json")  # a render knows where the floor is, the same in every view
     g = json.load(open(side)).get("ground") if assets[ids[0]].get("render") and os.path.exists(side) else None
     if "anchor" in b:
@@ -2254,9 +2416,12 @@ def motion_old(proj, specs, assets, meta):
             return f"{aid}, which it was made from, was redrawn"
         if b is not None and aid in assets and bake_line(specs, assets, aid) != b:
             return f"{aid}, which it was made from, has another bake: line now"
+        like = crop_from(b)
+        if like and len(pixels) > 1 and not (os.path.exists(out_png(proj, like)) and file_sha1(out_png(proj, like)) == pixels[1]):
+            return f"{like}, which {aid} is cropped like, was redrawn or rejected"
         if ms is not None and aid in assets and assets[aid].get("ms", 125) != ms:
             return f"{aid}, which it was made from, has another ms now"
-        if any(pixels) and aid in assets and not (os.path.exists(baked_png(proj, aid)) and file_sha1(baked_png(proj, aid)) == pixels[0]):
+        if any(pixels[:1]) and aid in assets and not (os.path.exists(baked_png(proj, aid)) and file_sha1(baked_png(proj, aid)) == pixels[0]):
             return f"{aid}, which it was made from, has another baked picture now"
     return ""
 
@@ -2328,14 +2493,37 @@ def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=None):
             ims[n] = out
     seq = src if src in seqs(assets) else assets[src].get("seq") if baked else None
     kept = lambda i: assets[i].get("ms", 125) if i in ids and not ms and not bob else None
+    like = crop_from(bake_line(specs, assets, ids[0])) if baked else None
     write_seq(proj, name, ims, [ms] * len(ims) if ms else each, [f"{name}.{i}" for i in range(len(ims))], anchor, "motion", made_from_seq=seq,
               made_from={i: [file_sha1(out_png(proj, i)), bake_line(specs, assets, i) if baked else None, kept(i),
-                             file_sha1(baked_png(proj, i)) if baked and i in ids else None]  # all of a sequence:
+                             file_sha1(baked_png(proj, i)) if baked and i in ids else None, *([file_sha1(out_png(proj, like))] if like else [])]  # all of a sequence:
                          for i in (seqs(assets)[seq] if seq else ids)})  # a baked frame holds pixels of frame 0
     print(f"baked/{name}.sheet.png\t{len(ims)} frames")
 
 
 # ---------- export: atlases for engines ----------
+
+def reduced(im, n):
+    """An RGBA picture as a palette picture of at most n colours, each with its alpha: what one sees is exactly the same when
+    it has no more. Clear pixels are left out of the count and get one entry of their own: the octree would average them
+    with what is nearly clear."""
+    from PIL import Image
+    alpha = im.getchannel("A").tobytes()
+    seen = array.array("I", itertools.compress(memoryview(im.tobytes()).cast("I"), alpha))
+    row, room = Image.frombytes("RGBA", (len(seen), 1), seen.tobytes()), n - (len(seen) < len(alpha))
+    few = row.getcolors(room) if seen else []
+    if few is None:
+        row = row.quantize(room, Image.Quantize.FASTOCTREE)  # Pillow's only one that keeps alpha
+        palette, index = bytes(row.getpalette("RGBA")), row.tobytes()
+    else:
+        palette = b"".join(bytes(c) for _, c in few)
+        at = {v: i for i, v in enumerate(memoryview(palette).cast("I"))}
+        index = bytes(map(at.__getitem__, seen))
+    clear, index = len(palette) // 4, iter(index)
+    out = Image.frombytes("P", im.size, bytes(next(index) if a else clear for a in alpha))
+    out.putpalette(palette + bytes(4) * (room < n), "RGBA")
+    return out
+
 
 def extruded(im, e):
     """The picture with its edge pixels repeated e times around it, so a filtering engine never samples a neighbour."""
@@ -2354,12 +2542,13 @@ def extruded(im, e):
     return out
 
 
-def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
+def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False, colors=None):
     """baked/ -> atlas pages + TexturePacker JSON (hash), which PixiJS and Phaser load: each frame's rectangle, a pivot
     (also as "anchor", the key Pixi reads) for sequence frames and what has an "anchor", and duration in ms for sequence
     frames; sequences under "animations"; several pages linked by meta.related_multi_packs, which only PixiJS follows, so
     atlas.json then lists them all for Phaser's load.multiatlas. Packing is shelves, tallest first; a sequence stays on one page.
-    Every picture is extruded (its edge repeated) and padded. godot: also a Godot 4 SpriteFrames .tres per page."""
+    Every picture is extruded (its edge repeated) and padded. godot: also a Godot 4 SpriteFrames .tres per page. colors: each
+    page as a palette picture of so many colours (each with its alpha), a tenth of the bytes for flat line art."""
     from PIL import Image
     _, specs, assets, _ = load(proj)
     for own in ("out", "out/raw", "baked", "anchors", "refs", "models", "_rejected"):
@@ -2466,7 +2655,9 @@ def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
         if len(pages) > 1:
             meta["related_multi_packs"] = [s + ".json" for s in stems if s != stem]
         json.dump({"frames": frames, "animations": anims, "meta": meta}, open(os.path.join(out, stem + ".json"), "w"), indent=1)
-        atlas.save(os.path.join(out, stem + ".png"))  # after the .json, which says whose it is
+        if colors:
+            atlas = reduced(atlas, colors)
+        atlas.save(os.path.join(out, stem + ".png"), **({"optimize": True} if colors else {}))  # after the .json, which says whose it is
         if godot and anims:
             godot_frames(os.path.join(out, stem + ".tres"), stem + ".png", anims, frames)
         textures.append({"image": stem + ".png", "format": "RGBA8888", "size": {"w": W, "h": H}, "scale": 1,
@@ -2477,6 +2668,8 @@ def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
         with open(os.path.join(out, "atlas.json"), "w") as f:
             json.dump({"textures": textures, "meta": {"app": "praxinoscope", "version": "1.0"}}, f, indent=1)
         print(f"{os.path.join(out, 'atlas')}.json\tall {len(pages)} pages, for Phaser's load.multiatlas")
+    if colors:
+        print(f"at most {colors} colours a page: look at it before the game uses it; a soft glow or a painted sky comes out in rings")
 
 
 def with_ending(folder, end):
@@ -2622,10 +2815,10 @@ def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, act
         res = json.load(open(os.path.join(tmp, "result.json")))
         renders = turn_ids(name, views, action, res["frames"])
         ids = {aid for _, _, aid in renders}
-        assets = load(proj)[2]  # again: it may have been edited while Blender ran
+        _, specs, assets, _ = load(proj)  # again: it may have been edited while Blender ran
         clash(ids, assets)
         gone = [i for i, a in assets.items() if mine(a) and i not in ids]
-        used = users(proj, assets, gone)
+        used = users(proj, specs, assets, gone)
         if used:
             sys.exit(f"turn: nothing written, other entries use pictures it no longer renders: {'; '.join(used)}. Change those first")
         os.makedirs(os.path.join(proj, "out"), exist_ok=True)
@@ -3136,10 +3329,11 @@ def explore(proj, subjects=(), kind=None):
     print(f"{len(lks)} looks x {len(subs)} subjects: {added} added, {changed} changed")
 
 
-def users(proj, assets, gone):
-    """Entries that stay and need a picture of those that go, by id or by path: ["icon uses out/coin.png", ...]."""
-    return [f"{aid} uses {f}" for aid, a in assets.items() if aid not in gone for f in [aid] + [r.get("from") for r in a.get("refs", [])]
-            if f and any(same_file(resolve(proj, assets, f), p) for g in gone for p in files_of(proj, "out", g)[::2])]
+def users(proj, specs, assets, gone):
+    """Entries that stay and need a picture of those that go, by id or by path, also for its crop: ["icon uses out/coin.png", ...]."""
+    stay = {aid: a for aid, a in assets.items() if aid not in gone}
+    return [f"{aid} uses {f}" for aid, a in stay.items() for f in [aid] + [r.get("from") for r in a.get("refs", [])] + [(settings(specs, stay, aid) or {}).get("crop")]
+            if f and isinstance(f, str) and any(same_file(resolve(proj, assets, f), p) for g in gone for p in files_of(proj, "out", g)[::2])]
 
 
 def move_out(proj, words, assets, gone, keep):
@@ -3162,14 +3356,14 @@ def drop(proj, names):
     """Take subjects out of the exploration, across all looks: their entries leave assets.json, so a later explore does
     not bring them back, and their pictures go to _rejected/<id>.dropped.png. Nothing happens when a name is not in the
     matrix or an entry that stays uses one of the pictures as a reference."""
-    _, _, assets, _ = load(proj)
+    _, specs, assets, _ = load(proj)
     subject = {aid: aid[len(a["look"]) + 1:] for aid, a in assets.items()  # only ids explore would write
                if a.get("look") and not bad_name(aid) and aid.startswith(a["look"] + ".")}
     missing = [n for n in names if n not in subject.values()]
     if missing:
         sys.exit(f"explore: no subject {', '.join(map(repr, missing))} to drop; there are: {', '.join(dict.fromkeys(subject.values()))}")
     gone = [aid for aid, name in subject.items() if name in names]
-    used = users(proj, assets, gone)
+    used = users(proj, specs, assets, gone)
     if used:
         sys.exit(f"explore: nothing dropped, other entries use these pictures: {'; '.join(used)}. Change those first")
     drawn = move_out(proj, "explore: nothing dropped", assets, gone, [a for aid, a in assets.items() if aid not in gone])
@@ -3314,6 +3508,12 @@ def count(v):
     return whole(v, 1)
 
 
+def shades(v):
+    if not 2 <= whole(v) <= 256:
+        raise ValueError("takes a whole number from 2 to 256")
+    return int(v)
+
+
 def number(v):
     if not re.fullmatch(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?", v):
         raise ValueError("takes a number")
@@ -3340,7 +3540,7 @@ TAKES = {
     "scene": ("OUT.png", {"size": str, "fill": str, "tile": switch, "put": many, "say": text, "pixel": count}),
     "bake": ("", {"only": str, "force": switch}),
     "motion": ("ID|SEQ NAME", {"bob": number, "frames": count, "swap": str, "ms": count}),
-    "export": ("", {"out": str, "max": count, "pad": whole, "extrude": whole, "godot": switch}),
+    "export": ("", {"out": str, "max": count, "pad": whole, "extrude": whole, "godot": switch, "colors": shades}),
     "turn": ("MODEL.glb NAME", {"kind": str, "views": count, "angle": number, "ortho": switch, "size": count, "action": str,
                                 "fps": number, "light": str, "exposure": number}),
     "lift": ("ID", {"model": str, "resolution": count, "faces": count, "seed": whole, "resume": str, "timeout": whole, "force": switch}),
@@ -3425,7 +3625,8 @@ if __name__ == "__main__":
     elif cmd == "motion":
         motion(proj, pos[1], pos[2], opts.get("bob", 0), opts.get("frames", 4), opts.get("swap", ""), opts.get("ms"))
     elif cmd == "export":
-        export(proj, opts.get("out"), opts.get("max", 2048), opts.get("pad", 2), opts.get("extrude", 1), opts.get("godot", False))
+        export(proj, opts.get("out"), opts.get("max", 2048), opts.get("pad", 2), opts.get("extrude", 1), opts.get("godot", False),
+               opts.get("colors"))
     elif cmd == "turn":
         turn(proj, pos[1], pos[2], opts.get("kind") or sys.exit("turn: --kind KIND (a '## kind:' in style.md)"),
              opts.get("views", 8), opts.get("angle", 30.0), opts.get("ortho", True), opts.get("size", 512), opts.get("action"),
