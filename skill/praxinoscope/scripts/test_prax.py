@@ -1459,6 +1459,7 @@ class FakeImages:
                          "aspect_ratio": {"values": ["auto", "1:1", "2:3", "3:4"]}, "output_format": {"values": ["jpeg", "png"]}},
               "g/plain": {"aspect_ratio": {"values": ["1:1"]}, "output_format": {"values": ["png"]}},
               "g/edit": {"input_references": {"min": 1, "max": 1}, "output_format": {"values": ["png"]}},
+              "g/token": {"input_references": {"min": 0, "max": 4}, "output_format": {"values": ["png"]}, "quality": {"values": ["auto", "low", "high"]}},
               "g/any": {"input_references": {"min": 0, "max": 4}},
               "g/vector": {"output_format": {"values": ["svg"]}}}
 
@@ -1469,6 +1470,7 @@ class FakeImages:
                "type": "array", "description": "A maximum of 2 images are allowed."}}, ["image_urls"]),
            "f/banana": ("text-to-image", {"aspect_ratio": {"anyOf": [{"type": "string", "enum": ["auto", "3:4", "1:1"]}, {"type": "null"}]},
                                           "background": {"type": "string", "enum": ["auto", "transparent"]}, "output_format": PNG}, []),
+           "f/gpt": ("text-to-image", {"output_format": PNG, "quality": {"anyOf": [{"type": "string", "enum": ["low", "high"]}, {"type": "null"}]}}, []),
            "f/video": ("text-to-video", {}, []), "f/bare": ("text-to-image", {}, []),
            "f/shape": ("text-to-image", {"aspect_ratio": {"enum": ["2:3"]}}, ["aspect_ratio"]),
            "f/one": ("image-to-image", {"image_url": {"type": "string"}}, ["image_url"]),
@@ -1787,7 +1789,7 @@ def test_references_outside_the_project_are_not_uploaded():
         which, prax.shutil.which = prax.shutil.which, lambda name: name
         try:  # Codex runs are as before
             _, specs, assets, _ = prax.load(d)
-            assert prax.connect(d, assets, specs, "codex", None, None, list(assets.values()))["backend"] == "codex"
+            assert prax.connect(d, assets, specs, "codex", None, None, None, list(assets.values()))["backend"] == "codex"
         finally:
             prax.shutil.which = which
     with_images(f)
@@ -2526,20 +2528,65 @@ def test_run_draws_through_fal():
 
 
 def test_which_models_a_run_uses():
-    spec = {"style": {"backend": "fal", "model": "f/m", "edit": "f/e"}}
-    for args, want in (({}, ("fal", "f/m", "f/e")), ({"edit": "f/x"}, ("fal", "f/m", "f/x")), ({"model": "f/x"}, ("fal", "f/x", None)),
-                       ({"backend": "openai"}, ("openai", None, None)), ({"backend": "codex"}, ("codex", None, None))):
+    spec = {"style": {"backend": "fal", "model": "f/m", "edit": "f/e", "quality": "low"}}
+    for args, want in (({}, ("fal", "f/m", "f/e", "low")), ({"edit": "f/x"}, ("fal", "f/m", "f/x", "low")), ({"model": "f/x"}, ("fal", "f/x", None, None)),
+                       ({"quality": "high"}, ("fal", "f/m", "f/e", "high")), ({"model": "f/x", "quality": "high"}, ("fal", "f/x", None, "high")),
+                       ({"backend": "openai"}, ("openai", None, None, None)), ({"backend": "codex"}, ("codex", None, None, None))):
         assert prax.backend_of(spec, args) == want, args
+
+
+def test_run_sends_the_quality_a_project_chose():
+    # 2026-12-24: OpenAI's models on OpenRouter bill by output token, and without a quality they pick it, and so the price
+    def f(srv, run):
+        srv.answer = picture(cost=0.01)
+        sent = lambda: [c["json"].get("quality") for c in srv.calls if "json" in c]
+        spec = {"backend": "openrouter", "model": "g/token", "quality": "low"}
+        d = sprites(spec)
+        said = run(d)
+        assert sent() == ["low", "low"] and "no quality chosen" not in said and side(d, "b")["quality"] == "low", said
+        log = lambda: [l.split("\t")[6:] for l in open(os.path.join(d, "log.tsv")).read().splitlines()]
+        assert log() == [["openrouter", "g/token", "0.01", "low"]] * 2
+        for other in ({**spec, "quality": "high"}, {**spec, "quality": None}):  # another quality makes nothing stale
+            open(os.path.join(d, "style.md"), "w").write(SPRITES % f"spec: {json.dumps(other)}\n")
+            assert prax.stale(d, *prax.load(d)[::2]) == {}
+        d, srv.calls[:] = sprites(spec), []
+        run(d, only="a", quality="high")  # for this run only
+        assert sent() == ["high"] and side(d, "a")["quality"] == "high"
+        d, srv.calls[:] = sprites({**spec, "quality": None}), []
+        said = run(d)  # none chosen: none sent, and it says what that means, once
+        assert not any("quality" in c["json"] for c in srv.calls) and len(srv.calls) == 2 and "quality" not in side(d, "a")
+        assert said.count("g/token: no quality chosen") == 1 and "it takes auto, low, high (" in said and log()[0] == ["openrouter", "g/token", "0.01"], said
+        # refused before anything is paid
+        srv.calls[:] = []
+        one = sprites(assets=BASE_AND_COPY[:1])
+        for opts, want in (({"backend": "openrouter", "model": "g/token", "quality": "max"}, "g/token has no quality 'max', only auto, low, high"),
+                           ({"backend": "openrouter", "model": "g/full", "quality": "low"}, "g/full has no quality setting"),
+                           ({"backend": "fal", "model": "f/gpt", "quality": "max"}, "f/gpt has no quality 'max', only low, high"),
+                           ({"backend": "fal", "model": "f/klein", "quality": "low"}, "f/klein has no quality setting"),
+                           ({"quality": "low"}, "Codex cannot be told a quality (low)")):
+            said = run(one, **opts)
+            assert "EXIT run: " + want in said and not srv.calls, (opts, said)
+        assert "Codex cannot be told a quality" in run(sprites({"quality": "low"}))
+        assert "no quality" not in run(one, backend="openrouter", model="g/full")  # nothing to choose, nothing to say
+        srv.answer = (200, {"images": [{"url": srv.url + "/pic"}]})
+        srv.calls[:] = []
+        assert "f/gpt: no quality chosen" in run(sprites(assets=BASE_AND_COPY[:1]), backend="fal", model="f/gpt")
+        run(sprites(assets=BASE_AND_COPY[:1]), backend="fal", model="f/gpt", quality="low")
+        assert sent() == [None, "low"]
+        srv.answer, srv.calls[:] = picture(), []  # a server that cannot be asked gets it as it is, in both kinds of request
+        run(sprites(), backend="openai", quality="hd")
+        assert srv.calls[0]["json"]["quality"] == "hd" and b'name="quality"\r\n\r\nhd\r\n' in srv.calls[1]["raw"]
+    with_images(f)
 
 
 def test_narrow_keeps_the_backend():
     # or the new pack would quietly draw with Codex
-    d = project('## style\nspec: {"backend": "openrouter", "model": "g/full"}\nA game.\n\n## kind: p\nx\n\n## look: ink\nInk.\n',
+    d = project('## style\nspec: {"backend": "openrouter", "model": "g/full", "quality": "low"}\nA game.\n\n## kind: p\nx\n\n## look: ink\nInk.\n',
                 [{"id": "ink.a", "kind": "p", "look": "ink", "subject": "x"}])
     prax.narrow(d, ["ink"], os.path.join(d, "pack"))
     blocks, specs, _, _ = prax.load(os.path.join(d, "pack"))
-    assert prax.backend_of(specs, {}) == ("openrouter", "g/full", None) and blocks["style"] == "A game. Ink."
-    assert prax.backend_of(specs, {"backend": "openai"}) == ("openai", None, None)  # the model goes with its own backend
+    assert prax.backend_of(specs, {}) == ("openrouter", "g/full", None, "low") and blocks["style"] == "A game. Ink."
+    assert prax.backend_of(specs, {"backend": "openai"}) == ("openai", None, None, None)  # the model goes with its own backend
 
 
 def test_serve_stops_by_itself_after_minutes():

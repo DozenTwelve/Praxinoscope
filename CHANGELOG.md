@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- A project can choose the quality its model draws with: `"quality": "low"` in the `spec:` line, or `run --quality low` for one run. OpenAI's image models on OpenRouter bill by output token, so the price depends on it; until now the model picked it. `run` stops before anything is paid when the model does not take that quality (OpenRouter and fal say which ones it takes; a self-hosted server gets it as it is), and Codex cannot be told one. When none is set, nothing is sent, as before, and `run` says so with the values the model takes. `out/<id>.json` and `log.tsv` record what was sent; changing it makes nothing stale. Tested only against a fake local server.
+
 ## [0.2.3] - 2026-12-24
 
 The OpenRouter backend is now tested with real models: on 2026-12-24 `google/gemini-nano-banana-3`, which draws transparency itself, and `black-forest-labs/flux.2-klein-4b`, whose background `run` cuts out, drew the same four pictures (a character, the same one waving, a wire birdcage, a potion). All eight came at the first try and passed `check`, for $0.23 as reported. Nano Banana 3 kept the character's face, clothes and hands; Klein gave her a third hand and the birdcage's bars kept a little magenta, which `check` cannot see. The self-hosted backend is still tested only against a fake server.

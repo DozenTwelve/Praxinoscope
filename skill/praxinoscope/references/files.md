@@ -8,9 +8,9 @@ One folder per project (inside the game's repo, e.g. `art/prax/`):
 style.md        the style pack
 assets.json     the manifest
 anchors/        anchor pictures, references from the person
-out/<id>.png    the model's picture; out/<id>.json holds its exact prompt, refs, style version, backend, model, time and, where reported, tokens and cost
+out/<id>.png    the model's picture; out/<id>.json holds its exact prompt, refs, style version, backend, model, quality sent, time and, where reported, tokens and cost
 out/raw/<id>.png the picture as it came, when its key colour was cut out (below)
-log.tsv         one line per call: time, id, ok/FAIL/BLOCKED (not Codex: also LIMIT/STOP/UNSURE), seconds, tokens, error tail, backend (not Codex: also model, cost)
+log.tsv         one line per call: time, id, ok/FAIL/BLOCKED (not Codex: also LIMIT/STOP/UNSURE), seconds, tokens, error tail, backend (not Codex: also model, cost and, if one was sent, quality)
 review.tsv      the person's verdicts from serve: time (2026-12-21 18:00:00; lines of 0.2.0 and earlier have no year), id, keep/reject/accept, reason
 baked/<id>.png  the picture as the game uses it (bake)
 baked/bake.json the bake: settings each baked picture was made with (bake), so a changed line is noticed
@@ -42,7 +42,7 @@ Only while exploring: one look's paragraph, added as "Art style: …" after the 
 
 Start the file with: version, which kind of consistency, where it is seen (display size, background), and each change with its reason.
 
-A `spec:` line under `## style` names the backend and model that draw the project, when that is not Codex: [backends.md](backends.md).
+A `spec:` line under `## style` names the backend and model (and quality) that draw the project, when that is not Codex: [backends.md](backends.md).
 
 **State the format in the kind's words too** ("Portrait format 3:4, taller than wide"). Codex never sees `spec`, and for the other backends only `ar` and `alpha` become settings; `lint` warns when a kind has `ar` and the text does not say it (cards test: 6 of 30 came out landscape or square).
 

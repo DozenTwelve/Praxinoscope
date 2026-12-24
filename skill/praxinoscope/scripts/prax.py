@@ -2,7 +2,7 @@
 """Praxinoscope: draw a game's art in bulk with an image model, keeping fixed what must stay fixed.
 
     python3 prax.py run   PROJECT [--only ID,ID] [--par 3] [--wait SECONDS] [--stale 0|1] [--effort low]
-                                       [--backend codex|openrouter|fal|openai] [--model M] [--edit M]   # for this run only
+                                       [--backend codex|openrouter|fal|openai] [--model M] [--edit M] [--quality Q]   # for this run only
                                        # --wait: at a limit, sleep that long and go on; without it, stop. --effort: Codex's
     uv run --with pillow prax.py run PROJECT ...   # the same; every backend but codex may need Pillow to make a PNG
     python3 prax.py status PROJECT
@@ -46,6 +46,7 @@ run draws with Codex unless style.md has, under "## style", spec: {"backend": "o
 openrouter: key in OPENROUTER_API_KEY. fal: key in FAL_KEY; "model" draws entries without references, "edit" (--edit)
 names the endpoint for those with them. openai: any server with the OpenAI images API, its address in PRAX_IMAGE_URL
 (http://localhost:8000/v1), a key in PRAX_IMAGE_KEY if it wants one. Keys and the address come only from the environment.
+"quality": "low" in the same line, or --quality, for a model that has the setting (not Codex); run names the values.
 """
 import contextlib, datetime, errno, functools, glob, hashlib, json, math, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time, unicodedata, urllib.parse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -922,21 +923,24 @@ def amount(v):
 
 
 def backend_of(specs, args):
-    """(backend, model, edit) for this run: --backend, --model and --edit, else the "spec:" line under "## style", else
-    Codex. The project's models go only with the project's backend, and its edit only with its model."""
+    """(backend, model, edit, quality) for this run: --backend, --model, --edit and --quality, else the "spec:" line under
+    "## style", else Codex. The project's models go only with the project's backend, its edit and quality only with its model."""
     spec = specs.get("style", {})
     own = spec.get("backend") or "codex"
     backend = args.get("backend") or own
     spec = spec if backend == own else {}
     model = args.get("model") or spec.get("model")
     edit = args.get("edit") or (None if args.get("model") else spec.get("edit"))
+    quality = args.get("quality") or (None if args.get("model") else spec.get("quality")) or None
     if backend not in BACKENDS:
         sys.exit(f"run: no backend '{backend}'; there are {', '.join(BACKENDS)}")
     if backend == "codex" and (model or edit):
         sys.exit(f"run: Codex picks its own image model; to draw with {model or edit} name the backend too (openrouter, fal or openai)")
+    if backend == "codex" and quality:
+        sys.exit(f"run: Codex cannot be told a quality ({quality}); leave it out, or name a backend that takes one (openrouter, fal or openai)")
     if edit and backend != "fal":
         sys.exit(f"run: only fal has a second model for entries with references (edit); {backend} uses one for both")
-    return backend, model, edit
+    return backend, model, edit, quality
 
 
 def has_pillow():
@@ -964,7 +968,7 @@ def fal_model(name):
     if kind not in ("text-to-image", "image-to-image") or "prompt" not in props:
         sys.exit(f"run: {name} on fal does not draw a picture from a prompt")
     can = {"needs": [f for f in body.get("required", []) if f not in ("prompt", "image_urls")]}
-    for field in ("aspect_ratio", "output_format", "background"):
+    for field in ("aspect_ratio", "output_format", "background", "quality"):
         ways = [props[field], *props[field].get("anyOf", [])] if field in props else []
         if field in props:
             can[field] = {"values": next((w["enum"] for w in ways if "enum" in w), [])}
@@ -983,10 +987,10 @@ def aimed(how, refs):
     return {**how, **how["ends"][bool(refs)]} if "ends" in how else how
 
 
-def connect(proj, assets, specs, backend, model, edit, todo):
+def connect(proj, assets, specs, backend, model, edit, quality, todo):
     """What drawing `todo` through this backend needs, checked with free requests only; stops with what to do about it
     when something is missing. Returns how to reach it, for draw_api."""
-    how = {"backend": backend, "model": model}
+    how, unset = {"backend": backend, "model": model, "quality": quality}, {}
     if not todo:
         return how
     if backend == "codex":
@@ -1095,6 +1099,12 @@ def connect(proj, assets, specs, backend, model, edit, todo):
         if bad:
             sys.exit(f"run: {name} takes " + (f"{lo} to {hi} reference pictures" if hi else "no reference pictures") + f"; not so: {', '.join(bad)}"
                      + (". Name the endpoint that takes them, often the same name with /edit: --edit M, or \"edit\" in the spec" if backend == "fal" and refs and not edit else ""))
+        levels = (end["can"].get("quality") or {}).get("values", [])
+        if quality and quality not in levels:
+            sys.exit(f"run: {name} " + (f"has no quality '{quality}', only {', '.join(map(str, levels))}" if levels else
+                                        f"has no quality setting; leave out '{quality}' (--quality, or \"quality\" in the spec)"))
+        if levels and not quality:
+            unset[name] = levels
         if formats and not set(formats) & {"png", "jpeg", "webp"}:
             sys.exit(f"run: {name} answers only with {', '.join(formats)}; choose one that draws pixels")
         if "png" not in formats and not has_pillow():
@@ -1103,13 +1113,16 @@ def connect(proj, assets, specs, backend, model, edit, todo):
         if os.path.exists(path) and not picture_type(open(path, "rb").read(12)):
             sys.exit(f"run: {os.path.relpath(path, proj)} is not a PNG, JPEG or WebP picture, so it cannot be a reference")
     print(f"drawing {len(todo)} with {backend}, {how['model'] or 'the model the server runs'}")
+    for name, levels in unset.items():
+        print(f"{name}: no quality chosen, so its own default counts, and the price depends on it; it takes {', '.join(map(str, levels))} (--quality, or \"quality\" in the spec)")
     for kind, refs in sorted({(a["kind"], bool(a.get("refs"))) for a in todo}):
         end = aimed(how, refs)
         send, lacks, chroma = api_fields(end, specs.get("kind: " + kind, {}))
         more = [f for f in (end["can"] or {}).get("needs", []) if f not in send]
         if more:
             sys.exit(f"run: {end['model']} also needs {', '.join(more)}, which run does not send for kind {kind}"
-                     + (' (an "ar" in its spec may do)' if set(more) <= {"aspect_ratio", "image_size"} and not specs.get("kind: " + kind, {}).get("ar") else "") + "; choose another endpoint")
+                     + (' (an "ar" in its spec may do)' if set(more) <= {"aspect_ratio", "image_size"} and not specs.get("kind: " + kind, {}).get("ar") else "")
+                     + (" (--quality sends one)" if "quality" in more else "") + "; choose another endpoint")
         for lack in lacks:
             print(f"warn: kind {kind}: {lack}")
         if chroma:
@@ -1136,7 +1149,7 @@ def pixels(want):
 def api_fields(how, spec):
     """A kind's spec in the API's words: (the fields to send, what this model cannot do or does not say it can, the key
     colour to draw behind the subject and cut out, or None)."""
-    can, send, lack = how["can"], {}, []
+    can, send, lack = how["can"], {"quality": how["quality"]} if how["quality"] else {}, []
     want, clear = spec.get("ar"), spec.get("alpha")
     if can is None:  # the OpenAI images API: a size in pixels
         send["output_format"] = "png"
@@ -1243,7 +1256,7 @@ def draw_api(proj, blocks, specs, assets, version, a, how):
                         f.write(data)
                 else:
                     converted(data, png)
-                extra, raw = {"cost": usage["cost"]} if usage.get("cost") is not None else {}, None
+                extra, raw = {k: v for k, v in (("quality", how["quality"]), ("cost", usage.get("cost"))) if v is not None}, None
                 if chroma:
                     extra["keyed"] = {"key": chroma, "sent": send["prompt"], "raw": file_sha1(png)}
                     try:
@@ -1603,7 +1616,8 @@ def batch(proj, args):
                 try:
                     with open(os.path.join(proj, "log.tsv"), "a") as f:
                         f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{a['id']}\t{state}\t{secs}s\t{json.dumps(usage)}\t{err}\t{how['backend']}"
-                                + (f"\t{aimed(how, a.get('refs'))['model'] or ''}\t{'' if cost is None else cost}" if api else "") + "\n")
+                                + (f"\t{aimed(how, a.get('refs'))['model'] or ''}\t{'' if cost is None else cost}" if api else "")
+                                + (f"\t{how['quality']}" if how["quality"] else "") + "\n")
                 except OSError as no:
                     if not api:
                         raise
@@ -3239,7 +3253,7 @@ def many(v):
 # What each command takes: the words after PROJECT ([...]: may be left out, ...: any number of them) and its options.
 # The usage at the top says the same to people and agents; test_prax.py compares the two.
 TAKES = {
-    "run": ("", {"only": str, "par": count, "wait": whole, "stale": switch, "effort": str, "backend": str, "model": str, "edit": str}),
+    "run": ("", {"only": str, "par": count, "wait": whole, "stale": switch, "effort": str, "backend": str, "model": str, "edit": str, "quality": str}),
     "status": ("", {}),
     "lint": ("", {}),
     "check": ("[ID...]", {}),
