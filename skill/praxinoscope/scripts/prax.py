@@ -47,7 +47,7 @@ openrouter: key in OPENROUTER_API_KEY. fal: key in FAL_KEY; "model" draws entrie
 names the endpoint for those with them. openai: any server with the OpenAI images API, its address in PRAX_IMAGE_URL
 (http://localhost:8000/v1), a key in PRAX_IMAGE_KEY if it wants one. Keys and the address come only from the environment.
 """
-import contextlib, errno, glob, hashlib, json, math, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time
+import contextlib, datetime, errno, functools, glob, hashlib, json, math, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time, unicodedata, urllib.parse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 GEN = ("Use your built-in image generation tool (not code, not SVG, not by editing pixels) to draw ONE image and save "
@@ -64,13 +64,19 @@ def load(proj, new=False):
     text = open(os.path.join(proj, "style.md")).read()
     blocks, specs = {}, {}
     for name, body in re.findall(r"^## (.+?)\n(.*?)(?=^## |\Z)", text, re.S | re.M):
-        lines = body.strip().splitlines()
-        blocks[name.strip()] = "\n".join(l for l in lines if not l.startswith(("spec:", "bake:"))).strip()
-        for l in lines:
-            if l.startswith("spec:"):
-                specs.setdefault(name.strip(), {}).update(json.loads(l[5:]))
-            elif l.startswith("bake:"):
-                specs.setdefault(name.strip(), {})["bake"] = json.loads(l[5:])
+        name, kept = name.strip(), []
+        for l in body.strip().splitlines():
+            key = l[:4] if l.startswith(("spec:", "bake:")) else None
+            try:
+                got = json.loads(l[5:]) if key else None
+                if key:
+                    specs.setdefault(name, {}).update(got if key == "spec" else {"bake": got})
+                    continue
+            except (ValueError, TypeError) as e:
+                if name == "style" or name.startswith("kind: "):
+                    sys.exit(f"style.md, ## {name}: {key}: is not JSON on one line, like {key}: {{\"size\": 64}} ({e})")
+            kept.append(l)  # elsewhere it may be a sentence
+        blocks[name] = "\n".join(kept).strip()
     path = os.path.join(proj, "assets.json")
     assets = [] if new and not os.path.exists(path) else json.load(open(path))
     wrong = shape(assets)
@@ -91,6 +97,9 @@ def shape(assets):
         if a["id"] in seen:
             wrong.append(f"{a['id']}: two entries have this id")
         seen.add(a["id"])
+        for what in ("id", "seq"):  # not only in lint: take, bake and a verdict would write there
+            if any(c and c in str(a.get(what)) for c in (os.sep, os.altsep)) or os.path.splitdrive(str(a.get(what)))[0]:  # C:hero
+                wrong.append(f"{a['id']}: its files would lie outside its folder, with a slash or a drive in the {what} {a[what]!r}; use dots, bg.gate.night")
         if not isinstance(a.get("kind"), str):
             wrong.append(f"{a['id']}: no \"kind\" (one of the '## kind:' sections of style.md)")
         refs = a.get("refs", [])
@@ -126,7 +135,52 @@ def resolve(proj, assets, item):
 def outside(proj, path):
     """Whether a path really lies outside the project: absolute, through .., or through a symlink."""
     home = os.path.realpath(proj)
-    return os.path.commonpath([home, os.path.realpath(path)]) != home
+    try:
+        return os.path.commonpath([home, os.path.realpath(path)]) != home
+    except ValueError:  # Windows: on another drive
+        return True
+
+
+@contextlib.contextmanager
+def placing(path):
+    """Write a file whole or not at all: gives a new name beside it to write to, and puts that in its place at the end.
+    A link at path is replaced, never written through: in a project from someone else it may point at a file of yours."""
+    part = f"{path}.{os.urandom(4).hex()}.part"
+    try:
+        yield part
+        os.replace(part, path)
+    finally:
+        discard(part)
+
+
+def write_json(path, data, **how):
+    with placing(path) as part:
+        with open(part, "w") as f:  # closed here, or a full disk would go unnoticed
+            json.dump(data, f, **{"indent": 1, **how})
+
+
+def save_manifest(proj, entries):
+    own_file(proj, "assets.json")
+    path = os.path.realpath(os.path.join(proj, "assets.json"))
+    with placing(path) as part:
+        with open(part, "w") as f:
+            json.dump(entries, f, ensure_ascii=False, indent=1)
+        if os.path.exists(path):
+            shutil.copymode(path, part)
+
+
+def called(proj, path):
+    """A path as a record says it: inside the project from there, else only its name. Whole ones say who you are."""
+    return os.path.basename(path) if outside(proj, path) else os.path.relpath(os.path.realpath(path), os.path.realpath(proj))
+
+
+def own_file(proj, *names):
+    """Stop before a line is added to a file outside the project: a project from someone else says what is in the line,
+    and a link could lead to your shell's profile."""
+    for name in names:
+        path = os.path.join(proj, name)
+        if os.path.islink(path) and outside(proj, path):
+            sys.exit(f"{name} is a link to a file outside the project ({os.path.realpath(path)}): nothing is written there. Remove the link first")
 
 
 def asked(text):
@@ -172,12 +226,92 @@ def bad_name(aid):
     return ""
 
 
+def file_key(name):
+    """A name as disks see it that ignore case and how an accent is written."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", str(name)).casefold())
+
+
+def folding(folder):
+    """Whether this folder's disk takes Crow and crow for one name, seen on a file that is there; None: nothing to see it on."""
+    try:
+        entries = list(os.scandir(folder))
+    except PermissionError:  # it cannot be known, so two such names are not risked
+        return True
+    for e in entries:
+        if e.name.isascii() and e.name.swapcase() != e.name:
+            other = os.path.join(folder, e.name.swapcase())
+            return os.path.lexists(other) and os.path.samestat(os.lstat(e.path), os.lstat(other))
+
+
+def folds(proj):
+    """Whether any folder of the project that takes pictures is on such a disk: out/ may be a link to another one."""
+    for name in ("", "out", "out/raw", "baked", "_rejected", "_rejected/raw"):
+        path = os.path.join(proj, name)
+        if os.path.isdir(path):
+            here = folding(path)
+            if here or here is None and os.stat(path).st_dev != os.stat(proj).st_dev:  # empty, on another disk: it may be
+                return True
+    return False
+
+
+def alike(proj):
+    """Whether two names of one file_key are one file in this project."""
+    fold = functools.lru_cache(None)(lambda: folds(proj))  # asked only once two names are that close
+    return lambda a, b: a == b or sys.platform == "darwin" and (  # which never tells two ways to write an accent apart
+        unicodedata.normalize("NFC", str(a)) == unicodedata.normalize("NFC", str(b))) or fold()
+
+
+def twins(proj, names):
+    """Names that are one file name on such a disk (macOS, Windows): [(first, second, whether this project's is one)]."""
+    first, out, one = {}, [], alike(proj)
+    for n in names:
+        o = first.setdefault(file_key(n), n)
+        if o != n:
+            out.append((o, n, one(o, n)))
+    return out
+
+
+def sheet_twins(proj, assets, names):
+    """Entries whose baked/<id>.png is a file of one of these sequences on such a disk: [(id, name, whether on this one)]."""
+    by_key, one = {}, alike(proj)
+    for aid in assets:
+        by_key.setdefault(file_key(aid), []).append(aid)
+    return [(aid, name, one(aid, name + end)) for name in map(str, names) for end in (".sheet", ".onion")
+            for aid in by_key.get(file_key(name + end), [])]
+
+
+def under_sheet(proj, assets, *names):
+    """The entries whose baked/<id>.png is a file of a sequence of one of these names."""
+    return {aid for aid, _, here in sheet_twins(proj, assets, names) if here}
+
+
+def collisions(proj, specs, assets):
+    """Names that would have one file overwrite another: (errors, warnings where nothing is lost on this disk)."""
+    err, warn = [], []
+    for what, names in (("id", assets), ("seq", seqs(assets))):
+        for o, n, here in twins(proj, names):
+            (err if here else warn).append(f"{n}: the {what} is the same file name as {o} on macOS and Windows"
+                                           + (", and on this disk: one would overwrite the other" if here else "") + "; rename one")
+    for aid, name, here in sheet_twins(proj, assets, seqs(assets)):
+        baked = bake_line(specs, assets, aid) is not None
+        (err if baked and here else warn).append(f"{aid}: baked/{aid}.png is also a file of the sequence {name}" + ("" if here else " on macOS and Windows")
+                                                 + "; rename one" + ("" if baked else ", or the entry cannot be baked or exported"))
+    return err, warn
+
+
 def lint(proj, blocks, assets, specs=None):
     """Mistakes in the manifest that would waste a drawing. Returns (errors, warnings)."""
-    err, warn = [], []
+    err, warn = collisions(proj, specs or {}, assets)
+    for name in ("out", "out/raw", "baked", "anchors", "refs", "models", "models/pending", "export", "_rejected", "_rejected/raw"):
+        if os.path.islink(os.path.join(proj, name)) and outside(proj, os.path.join(proj, name)):
+            warn.append(f"{name}/ is a link to a folder outside the project: what goes there is written to {os.path.realpath(os.path.join(proj, name))}")
+    exact = {os.path.realpath(out_png(proj, o)): o for o in assets if not bad_name(o)}
+    drawings = {**{file_key(path): o for path, o in exact.items()}, **exact}
     for aid, a in assets.items():
         if bad_name(aid):
             err.append(f"{aid}: the id {bad_name(aid)}")
+        if "ms" in a and (isinstance(a["ms"], bool) or not isinstance(a["ms"], (int, float)) or a["ms"] <= 0):
+            warn.append(f"{aid}: its ms {a['ms']!r} is no time a frame can last; give whole milliseconds, 125")
         if a.get("seq") and bad_name(a["seq"]):
             err.append(f"{aid}: its seq {a['seq']!r} {bad_name(a['seq'])}")
         if not a.get("subject"):
@@ -191,6 +325,12 @@ def lint(proj, blocks, assets, specs=None):
         for f in froms:
             if f not in assets and not (f and os.path.isfile(os.path.join(proj, f))):
                 err.append(f"{aid}: ref '{f}' is neither an id nor a file in the project")
+        for f in dict.fromkeys(r.get("from") for r in refs if r.get("keep")):  # a style reference is not followed by its id either
+            path = os.path.join(proj, f or "")
+            real = os.path.realpath(path) if f not in assets and os.path.isfile(path) else ""
+            o = drawings.get(real) or drawings.get(file_key(real))
+            if o and same_file(path, out_png(proj, o)):
+                warn.append(f"{aid}: ref '{f}' is the picture of {o}: write \"from\": \"{o}\", or a change of {o} goes unnoticed")
         if len(froms) != len(set(froms)):
             err.append(f"{aid}: the same ref twice")
         if a.get("seq") and a.get("kind") != assets[seqs(assets)[a["seq"]][0]].get("kind"):
@@ -228,10 +368,20 @@ def lint(proj, blocks, assets, specs=None):
     return err, warn
 
 
+def now(at=None):
+    """(the time to the second, the microseconds): a json's "drawn" and "drawn_us"."""
+    return (at or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M:%S %f").rsplit(" ", 1)
+
+
+def when(rec):
+    """When a picture was drawn, as text that sorts by time; to the second for one drawn by 0.2.2 or earlier."""
+    return str(rec.get("drawn", "")) + ("." + rec["drawn_us"] if "drawn_us" in rec else "")
+
+
 def drawn_at(proj, aid):
     """When a picture was drawn, from its json (file times do not survive a copy or a git checkout)."""
     side = os.path.join(proj, "out", aid + ".json")
-    return json.load(open(side)).get("drawn", "") if os.path.exists(side) else ""
+    return when(json.load(open(side))) if os.path.exists(side) else ""
 
 
 def dep_state(proj, blocks, assets, aid, memo, seen=()):
@@ -271,11 +421,14 @@ def stale(proj, blocks, assets):
                 why[aid] = turn_stale(proj, a, rec)
             continue
         ok = rec.get("accepted", {})
-        since = max(str(rec.get("drawn", "")), str(ok.get("at", "")))
+        since = max(when(rec), str(ok.get("at", "")))
         refs = [r["from"] for r in a.get("refs", [])]
-        if asked(prompt(blocks, a)) not in (asked(rec.get("prompt")), asked(ok.get("prompt"))):
+        drawn_from = rec.get("refs", refs)  # older jsons may not say, nor older acceptances: those were of the refs it was drawn from
+        states = [(asked(rec.get("prompt")), drawn_from), (asked(ok.get("prompt")), ok.get("refs", drawn_from) if "refs" in rec else refs)]
+        text = asked(prompt(blocks, a))
+        if text not in [p for p, _ in states]:
             why[aid] = "prompt changed"
-        elif "refs" in rec and refs not in (rec["refs"], ok.get("refs")):  # older jsons may not say
+        elif (text, refs) not in states:  # this prompt with these refs: nobody has seen a mix of two states
             why[aid] = "refs changed"
         else:
             newer = [r["from"] for r in a.get("refs", []) if r.get("keep") and r["from"] in assets
@@ -324,6 +477,19 @@ def whole_png(data):
     return False
 
 
+def same_file(p, q):
+    return os.path.realpath(p) == os.path.realpath(q) or \
+        os.path.exists(p) and os.path.exists(q) and os.path.samefile(p, q)  # macOS: out/Crow.png is out/crow.png
+
+
+def cut_off(path):
+    """Whether a file is no picture, or a PNG that was not written to its end."""
+    with open(path, "rb") as f:
+        data = f.read()
+    return not {"png": whole_png, "jpeg": lambda d: b"\xff\xd9" in d[-64:],
+                "webp": lambda d: len(d) >= 8 + int.from_bytes(d[4:8], "little")}.get(picture_type(data), lambda d: False)(data)
+
+
 def hide(secret, text):
     """A text for the terminal or a file, without the key in it."""
     return str(text).replace(secret, "***") if secret else str(text)
@@ -338,14 +504,14 @@ class Scratch(tempfile.TemporaryDirectory):
             pass
 
 
-def http(url, auth=None, body=None, out=None, form=None, pictures=(), timeout=300, heads=None):
+def http(url, auth=None, body=None, out=None, form=None, pictures=(), timeout=300, heads=None, more=()):
     """One request with curl (Python's urllib has failed SSL checks under uv's Python): (http code, body text); code 0
     and curl's words when there was no answer. body: sent as JSON. form: sent as multipart, with pictures (bytes) as
-    "image" fields. heads: a dict that gets the answer's headers, names in lower case. auth, the Authorization header ("Key ...", "Bearer ..."), goes in through curl's config on stdin,
+    "image" fields. heads: a dict that gets the answer's headers, names in lower case. more: further options for curl. auth, the Authorization header ("Key ...", "Bearer ..."), goes in through curl's config on stdin,
     never on the command line, so ps never shows it. -q comes first: no ~/.curlrc, where a trace would write the key to
     a file and a retry would send a paid request twice; a proxy goes in HTTPS_PROXY. The body comes back as it is: hide() the key in what is shown."""
     with Scratch() as tmp:
-        cmd = ["curl", "-q", "-sS", "-g", "--proto", "=http,https", "--max-time", str(timeout), "-w", "\n%{http_code}", "-K", "-"]
+        cmd = ["curl", "-q", "-sS", "-g", "--proto", "=http,https", "--max-time", str(timeout), "-w", "\n%{http_code}", "-K", "-", *more]
         if body is not None:
             with open(os.path.join(tmp, "body.json"), "w") as f:
                 json.dump(body, f)
@@ -604,13 +770,11 @@ def rekey(proj, ids):
                     rec["keyed"].pop("uncut", None)
                     os.makedirs(os.path.dirname(raw), exist_ok=True)
                     if src == png:
-                        shutil.copy(png, raw + ".part")
-                        os.replace(raw + ".part", raw)
-                    shutil.copy(cut, raw + ".part")  # whole or not at all
-                    os.replace(raw + ".part", png)
-                    with open(raw + ".part", "w") as f:
-                        json.dump(rec, f, ensure_ascii=False, indent=1)
-                    os.replace(raw + ".part", side)
+                        with placing(raw) as part:
+                            shutil.copy(png, part)
+                    with placing(png) as part:
+                        shutil.copy(cut, part)
+                    write_json(side, rec, ensure_ascii=False)
             print(f"{aid}\tcut out again; bake it again")
 
 
@@ -627,14 +791,16 @@ def record(proj, a, version, src, text, secs=0, usage=None, raw=None, **extra):
         os.replace(kept, aside)
     if raw:
         os.makedirs(os.path.dirname(kept), exist_ok=True)
-        shutil.copy(raw, kept + ".part")
-        os.replace(kept + ".part", kept)
+        with placing(kept) as part:
+            shutil.copy(raw, part)
     if os.path.realpath(src) != os.path.realpath(out_png(proj, a["id"])):  # take: it may be drawn there already
-        shutil.copy(src, out_png(proj, a["id"]))
-    with open(os.path.join(proj, "out", a["id"] + ".json"), "w") as f:  # closed here, or a full disk would go unnoticed
-        json.dump({"id": a["id"], "kind": a["kind"], "style": version, "refs": [r["from"] for r in a.get("refs", [])],
-                   "prompt": text, "drawn": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": secs, "usage": usage or {},
-                   **extra}, f, ensure_ascii=False, indent=1)
+        with placing(out_png(proj, a["id"])) as part:
+            shutil.copy(src, part)
+    drawn, us = now()
+    write_json(os.path.join(proj, "out", a["id"] + ".json"),
+               {"id": a["id"], "kind": a["kind"], "style": version, "refs": [r["from"] for r in a.get("refs", [])],
+                "prompt": text, "drawn": drawn, "drawn_us": us, "seconds": secs, "usage": usage or {},
+                **extra}, ensure_ascii=False)
 
 
 def take(proj, aid, image=None):
@@ -644,6 +810,9 @@ def take(proj, aid, image=None):
     blocks, _, assets, version = load(proj)
     if aid not in assets or assets[aid].get("render"):
         sys.exit(f"{aid}: not a drawn entry in assets.json")
+    for o, n, here in twins(proj, assets):
+        if here and aid in (o, n):
+            sys.exit(f"take: {o} and {n} are one file name on this disk, so one picture would replace the other; rename one in assets.json")
     a = assets[aid]
     if image is None:
         print(prompt(blocks, a))
@@ -651,6 +820,7 @@ def take(proj, aid, image=None):
         for i, path in enumerate(refs):
             print(f"ref{i + 1}.png = {os.path.abspath(path)}" + ("" if os.path.exists(path) else "  (NOT DRAWN YET)"))
         return
+    own_file(proj, "log.tsv")
     with open(image, "rb") as f:
         data = f.read()  # before anything moves: IMAGE may be out/ID.png itself
     if not whole_png(data):
@@ -678,7 +848,7 @@ def take(proj, aid, image=None):
         print(f"the picture it had is now {os.path.relpath(old, proj)}.png")
     try:
         with open(os.path.join(proj, "log.tsv"), "a") as f:
-            f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\tok\t0s\t{{}}\ttaken from {image}\tcodex\n")
+            f.write(f"{time.strftime('%m-%d %H:%M:%S')}\t{aid}\tok\t0s\t{{}}\ttaken from {called(proj, image)}\tcodex\n")
     except OSError as e:
         print(f"the picture is filed; only its line in log.tsv is missing ({e}). Don't take it again")
     print(out_png(proj, aid))
@@ -708,16 +878,18 @@ def draw(proj, blocks, assets, version, a, args):
                     pass
         usage = next((e.get("usage") for e in events if e.get("type") == "turn.completed"), {})
         thread = next((e.get("thread_id") for e in events if e.get("type") == "thread.started"), None)
-        got = os.path.join(tmp, "out.png")
-        if not os.path.exists(got) and thread:  # cut off before it copied: the picture is still in Codex's store
-            drawn = sorted(glob.glob(os.path.join(GENERATED, thread, "*.png")), key=os.path.getmtime)
-            got = drawn[-1] if drawn else got
-        ok = os.path.exists(got)
+        places = [os.path.join(tmp, "out.png")]
+        if thread:  # cut off before or while it copied: the picture is still in Codex's store
+            places += sorted(glob.glob(os.path.join(GENERATED, thread, "*.png")), key=os.path.getmtime, reverse=True)
+        got, why = next((p for p in places if os.path.exists(p) and not cut_off(p)), None), ""
+        ok = got is not None
+        if not ok and os.path.exists(places[0]):
+            why = " out.png is not a whole picture"
         if ok:
             record(proj, a, version, got, text, round(time.time() - t), usage, backend="codex")
     blob = (stderr + stdout)[-2000:]
     state = "ok" if ok else "BLOCKED" if re.search(r"moderation|safety_violations", blob) else "FAIL"
-    return state, round(time.time() - t), usage, "" if ok else blob[-300:].replace("\n", " ").replace("\t", " ")
+    return state, round(time.time() - t), usage, "" if ok else (blob + why)[-300:].replace("\n", " ").replace("\t", " ")
 
 
 # The other backends. Their calls cost money, so: everything that can be checked is checked before the first one
@@ -734,8 +906,19 @@ USE_PILLOW = "uv run --with pillow prax.py run ..."
 NOT_SENT = r"curl: \((3|5|6|7|35|60)\)"
 REFUSED = (r"(?i:moderat(ion|ed)|content[ _-]?(policy|filter)|safety[ _-]?(system|violation|filter|check)|\bflagged|"
            r"SensitiveContent|error_type\W+refusal)|SAFETY|PROHIBITED_CONTENT")
-NUMBER = r"\d+(\.\d+)?(e-?\d+)?"
+# a word in the name of what signs a link or opens an account: X-Amz-Signature, apiKey, access_token; and Azure's, Discord's, Facebook's
+LEAKS = r"(.*(key|keyid|token|secret|signature|passw(or)?d|passcode|passphrase|credentials?)|sig|sign|signed|pwd|hmac|auth|authorization|pass|expires?|expiry|policy|session|sid|amz|goog)"
+LEAKS_WHOLE = ("se", "sp", "sr", "st", "sv", "ex", "is", "hm", "oe", "oh")
 USAGE = ("prompt_tokens", "completion_tokens", "input_tokens", "output_tokens", "total_tokens", "cost")
+
+
+def amount(v):
+    """A number an answer reports, also in words ("2E-2"), or None when it is no amount ("1e400", "nan", true)."""
+    try:
+        n = -1 if isinstance(v, bool) else float(v)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return n if 0 <= n < float("inf") else None
 
 
 def backend_of(specs, args):
@@ -860,6 +1043,8 @@ def connect(proj, assets, specs, backend, model, edit, todo):
                 how["ends"][refs] = {"model": name, "can": fal_model(name)}
         names = list(dict.fromkeys(e["model"] for e in how["ends"].values()))
         code, text = http(f"{FAL_API}/models/pricing?endpoint_id={','.join(names)}", how["auth"], timeout=60)  # free, but not without the key
+        if code == 402 or code >= 400 and re.search(FAL_BROKE, text):  # before a picture moves for --stale
+            sys.exit(f"run: fal: HTTP {code}: {hide(key, fal_says(text))[:200]}. Nothing was drawn or moved. {FAL_ACCOUNT}")
         if code in (401, 403):
             sys.exit(f"run: fal refused the key (HTTP {code}): check {env}")
         if not code or code == 429 or code >= 500:  # any other answer: maybe no price, but nothing against the key
@@ -871,7 +1056,7 @@ def connect(proj, assets, specs, backend, model, edit, todo):
             prices = {}
         for end in how["ends"].values():
             p = prices.get(end["model"], {})
-            end["price"] = p.get("unit_price") if p.get("currency") == "USD" else None
+            end["price"] = amount(p.get("unit_price")) if p.get("currency") == "USD" else None
             print(f"{end['model']}: " + (f"${p['unit_price']} per {p.get('unit')}" if end["price"] is not None else "price not known"))
         how["model"] = " and ".join(names)
     else:
@@ -1026,19 +1211,22 @@ def draw_api(proj, blocks, specs, assets, version, a, how):
         ans = None
     ans = ans if isinstance(ans, dict) else {"error": ans} if ans else {}
     usage = ans["usage"] if isinstance(ans.get("usage"), dict) else {}
-    usage = {k: float(v) if k == "cost" else int(float(v)) for k, v in usage.items()  # only numbers under known names, no words
-             if k in USAGE and re.fullmatch(NUMBER, str(v))}
-    units = heads.get("x-fal-billable-units", "")
-    if re.fullmatch(NUMBER, units):
-        usage["billable_units"] = float(units)
+    units = heads.get("x-fal-billable-units")
+    unread = any(v is not None and amount(v) is None for v in (units, usage.get("cost")))
+    units = amount(units)
+    usage = {k: amount(v) if k == "cost" else int(amount(v)) for k, v in usage.items()  # only numbers under known names, no words
+             if k in USAGE and amount(v) is not None}
+    if units is not None:
+        usage["billable_units"] = units
         if how.get("price") is not None:
-            usage["cost"] = round(float(units) * how["price"], 6)
+            usage["cost"] = round(units * how["price"], 6)
     items = ans.get("data") or ans.get("images") or [ans.get("image")]
     items = [d for d in items if isinstance(d, dict)] if isinstance(items, list) else []
     item = next((d for d in items if d.get("b64_json") or d.get("url")), None)
     if not 200 <= code < 300 or not item:
         state, err = api_error(how, code, got, ans)
-        if state in ("FAIL", "LIMIT") and (usage.get("cost") or usage.get("billable_units")):  # it failed and was charged all the same
+        usage.update({"unread_cost": 1} if unread else {})  # it may have been charged: run says so
+        if state in ("FAIL", "LIMIT") and (usage.get("cost") or usage.get("billable_units") or unread):  # it failed and was charged all the same
             state = "UNSURE" if state == "FAIL" else "STOP"  # waiting for a limit that charges would go on paying
     elif isinstance(ans.get("has_nsfw_concepts"), list) and any(ans["has_nsfw_concepts"]):
         state, err = "BLOCKED", "fal's safety checker flagged the picture and sent a black one"
@@ -1081,17 +1269,22 @@ def draw_api(proj, blocks, specs, assets, version, a, how):
                     mine = False
                     with contextlib.suppress(OSError):  # an earlier picture's, which record could not move away, stays
                         mine = raw and os.path.exists(kept) and file_sha1(kept) == extra["keyed"]["raw"]
-                    discard(*done, kept + ".part", *([kept] if mine else []))
+                    discard(*done, *([kept] if mine else []))
                 if data:
-                    keep = f"_rejected/{a['id']}.unfiled-{time.strftime('%m%d-%H%M%S')}.{picture_type(data) or 'bin'}"
-                    try:
-                        os.makedirs(os.path.join(proj, "_rejected"), exist_ok=True)
-                        with open(os.path.join(proj, keep), "wb") as f:
-                            f.write(data)
-                        err += f"; what came is in {keep}"
-                    except OSError as no:
-                        discard(os.path.join(proj, keep))
-                        err += f"; nor could it be kept in _rejected/ ({no})"
+                    name, nos = f"{a['id']}.unfiled-{time.strftime('%m%d-%H%M%S')}.{picture_type(data) or 'bin'}", []
+                    for folder in ("_rejected", "", None):  # the only copy: beside the manifest, or outside the project, rather than nowhere
+                        try:
+                            at = tempfile.mkdtemp(prefix="prax-") if folder is None else os.path.join(proj, folder)
+                            os.makedirs(at, exist_ok=True)
+                            with placing(os.path.join(at, name)) as part:
+                                with open(part, "wb") as f:
+                                    f.write(data)
+                            err += f"; what came is in {os.path.join(at if folder is None else folder, name)}"
+                            break
+                        except OSError as no:
+                            nos.append(str(no))
+                    else:
+                        err += f"; nor could it be kept in _rejected/ ({nos[0]}) or anywhere else"
     return state, round(time.time() - t), usage, " ".join(hide(how["key"], err).split())[:500]
 
 
@@ -1147,6 +1340,8 @@ def api_error(how, code, got, ans):
     if code == 402 or "insufficient_quota" in str(err):
         return "STOP", f"{words}. No credit left: " + ("add some at https://openrouter.ai/settings/credits" if how["backend"] == "openrouter"
                                                        else "top up the account behind PRAX_IMAGE_KEY") + ", then run again"
+    if limit == "openrouter_key_limit" and not late:  # also as a 429, which waiting does not cure
+        return "STOP", f"{words}. The key may not do this, or its own spending limit is used up"
     if code in (429, 503, 529):
         return "UNSURE" if late else "LIMIT", words
     if code < 500 and not limit and re.search(REFUSED, json.dumps(err)):  # a 5xx is trouble, not a refusal of this picture
@@ -1314,6 +1509,7 @@ def batch(proj, args):
     par, wait_s = int(args.get("par", 3)), int(args.get("wait", 0))
     lock = threading.Lock()
     blocks, specs, assets, version = load(proj)
+    own_file(proj, "log.tsv")
     only = chosen("run", args, assets)
     err, warn = lint(proj, blocks, assets, specs)
     for w in warn:
@@ -1383,13 +1579,15 @@ def batch(proj, args):
                 if not api:
                     raise
                 state, secs, usage, err = "STOP", 0, {}, f"cannot send the request ({type(no).__name__}: {no})"
+            for root in {os.path.abspath(proj), os.path.realpath(proj)}:  # the log is shared with the project
+                err = err.replace(root + os.sep, "")
             cost = (usage or {}).get("cost")
             with lock:
                 got.append(state)
                 if state == "LIMIT":  # turned away, not tried
                     tries[a["id"]] -= 1
                 said["FAIL" if state == "UNSURE" else state] = err
-                paid = state == "UNSURE" or state not in ("ok", "BLOCKED") and any((usage or {}).get(k) for k in ("cost", "billable_units", "unfiled"))
+                paid = state == "UNSURE" or state not in ("ok", "BLOCKED") and any((usage or {}).get(k) for k in ("cost", "billable_units", "unread_cost", "unfiled"))
                 if state == "BLOCKED" or paid or (api and state == "ok"):  # ok too: rejected during a --wait, it waits for
                     settled.add(a["id"])                                  # the next run instead of being paid for again as it was
                 if paid:
@@ -1494,6 +1692,7 @@ def check(proj, ids):
         if not os.path.exists(path):
             continue
         im, spec, warn = Image.open(path), specs.get("kind: " + a["kind"], {}), []
+        im = im.convert("RGBA") if "transparency" in im.info else im  # a palette, or one colour that is see-through
         if "ar" in spec:
             w, h = map(float, spec["ar"].split(":"))
             if abs(im.width / im.height - w / h) > 0.05 * w / h:  # Codex picks among a few sizes near the asked one
@@ -1532,6 +1731,8 @@ def check(proj, ids):
                 share = diff.histogram()[255] / (im.width * im.height)
                 if share > 0.02:
                     warn.append(f"silhouette moved {share:.1%} against {r['from']}")
+            elif r.get("same") == "silhouette":
+                warn.append(f"silhouette not compared with {r['from']}: the picture has no transparency")
         print(f"{aid}\t{'OK' if not warn else 'WARN ' + '; '.join(warn)}")
 
 
@@ -1608,8 +1809,13 @@ def scene(proj, out, size="1280x720", fill=None, puts=(), say=None, pixel=1, til
     for p in puts:  # ITEM:x:y:h, x the centre, y the foot, h the height, all in frame pixels
         item, x, y, h = p.rsplit(":", 3)
         im = Image.open(pick(item)).convert("RGBA")
+        foot, (w, tall) = None, im.size
+        if old_bake.get(item) == "" and assets[item].get("seq"):  # a frame has a foot of its own, which engines get too
+            meta = json.load(open(os.path.join(proj, "baked", assets[item]["seq"] + ".sheet.json")))
+            foot = meta["anchor"]
         im = im.resize((max(1, round(im.width * int(h) / im.height)), int(h)), rs)
-        frame.paste(im, (int(x) - im.width // 2, int(y) - im.height), im)
+        ax, ay = (round(foot[0] * im.width / w), round(foot[1] * im.height / tall)) if foot else (im.width // 2, im.height)
+        frame.paste(im, (int(x) - ax, int(y) - ay), im)
     if pixel > 1:
         frame = frame.resize((W * pixel, H * pixel), Image.NEAREST)
     if say:
@@ -1627,6 +1833,13 @@ def scene(proj, out, size="1280x720", fill=None, puts=(), say=None, pixel=1, til
 
 # ---------- bake ----------
 
+def ar_box(w, h, ar):
+    """The middle of a w x h picture in this ratio, in whole pixels."""
+    cw, ch = max(1, min(w, h * ratio(ar))), max(1, min(h, w / ratio(ar)))
+    x, y = round((w - cw) / 2), round((h - ch) / 2)
+    return x, y, x + round(cw), y + round(ch)
+
+
 def bake_one(im, b):
     """The model's picture -> the game's: crop to the thing, scale keeping its shape, palette, hard alpha, wrap, glow.
     b is the kind's bake: line, e.g. {"size": 56, "resample": "box", "palette": ["0b0710", ...], "alpha": 110}."""
@@ -1642,9 +1855,7 @@ def bake_one(im, b):
     elif b.get("crop", True) and im.getchannel("A").getextrema()[0] < 255:  # the margin the model leaves varies
         im = im.crop(im.getchannel("A").point(lambda v: 255 if v > b.get("alpha", 128) else 0).getbbox() or (0, 0, *im.size))
     if "ar" in b:  # a fixed frame (a card): crop the middle to that ratio
-        w, h = map(float, b["ar"].split(":"))
-        cw, ch = min(im.width, im.height * w / h), min(im.height, im.width * h / w)
-        im = im.crop((round((im.width - cw) / 2), round((im.height - ch) / 2), round((im.width + cw) / 2), round((im.height + ch) / 2)))
+        im = im.crop(ar_box(*im.size, b["ar"]))
     rs = {"box": Image.BOX, "nearest": Image.NEAREST}.get(b.get("resample"), Image.LANCZOS)
     if b.get("seamless"):  # the model does not reliably draw tiles that wrap: blend in a copy shifted by half
         n = b.get("size", min(im.size))
@@ -1661,7 +1872,7 @@ def bake_one(im, b):
         if "palette" in b:
             hexes = (["000000"] if b.get("glow") else []) + b["palette"]
             pal = Image.new("P", (1, 1))
-            flat = [int(h[i:i + 2], 16) for h in hexes for i in (0, 2, 4)]
+            flat = [int(h.lstrip("#")[i:i + 2], 16) for h in hexes for i in (0, 2, 4)]
             pal.putpalette(flat + flat[-3:] * (256 - len(hexes)))
             rgb = im.convert("RGB").quantize(palette=pal, dither=Image.Dither.NONE)
         else:
@@ -1713,10 +1924,10 @@ def bake_old(proj, specs, assets):
     """id -> why baked/<id>.png is not what the game should have now, or "" when it is. A frame also needs the rest of its
     sequence: it holds pixels of frame 0. A bake with no note of its settings (0.2.0 and earlier) counts as made with
     these: some projects work on baked/ with a script of their own, which a surprise bake would undo."""
-    notes, why = bake_notes(proj), {}
+    notes, why, sheets = bake_notes(proj), {}, under_sheet(proj, assets, *seqs(assets))
     for aid in assets:
         src, dst, b = out_png(proj, aid), baked_png(proj, aid), bake_line(specs, assets, aid)
-        why[aid] = "not baked" if not os.path.exists(dst) else \
+        why[aid] = "not baked" if not os.path.exists(dst) or aid in sheets else \
             "its drawing was rejected or is gone" if not os.path.exists(src) else \
             "bake older than the drawing" if os.path.getmtime(dst) < os.path.getmtime(src) else \
             "" if notes.get(aid, b) == b else \
@@ -1733,6 +1944,8 @@ OLD_SEQ = "bake older than its sequence"
 def bake(proj, args):
     _, specs, assets, _ = load(proj)
     only = chosen("bake", args, [*assets, *seqs(assets)])
+    if collisions(proj, specs, assets)[0]:
+        sys.exit("bake: nothing baked. " + "; ".join(collisions(proj, specs, assets)[0]))
     os.makedirs(os.path.join(proj, "baked"), exist_ok=True)
     with locked(os.path.join(proj, "baked"), "bake"):  # a second one waits, or each would lose the other's notes
         bake_all(proj, args, specs, assets, only)
@@ -1744,10 +1957,7 @@ def bake_all(proj, args, specs, assets, only):
 
     def note(ids, b):
         notes.update(dict.fromkeys(ids, b))
-        path = os.path.join(proj, "baked", "bake.json")
-        with open(path + ".part", "w") as f:
-            json.dump(notes, f, indent=1)
-        os.replace(path + ".part", path)
+        write_json(os.path.join(proj, "baked", "bake.json"), notes)
 
     def current(ids, b):
         """Whether these need no baking. Those from before there were notes get theirs, so the next change is seen."""
@@ -1762,7 +1972,8 @@ def bake_all(proj, args, specs, assets, only):
         if assets[aid].get("seq") or b is None or not os.path.exists(out_png(proj, aid)) or (only and aid not in only):
             continue
         if not current([aid], b):
-            bake_one(Image.open(out_png(proj, aid)), b).save(baked_png(proj, aid))
+            with placing(baked_png(proj, aid)) as part:
+                bake_one(Image.open(out_png(proj, aid)), b).save(part, "PNG")
             note([aid], b)  # after the picture: cut off in between, it is baked again
             n += 1
     for name, ids in groups.items():  # a sequence is baked as one: one crop box, one scale, aligned to frame 0
@@ -1817,7 +2028,19 @@ def ink(im):
     if im.getchannel("A").getextrema()[0] < 255:
         return im.getchannel("A")
     rgb = im.convert("RGB")
-    return ImageChops.difference(rgb, Image.new("RGB", im.size, rgb.getpixel((0, 0)))).convert("L")
+    return strongest(ImageChops.difference(rgb, Image.new("RGB", im.size, rgb.getpixel((0, 0)))))
+
+
+def solid(*ims):
+    """Whether none of these RGBA pictures has any transparency."""
+    return all(im.getchannel("A").getextrema()[0] == 255 for im in ims)
+
+
+def strongest(diff):
+    """The channel that differs most: yellow on white is a drawing too."""
+    from PIL import ImageChops
+    r, g, b = diff.split()
+    return ImageChops.lighter(ImageChops.lighter(r, g), b)
 
 
 def overlap(a, b):
@@ -1848,7 +2071,8 @@ def pin(base, im, cells=64, still=32):
     Its 8 neighbours must be still too, so the seam never runs through a moving part. Returns (frame, share pinned)."""
     from PIL import Image, ImageChops, ImageFilter
     flat = lambda x: Image.composite(x.convert("RGB"), Image.new("RGB", x.size), x.getchannel("A"))
-    d = ImageChops.lighter(ImageChops.difference(flat(base), flat(im)).convert("L"),
+    diff = ImageChops.difference(flat(base), flat(im))
+    d = ImageChops.lighter(strongest(diff) if solid(base, im) else diff.convert("L"),
                            ImageChops.difference(base.getchannel("A"), im.getchannel("A")))
     c = max(1, max(im.size) // cells)
     grid = d.resize((max(1, im.width // c), max(1, im.height // c)), Image.BOX)
@@ -1870,26 +2094,32 @@ def bake_seq(proj, name, ids, assets, b):
             frames.append(im)
             continue
         p = align(a0, ink(im))
-        f, share = pin(ims[0], warp(im, *p))
+        moved = warp(im, *p)
+        if solid(ims[0], im):
+            moved = Image.alpha_composite(Image.new("RGBA", im.size, ims[0].getpixel((0, 0))), moved)  # opaque stays opaque: background where the shift left nothing
+        f, share = pin(ims[0], moved)
         frames.append(f)
         print(f"{aid}\tscale {p[0]} shift {p[1]},{p[2]}\tpinned {share:.0%} of the drawing" +
               ("\tWARN little stays as in frame 0: redrawn, not moved? see the onion picture" if share < 0.2 else ""))
-    boxes = [ink(f).point(lambda v: 255 if v > b.get("alpha", 128) else 0).getbbox() for f in frames] if b.get("crop", True) else []
+    least = lambda f: b.get("alpha", 128) if f.getchannel("A").getextrema()[0] < 255 else 64  # an opaque picture has colour distances
+    boxes = [ink(f).point(lambda v, n=least(f): 255 if v > n else 0).getbbox() for f in frames] if b.get("crop", True) else []
     boxes = [x for x in boxes if x] or [(0, 0, *ims[0].size)]
     box = (min(x[0] for x in boxes), min(x[1] for x in boxes), max(x[2] for x in boxes), max(x[3] for x in boxes))
     out = [bake_one(f.crop(box), {**b, "crop": False}) for f in frames]
-    for aid, f in zip(ids, out):
-        f.save(os.path.join(proj, "baked", aid + ".png"))
     side = os.path.join(proj, "out", ids[0] + ".json")  # a render knows where the floor is, the same in every view
     g = json.load(open(side)).get("ground") if assets[ids[0]].get("render") and os.path.exists(side) else None
+    if g and "ar" in b:  # the floor in the whole render -> in what is left of it
+        w, h = frames[0].size
+        x0, y0, x1, y1 = ar_box(w, h, b["ar"])
+        g = [(g[0] * w - x0) / (x1 - x0), (g[1] * h - y0) / (y1 - y0)]
     write_seq(proj, name, out, [assets[i].get("ms", 125) for i in ids], ids,
-              g and [round(g[0] * out[0].width), round(g[1] * out[0].height)], "turn" if assets[ids[0]].get("render") else "manifest")
+              g and [round(g[0] * out[0].width), round(g[1] * out[0].height)], "turn" if assets[ids[0]].get("render") else "manifest", single=True)
 
 
-def write_seq(proj, name, frames, ms, labels, anchor=None, source="manifest", **extra):
+def write_seq(proj, name, frames, ms, labels, anchor=None, source="manifest", single=False, **extra):
     """Frames of one size -> baked/<name>.sheet.png and .sheet.json (one row; each frame's rectangle, order and ms; the
     anchor, unless given: bottom centre of frame 0's drawing, the same point in every frame; the source: manifest, turn
-    or motion; extra keys), .gif to watch, .onion.png to see what changes: the frames, and under each one in pink where it differs
+    or motion; extra keys), with single each frame as baked/<label>.png, .gif to watch, .onion.png to see what changes: the frames, and under each one in pink where it differs
     from frame 0."""
     from PIL import Image, ImageChops
     W, H = frames[0].size
@@ -1898,25 +2128,31 @@ def write_seq(proj, name, frames, ms, labels, anchor=None, source="manifest", **
     sheet = Image.new("RGBA", (W * len(frames), H))
     for i, f in enumerate(frames):
         sheet.paste(f, (i * W, 0))
-    sheet.save(base + ".sheet.png")
     a = ink(frames[0]).getbbox() or (0, 0, W, H)
-    json.dump({"image": os.path.basename(base) + ".sheet.png", "size": [sheet.width, H], "anchor": anchor or [(a[0] + a[2]) // 2, a[3]],
-               "source": source, "frames": [{"id": l, "x": i * W, "y": 0, "w": W, "h": H, "ms": m} for i, (l, m) in enumerate(zip(labels, ms))], **extra},
-              open(base + ".sheet.json", "w"), indent=1)
     k = max(1, 256 // H)  # watch small sprites enlarged, pixel for pixel
     big = lambda im: im.resize((W * k, H * k), Image.NEAREST if k > 1 else Image.LANCZOS)
     on_grey = lambda im: Image.alpha_composite(Image.new("RGBA", im.size, (128, 128, 128, 255)), im).convert("RGB")
     views = [on_grey(big(f)) for f in frames]
-    views[0].save(base + ".gif", save_all=True, append_images=views[1:], duration=ms, loop=0)
     onion = Image.new("RGB", (W * k * len(frames), H * k * 2), (36, 36, 40))
     for i, f in enumerate(frames):
-        d = ImageChops.lighter(ImageChops.difference(f.convert("RGB"), frames[0].convert("RGB")).convert("L"),
+        diff = ImageChops.difference(f.convert("RGB"), frames[0].convert("RGB"))
+        d = ImageChops.lighter(strongest(diff) if solid(f, frames[0]) else diff.convert("L"),
                                ImageChops.difference(f.getchannel("A"), frames[0].getchannel("A")))
         moved = big(d.point(lambda v: 255 if v > 32 else 0))
         dim = Image.blend(views[i], Image.new("RGB", views[i].size, (128, 128, 128)), 0.6)
         onion.paste(views[i], (i * W * k, 0))
         onion.paste(Image.composite(Image.new("RGB", dim.size, (255, 45, 149)), dim, moved), (i * W * k, H * k))
-    onion.save(base + ".onion.png")
+    meta = {
+        "image": os.path.basename(base) + ".sheet.png", "size": [sheet.width, H], "anchor": anchor or [(a[0] + a[2]) // 2, a[3]],
+        "source": source, "frames": [{"id": l, "x": i * W, "y": 0, "w": W, "h": H, "ms": m} for i, (l, m) in enumerate(zip(labels, ms))], **extra}
+    with contextlib.ExitStack() as put:  # all are written before the first is put in place; the .json goes last
+        with open(put.enter_context(placing(base + ".sheet.json")), "w") as f:
+            json.dump(meta, f, indent=1)
+        for path, im in [(base + ".sheet.png", sheet), (base + ".onion.png", onion)] + [(baked_png(proj, l), f) for l, f in zip(labels, frames) if single]:
+            im.save(put.enter_context(placing(path)), "PNG")
+        views[0].save(put.enter_context(placing(base + ".gif")), "GIF", save_all=True, append_images=views[1:], duration=ms, loop=0)
+        with contextlib.suppress(FileNotFoundError):  # cut off from here on, there is no sheet rather than a mixed one
+            os.remove(base + ".sheet.json")
 
 
 def made_by(meta, name):
@@ -1961,11 +2197,17 @@ def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=None):
     _, specs, assets, _ = load(proj)
     if src not in assets and src not in seqs(assets):  # a path would get round the checks below
         sys.exit(f"motion: {src!r} is neither an id nor a sequence in assets.json")
+    if bad_name(name):
+        sys.exit(f"motion: the name {name!r} {bad_name(name)}")
+    over = [i for i in under_sheet(proj, assets, name) if bake_line(specs, assets, i) is not None]
+    if over:
+        sys.exit("motion: it would write over " + ", ".join(f"baked/{i}.png" for i in over) + "; give another name")
     ids = seqs(assets).get(src, [src])
     gone = [i for i in ids if not os.path.exists(out_png(proj, i))]
     if gone:
         sys.exit(f"motion: no drawing of {', '.join(gone)} (rejected, or not drawn yet)")
-    baked = any(os.path.exists(baked_png(proj, i)) for i in ids)  # nothing baked: from the drawings themselves
+    sheets = under_sheet(proj, assets, *seqs(assets))  # another sequence's file, not this one's bake
+    baked = any(os.path.exists(baked_png(proj, i)) and i not in sheets for i in ids)  # nothing baked: from the drawings themselves
     old = {i: why for i, why in bake_old(proj, specs, assets).items() if i in ids} if baked else {}
     if any(old.values()):
         sys.exit("motion: run bake first; " + "; ".join(f"{i}: {why}" for i, why in old.items() if why))
@@ -2041,14 +2283,17 @@ def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
     Every picture is extruded (its edge repeated) and padded. godot: also a Godot 4 SpriteFrames .tres per page."""
     from PIL import Image
     _, specs, assets, _ = load(proj)
-    baked, out = os.path.join(proj, "baked"), out or os.path.join(proj, "export")
+    for own in ("out", "out/raw", "baked", "anchors", "refs", "models", "_rejected"):
+        if out and os.path.isdir(out) and os.path.isdir(os.path.join(proj, own)) and os.path.samefile(out, os.path.join(proj, own)):
+            sys.exit(f"export: --out is the project's own {own}/, where the atlas could replace a picture; give another folder")
+    baked, given, out = os.path.join(proj, "baked"), out, out or os.path.join(proj, "export")
     old_bake = bake_old(proj, specs, assets)
     groups = []  # ([(frame name, picture, extra json)], sequence name or None)
     for aid, a in assets.items():
         src, dst = out_png(proj, aid), os.path.join(baked, aid + ".png")
         if not os.path.exists(src):
             print(f"{aid}\tnot drawn")
-        elif not os.path.exists(dst):
+        elif old_bake[aid] == "not baked":
             print(f"{aid}\tNOT BAKED" + ("" if specs.get("kind: " + a["kind"], {}).get("bake") else
                                          f" (kind {a['kind']} has no bake: line)") + ", left out")
         else:
@@ -2056,8 +2301,11 @@ def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
                 print(f"{aid}\tSTALE BAKE: {old_bake[aid]}, run bake")
             if not a.get("seq"):
                 groups.append(([(aid, Image.open(dst).convert("RGBA"), {})], None))
-    for f in sorted(glob.glob(os.path.join(baked, "*.sheet.json"))):  # sequences: the manifest's and motion's
-        meta, name = json.load(open(f)), os.path.basename(f)[:-len(".sheet.json")]
+    for name, ids in seqs(assets).items():
+        if not os.path.exists(os.path.join(baked, name + ".sheet.json")) and all(os.path.exists(baked_png(proj, i)) for i in ids):
+            print(f"{name}\tNOT BAKED: it has no sheet (a bake cut off?), left out; run bake")
+    for f in with_ending(baked, ".sheet.json"):  # sequences: the manifest's and motion's
+        meta, name = json.load(open(os.path.join(baked, f))), f[:-len(".sheet.json")]
         ids = seqs(assets).get(name)
         if not ids and made_by(meta, name) != "motion":
             print(f"{name}\tNOT IN THE MANIFEST: its frames were removed (or turn no longer renders it), left out; "
@@ -2109,12 +2357,18 @@ def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
         if name:
             page[2][name] = [n for n, _, _ in frames]
     if not pages:
-        sys.exit("export: nothing baked yet; run bake first")
-    os.makedirs(out, exist_ok=True)
-    for old in os.listdir(out):  # an earlier export may have had more pages; only our own names
-        if re.fullmatch(r"atlas(-\d+)?\.(png|json|tres)", old):
-            os.remove(os.path.join(out, old))
+        sys.exit("export: nothing baked yet; " + ("run bake first" if any("bake" in b for b in specs.values()) or seqs(assets) else
+                                                  "no kind has a bake: line, so bake has nothing to do: add one to style.md, then run bake"))
     stems = ["atlas"] if len(pages) == 1 else [f"atlas-{i}" for i in range(len(pages))]
+    os.makedirs(out, exist_ok=True)
+    old = [f for f in os.listdir(out) if re.fullmatch(r"atlas(-\d+)?\.(png|json|tres)", f)]
+    ours = {f for f in old if not given or by_export(out, f)}  # export/ is ours, any other folder may not be
+    want = [stem + ext for stem, page in zip(stems, pages) for ext in (".png", ".json", ".tres")[:3 if godot and page[2] else 2]]
+    theirs = [f for f in want if f not in ours and os.path.lexists(os.path.join(out, f))]  # Atlas.png is atlas.png on macOS
+    if theirs:
+        sys.exit(f"export: {', '.join(sorted(theirs))} in {out} is not from an earlier export, and would be replaced; give another --out or move it")
+    for f in ours:  # an earlier export may have had more pages
+        os.remove(os.path.join(out, f))
     for stem, (_, items, anims) in zip(stems, pages):
         W = max(x + im.width + 2 * extrude for _, im, _, x, _ in items)
         H = max(y + im.height + 2 * extrude for _, im, _, _, y in items)
@@ -2125,15 +2379,42 @@ def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
             frames[n] = {"frame": {"x": x + extrude, "y": y + extrude, "w": im.width, "h": im.height}, "rotated": False,
                          "trimmed": False, "spriteSourceSize": {"x": 0, "y": 0, "w": im.width, "h": im.height},
                          "sourceSize": {"w": im.width, "h": im.height}, **extra, **pivot}
-        atlas.save(os.path.join(out, stem + ".png"))
         meta = {"app": "praxinoscope", "version": "1.0", "image": stem + ".png", "format": "RGBA8888",
                 "size": {"w": W, "h": H}, "scale": "1"}
         if len(pages) > 1:
             meta["related_multi_packs"] = [s + ".json" for s in stems if s != stem]
         json.dump({"frames": frames, "animations": anims, "meta": meta}, open(os.path.join(out, stem + ".json"), "w"), indent=1)
+        atlas.save(os.path.join(out, stem + ".png"))  # after the .json, which says whose it is
         if godot and anims:
             godot_frames(os.path.join(out, stem + ".tres"), stem + ".png", anims, frames)
         print(f"{os.path.join(out, stem)}.png\t{W}x{H}\t{len(frames)} frames\t{len(anims)} sequences")
+
+
+def with_ending(folder, end):
+    """The files of a folder with this ending. Not glob: it skips .walk.sheet.json, and reads the brackets of art[1].
+    macOS keeps a file's attributes in a ._walk.sheet.json of its own on some disks: those are left out, by their first bytes."""
+    def attributes(f):
+        with open(os.path.join(folder, f), "rb") as part:
+            return part.read(4) == b"\0\5\x16\7"
+    return sorted(f for f in os.listdir(folder) if f.endswith(end) and not (f.startswith("._") and attributes(f))) if os.path.isdir(folder) else []
+
+
+def by_export(folder, name):
+    """Whether an atlas file is one that export wrote: its .json says so, and a .tres is still as godot_frames writes it."""
+    stem, ext = os.path.splitext(os.path.join(folder, name))
+    try:
+        if ext == ".tres":  # one saved from the Godot editor has a uid and a res:// path: someone worked on it
+            with open(stem + ext) as f:
+                head = f.read(400)
+            if not head.startswith('[gd_resource type="SpriteFrames" ') or TRES_PAGE.format(os.path.basename(stem) + ".png") not in head:
+                return False
+        with open(stem + ".json") as f:
+            return json.load(f)["meta"]["app"] == "praxinoscope"
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+TRES_PAGE = '\n[ext_resource type="Texture2D" path="{}" id="1"]\n'
 
 
 def godot_frames(path, image, anims, frames):
@@ -2141,17 +2422,18 @@ def godot_frames(path, image, anims, frames):
     The texture path is relative to the .tres, so keep the two side by side in the Godot project."""
     subs, out = [], []
     for name, ids in anims.items():
-        base = frames[ids[0]]["duration"]
+        ms = lambda fid: frames[fid]["duration"] or 125  # 0: a render of an action with one key frame, as turn wrote it once
+        base = ms(ids[0])
         cells = []
         for fid in ids:
             r = frames[fid]["frame"]
             subs.append(f'[sub_resource type="AtlasTexture" id="f{len(subs)}"]\natlas = ExtResource("1")\n'
                         f'region = Rect2({r["x"]}, {r["y"]}, {r["w"]}, {r["h"]})\n')
-            cells.append(f'{{\n"duration": {frames[fid]["duration"] / base!r},\n"texture": SubResource("f{len(subs) - 1}")\n}}')
+            cells.append(f'{{\n"duration": {ms(fid) / base!r},\n"texture": SubResource("f{len(subs) - 1}")\n}}')
         out.append(f'{{\n"frames": [{", ".join(cells)}],\n"loop": true,\n"name": &{json.dumps(name)},\n"speed": {1000 / base!r}\n}}')
     with open(path, "w") as f:
-        f.write(f'[gd_resource type="SpriteFrames" load_steps={len(subs) + 2} format=3]\n\n'
-                f'[ext_resource type="Texture2D" path="{image}" id="1"]\n\n' + "\n".join(subs) +
+        f.write(f'[gd_resource type="SpriteFrames" load_steps={len(subs) + 2} format=3]\n'
+                + TRES_PAGE.format(image) + "\n" + "\n".join(subs) +
                 f'\n[resource]\nanimations = [{", ".join(out)}]\n')
 
 
@@ -2199,6 +2481,8 @@ def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, act
     gives one sequence per direction. Running it again with the same name and action replaces those entries."""
     if light not in ("studio", "soft", "flat"):
         sys.exit(f"turn: --light {light!r}: studio, soft or flat")
+    if fps <= 0:
+        sys.exit("turn: --fps is a number of frames above 0")
     blocks, _, assets, version = load(proj)
     if "kind: " + kind not in blocks:
         sys.exit(f"turn: style.md has no '## kind: {kind}'; add one (its bake: line bakes the renders)")
@@ -2211,7 +2495,6 @@ def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, act
     if len(there) > 1 and not os.path.samefile(*there):
         print(f"turn: using {src} (in the project), not {there[1]}")
     rel = os.path.relpath(src, os.path.abspath(proj)) if src.startswith(os.path.abspath(proj) + os.sep) else src
-    path = os.path.join(proj, "assets.json")
 
     def mine(a):
         """An earlier turn of this name and action (any model): its id is exactly the one this name gives it, so
@@ -2225,14 +2508,18 @@ def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, act
             return False
         return a.get("id") == next((i for v, k, i in ids if v == r.get("view") and k == r.get("frame")), None)
 
-    kept = [a for a in json.load(open(path)) if not mine(a)]
-    taken = {a.get("id") for a in kept}
-
-    def clash(ids):
-        if ids & taken:
-            sys.exit("turn: these ids are already in assets.json and not from this turn: " + ", ".join(sorted(ids & taken)))
-    clash({i for _, _, i in turn_ids(name, views, action, 1)})  # before Blender: every action has a frame 00
+    def clash(ids, assets):
+        taken = {i for i, a in assets.items() if not mine(a)}
+        hit = ids & taken | {n for _, n, here in twins(proj, [*taken, *sorted(ids - taken)]) if here and n in ids}
+        if hit:
+            sys.exit("turn: these ids are already in assets.json and not from this turn: " + ", ".join(sorted(hit)))
+    first = {i for _, _, i in turn_ids(name, views, action, 1)}  # before Blender: every action has a frame 00
+    if any(map(bad_name, first)):
+        sys.exit(f"turn: the name {name!r} {next(filter(None, map(bad_name, sorted(first))))}")
+    clash(first, assets)
     blender = os.environ.get("BLENDER") or shutil.which("blender") or "/Applications/Blender.app/Contents/MacOS/Blender"
+    if not shutil.which(blender):
+        sys.exit(f"turn: no Blender at {blender}. Install it, or say where it is: BLENDER=/path/to/blender")
     job = {"model": src, "views": views, "angle": angle, "ortho": ortho, "size": size, "action": action, "fps": fps,
            "light": light, "exposure": exposure}
     with tempfile.TemporaryDirectory() as tmp:
@@ -2244,23 +2531,36 @@ def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, act
             sys.exit("turn: Blender did not finish\n" + "\n".join((p.stdout + p.stderr).strip().splitlines()[-8:]))
         res = json.load(open(os.path.join(tmp, "result.json")))
         renders = turn_ids(name, views, action, res["frames"])
-        clash({aid for _, _, aid in renders})
+        ids = {aid for _, _, aid in renders}
+        assets = load(proj)[2]  # again: it may have been edited while Blender ran
+        clash(ids, assets)
+        gone = [i for i, a in assets.items() if mine(a) and i not in ids]
+        used = users(proj, assets, gone)
+        if used:
+            sys.exit(f"turn: nothing written, other entries use pictures it no longer renders: {'; '.join(used)}. Change those first")
         os.makedirs(os.path.join(proj, "out"), exist_ok=True)
-        sha, now, secs, new = file_sha1(src), time.strftime("%Y-%m-%d %H:%M:%S"), round((time.time() - t) / len(renders), 1), []
-        for v, k, aid in renders:
-            shutil.copy(os.path.join(tmp, f"v{v}_f{k}.png"), out_png(proj, aid))
-            render = {"model": rel, "action": action, "view": v, "views": views, "angle": angle, "ortho": ortho,
-                      "size": size, "fps": fps, "frame": k, "light": light, "exposure": exposure}
-            say = f"rendered by Blender from {rel}, view {v}/{views}, camera {angle} degrees down" + \
-                  (f", {action} frame {k}" if action else "")
-            a = {"id": aid, "kind": kind, "subject": say, "render": render}
-            if action:
-                a.update(seq=aid.rsplit(".", 1)[0], ms=res["ms"])
-            new.append(a)
-            json.dump({"id": aid, "kind": kind, "style": version, "refs": [], "render": render, "model_sha1": sha,
-                       "prompt": say, "drawn": now, "seconds": secs, "ground": res["ground"]},
-                      open(os.path.join(proj, "out", aid + ".json"), "w"), ensure_ascii=False, indent=1)
-    json.dump(kept + new, open(path, "w"), ensure_ascii=False, indent=1)
+        sha, (drawn, us), secs, new = file_sha1(src), now(), round((time.time() - t) / len(renders), 1), []
+        try:
+            with contextlib.ExitStack() as staged:  # everything written before the first old file is replaced
+                for v, k, aid in renders:
+                    render = {"model": rel, "action": action, "view": v, "views": views, "angle": angle, "ortho": ortho,
+                              "size": size, "fps": fps, "frame": k, "light": light, "exposure": exposure}
+                    say = f"rendered by Blender from {rel}, view {v}/{views}, camera {angle} degrees down" + \
+                          (f", {action} frame {k}" if action else "")
+                    a = {"id": aid, "kind": kind, "subject": say, "render": render}
+                    if action:
+                        a.update(seq=aid.rsplit(".", 1)[0], ms=res["ms"])
+                    new.append(a)
+                    with open(staged.enter_context(placing(os.path.join(proj, "out", aid + ".json"))), "w") as f:
+                        json.dump({"id": aid, "kind": kind, "style": version, "refs": [], "render": render, "model_sha1": sha,
+                                   "prompt": say, "drawn": drawn, "drawn_us": us, "seconds": secs, "ground": res["ground"]}, f, ensure_ascii=False, indent=1)
+                    shutil.copy(os.path.join(tmp, f"v{v}_f{k}.png"), staged.enter_context(placing(out_png(proj, aid))))
+                # what it no longer renders: or an entry of that name would look drawn
+                gone = move_out(proj, "turn: nothing written", assets, gone, [a for a in assets.values() if not mine(a)] + new)
+        except OSError as e:  # what was not replaced differs from the manifest: status says stale, or not drawn
+            sys.exit(f"turn: the renders could not all be filed ({e}); the same command again does it")
+    if gone:
+        print(f"no longer rendered, moved to _rejected/<id>.dropped.png: {', '.join(gone)}")
     print(f"{len(renders)} renders ({views} views" + (f" x {res['frames']} frames of {action}, {res['ms']} ms each" if action else "")
           + f") in out/, {res['engine']}; the model's actions: {', '.join(res['actions']) or 'none'}")
 
@@ -2304,11 +2604,17 @@ def whole_glb(path):
         and 12 < int.from_bytes(head[8:], "little") <= os.path.getsize(path)
 
 
-def fal_fail(what, code, text, later=""):
+def fal_says(text):
+    """What an error of fal's says. Decoded, because hide() misses an escaped key."""
     try:
-        detail = json.loads(text).get("detail", text)
-    except (ValueError, AttributeError):
-        detail = text
+        d = json.loads(text)
+    except ValueError:
+        return text
+    return d.get("detail") or d if isinstance(d, dict) else d
+
+
+def fal_fail(what, code, text, later=""):
+    detail = fal_says(text)
     msg = f"lift: {what} failed (HTTP {code}): {hide(os.environ.get('FAL_KEY', '').strip(), detail)[:400]}"
     if code in (401, 402, 403) or re.search(FAL_BROKE, str(detail)):
         msg += f"\nNot retried. {FAL_ACCOUNT}"
@@ -2383,11 +2689,8 @@ def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed
             with contextlib.suppress(OSError):  # whoever read this is gone, or its log is full: it is paid for, so note it
                 print(f"lift: submitted {aid} to {model}, request {rid}", flush=True)  # first: the disk may fail next
             try:
-                with open(pending + ".part", "w") as f:
-                    json.dump({"request_id": rid, "endpoint": model, "params": params, "source_sha1": sha}, f, indent=1)
-                os.replace(pending + ".part", pending)
+                write_json(pending, {"request_id": rid, "endpoint": model, "params": params, "source_sha1": sha})
             except OSError as e:
-                discard(pending + ".part")
                 with contextlib.suppress(OSError):
                     print(f"lift: the request could not be noted in {pending} ({e}); keep its id", flush=True)
     later = fetch_later(proj, aid, model, rid, params)
@@ -2415,9 +2718,9 @@ def lift(proj, aid, model="fal-ai/trellis-2", resolution=1024, faces=50000, seed
         with locked(os.path.dirname(pending), "lift"):  # or a submit in between would lose its note
             os.replace(part, glb)
             price = FAL_PRICE.get(model, {}).get(params["resolution"])
-            json.dump({"id": aid, "endpoint": model, "params": params, "request_id": rid, "source": f"out/{aid}.png",
-                       "source_sha1": sha, "lifted": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(time.time() - t),
-                       "price_usd": price}, open(side, "w"), indent=1)
+            write_json(side, {"id": aid, "endpoint": model, "params": params, "request_id": rid, "source": f"out/{aid}.png",
+                              "source_sha1": sha, "lifted": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(time.time() - t),
+                              "price_usd": price})
             try:
                 with open(pending, "rb") as f:
                     mine = f'"{rid}"'.encode() in f.read()  # not a newer one, submitted with --force meanwhile; it may be cut off
@@ -2435,11 +2738,12 @@ def lift_stale(proj):
     """models/<id>.glb -> "ok" or why it is stale: its picture was redrawn (or is gone) since it was lifted. Renders
     made from it go stale on their own once it is lifted again (turn_stale follows the model's sha1)."""
     res = {}
-    for side in sorted(glob.glob(os.path.join(proj, "models", "*.json"))):
-        rec, rel = json.load(open(side)), "models/" + os.path.basename(side)[:-5] + ".glb"
+    for side in with_ending(os.path.join(proj, "models"), ".json"):
+        rec, rel = json.load(open(os.path.join(proj, "models", side))), f"models/{side[:-5]}.glb"
         if "source_sha1" in rec:
             src = os.path.join(proj, rec["source"])
-            res[rel] = (f"stale ({rec['source']} missing)" if not os.path.exists(src) else
+            res[rel] = ("missing (its .json is still there; lift again)" if not os.path.exists(os.path.join(proj, rel)) else
+                        f"stale ({rec['source']} missing)" if not os.path.exists(src) else
                         f"stale ({rec['source']} redrawn; lift again)" if file_sha1(src) != rec["source_sha1"] else "ok")
     return res
 
@@ -2468,7 +2772,6 @@ def dated(lines, last):
 
 def library(proj):
     """Everything the page shows, per asset."""
-    import datetime
     blocks, specs, assets, version = load(proj)
     blocked = {l.split("\t")[1] for l in open_log(proj) if "\tBLOCKED\t" in l}
     old = stale(proj, blocks, assets)
@@ -2492,8 +2795,7 @@ def library(proj):
                                                         and f.endswith(".png") and f[len(aid) + 1:].count(".") == 1],
             "review": [r for r in review if len(r) > 2 and r[1] == aid]})
     err, warn = lint(proj, blocks, assets, specs)
-    made = {f[:-11] for f in os.listdir(os.path.join(proj, "baked")) if f.endswith(".sheet.json")} \
-        if os.path.isdir(os.path.join(proj, "baked")) else set()
+    made = {f[:-11] for f in with_ending(os.path.join(proj, "baked"), ".sheet.json")}
     groups, sq = seqs(assets), []
 
     def why(name):
@@ -2517,6 +2819,7 @@ def verdict(proj, aid, what, reason=""):
     by turn again). accept: a stale picture is fine as it is. Every verdict is a line in review.tsv for the agent to act on."""
     blocks, _, assets, _ = load(proj)
     assert aid in assets and what in ("keep", "reject", "accept"), (aid, what)
+    own_file(proj, "review.tsv")
     reason = reason.replace("\t", " ").replace("\n", " ").strip()
     with locked(os.path.join(proj, "out"), "serve"):  # key may be filing this very picture
         judge(proj, blocks, assets, aid, what, reason)
@@ -2531,13 +2834,13 @@ def judge(proj, blocks, assets, aid, what, reason):
     elif what == "accept":
         side = os.path.join(proj, "out", aid + ".json")
         rec = json.load(open(side))
-        a, now = assets[aid], time.strftime("%Y-%m-%d %H:%M:%S")
-        rec["accepted"] = {"render": a["render"], "model_sha1": file_sha1(os.path.join(proj, a["render"]["model"])), "at": now} \
-            if a.get("render") else {"prompt": prompt(blocks, a), "refs": [r["from"] for r in a.get("refs", [])], "at": now}
+        a, at = assets[aid], ".".join(now())
+        rec["accepted"] = {"render": a["render"], "model_sha1": file_sha1(os.path.join(proj, a["render"]["model"])), "at": at} \
+            if a.get("render") else {"prompt": prompt(blocks, a), "refs": [r["from"] for r in a.get("refs", [])], "at": at}
         memo = {}
         rec["accepted"]["from"] = {r["from"]: dep_state(proj, blocks, assets, r["from"], memo) for r in a.get("refs", [])
                                    if r.get("keep") and r["from"] in assets}
-        json.dump(rec, open(side, "w"), ensure_ascii=False, indent=1)
+        write_json(side, rec, ensure_ascii=False)
 
 
 def ours(method, headers):
@@ -2553,7 +2856,7 @@ def ours(method, headers):
 
 
 def serve(proj, port=8765, minutes=0):
-    import http.server, mimetypes, urllib.parse
+    import http.server, mimetypes
     root = os.path.realpath(proj)
     page = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.html"), "rb").read()
 
@@ -2561,6 +2864,9 @@ def serve(proj, port=8765, minutes=0):
         def send(self, code, body, ctype="application/json; charset=utf-8"):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if ctype == "application/octet-stream":
+                self.send_header("Content-Disposition", "attachment")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
@@ -2584,7 +2890,8 @@ def serve(proj, port=8765, minutes=0):
             f = os.path.realpath(os.path.join(root, path.lstrip("/")))
             if not f.startswith(root + os.sep) or not os.path.isfile(f):  # only files inside the project
                 return self.send(404, b"{}")
-            self.send(200, open(f, "rb").read(), mimetypes.guess_type(f)[0] or "application/octet-stream")
+            kind = mimetypes.guess_type(f)[0]  # a page or an SVG of a stranger's project would run as ours and file verdicts
+            self.send(200, open(f, "rb").read(), kind if kind in ("image/png", "image/jpeg", "image/webp", "image/gif") else "application/octet-stream")
 
         def do_POST(self):
             if not ours(self.command, self.headers):
@@ -2614,6 +2921,7 @@ def serve(proj, port=8765, minutes=0):
 def describe(proj, pictures, ask, effort="medium"):
     """Codex looks at pictures and writes (no drawing): the style guide when reversing a style pack, or any question.
     The answer is printed and saved to describe.txt in the project."""
+    own_file(proj, "describe.txt")
     if not shutil.which("codex"):
         sys.exit("describe: no `codex` command. An agent that can see pictures does this itself: look at them and write the answer")
     with tempfile.TemporaryDirectory() as tmp:
@@ -2621,11 +2929,13 @@ def describe(proj, pictures, ask, effort="medium"):
         for i, pic in enumerate(pictures):
             shutil.copy(os.path.join(proj, pic), os.path.join(tmp, f"ref{i + 1}.png"))
             cmd.append(f"--image=ref{i + 1}.png")
-        names = ", ".join(f"ref{i + 1} = {p}" for i, p in enumerate(pictures))
+        names = ", ".join(f"ref{i + 1} = {called(proj, os.path.join(proj, p))}" for i, p in enumerate(pictures))
         text = f"Do not generate any image and do not write any file. Attached: {names}. {ask}"
         # stdin closed: with it open, codex exec waits for more input forever
         p = subprocess.run(cmd + [text], cwd=tmp, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=1200)
-    answer = p.stdout.strip() or p.stderr[-500:]
+    answer = p.stdout.strip()
+    if p.returncode or not answer:
+        sys.exit(f"describe: Codex failed, nothing was saved: {(p.stderr or p.stdout).strip()[-500:]}")
     with open(os.path.join(proj, "describe.txt"), "a") as f:
         f.write(f"## {time.strftime('%Y-%m-%d %H:%M:%S')} {names}\n{ask}\n\n{answer}\n\n")
     print(answer)
@@ -2639,21 +2949,32 @@ def ref(proj, url, name, note=""):
     import io
     from PIL import Image
     assert re.fullmatch(r"[\w.-]+", name), "name: letters, digits, . _ - only"
-    # an honest client: if a site refuses (403, hotlink protection), take that answer and look elsewhere
-    p = subprocess.run(["curl", "-fsSL", "--max-time", "60", "--max-filesize", "30000000", "-A", "praxinoscope-ref/1", url],
-                       capture_output=True)
-    if p.returncode:
-        sys.exit(f"ref: {url} refused or failed ({p.stderr.decode(errors='replace').strip()[-120:]}); use another source")
-    data = p.stdout
+    own_file(proj, "refs/sources.tsv")
+    def leaks(part):
+        name = urllib.parse.unquote_plus(part.partition("=")[0])
+        return name.lower() in LEAKS_WHOLE or any(re.fullmatch(LEAKS, w.lower()) for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", name))
+    try:
+        u = urllib.parse.urlsplit(url)
+        shown = urllib.parse.urlunsplit((u.scheme, u.netloc.rpartition("@")[2], u.path, "&".join(p for p in u.query.split("&") if not leaks(p)), ""))
+    except ValueError:
+        sys.exit("ref: that is not an address")
+    with Scratch() as tmp:
+        # an honest client: if a site refuses (403, hotlink protection), take that answer and look elsewhere
+        code, why = http(url, out=os.path.join(tmp, "got"), timeout=60, more=("-A", "praxinoscope-ref/1", "--max-filesize", "30000000"))
+        if code != 200:
+            sys.exit(f"ref: {shown} refused or failed ({f'HTTP {code}' if code else why}); use another source")
+        with open(os.path.join(tmp, "got"), "rb") as f:
+            data = f.read()
     try:
         Image.open(io.BytesIO(data)).verify()
     except Exception:
-        sys.exit(f"ref: {url} is not a picture (a page? find the image file's own address)")
+        sys.exit(f"ref: {shown} is not a picture (a page? find the image file's own address)")
     im = Image.open(io.BytesIO(data))
     os.makedirs(os.path.join(proj, "refs"), exist_ok=True)
-    im.convert("RGBA" if "A" in im.getbands() or "transparency" in im.info else "RGB").save(os.path.join(proj, "refs", name + ".png"))
+    with placing(os.path.join(proj, "refs", name + ".png")) as part:
+        im.convert("RGBA" if "A" in im.getbands() or "transparency" in im.info else "RGB").save(part, "PNG")
     with open(os.path.join(proj, "refs", "sources.tsv"), "a") as f:
-        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{name}\t{url}\t{note}\n")
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{name}\t{shown}\t{note}\n")
     print(f"refs/{name}.png\t{im.width}x{im.height}")
 
 
@@ -2663,16 +2984,21 @@ def cut(proj, src, grid, box=None, name=None, inset=0.0):
     from PIL import Image
     im = Image.open(os.path.join(proj, src)).convert("RGB")
     cols, rows = map(int, grid.lower().split("x"))
+    if cols < 1 or rows < 1:
+        sys.exit(f"cut: --grid {grid}: columns x rows, each at least 1")
     x0, y0, x1, y1 = map(int, box.split(",")) if box else (0, 0, im.width, im.height)
     name = name or os.path.splitext(os.path.basename(src))[0]
     os.makedirs(os.path.join(proj, "refs"), exist_ok=True)
     cw, ch = (x1 - x0) / cols, (y1 - y0) / rows
+    sizes = {}
     for r in range(rows):
         for c in range(cols):
             l, t = x0 + c * cw, y0 + r * ch
             cell = im.crop((round(l + inset * cw), round(t + inset * ch), round(l + (1 - inset) * cw), round(t + (1 - inset) * ch)))
-            cell.save(os.path.join(proj, "refs", f"{name}-r{r + 1}c{c + 1}.png"))
-    print(f"{rows * cols} pictures in refs/{name}-r*c*.png ({round(cw)}x{round(ch)} each)")
+            with placing(os.path.join(proj, "refs", f"{name}-r{r + 1}c{c + 1}.png")) as part:
+                cell.save(part, "PNG")
+            sizes[f"{cell.width}x{cell.height}"] = 1
+    print(f"{rows * cols} pictures in refs/{name}-r*c*.png ({' or '.join(sizes)} each)")
 
 
 # ---------- explore: one set of subjects in many looks, the matrix, narrowing to a style pack ----------
@@ -2714,8 +3040,30 @@ def explore(proj, subjects=(), kind=None):
             elif (a.get("subject"), a.get("look")) != (text, lk):
                 a.update(subject=text, look=lk)
                 changed += 1
-    json.dump(entries, open(path, "w"), ensure_ascii=False, indent=1)
+    save_manifest(proj, entries)
     print(f"{len(lks)} looks x {len(subs)} subjects: {added} added, {changed} changed")
+
+
+def users(proj, assets, gone):
+    """Entries that stay and need a picture of those that go, by id or by path: ["icon uses out/coin.png", ...]."""
+    return [f"{aid} uses {f}" for aid, a in assets.items() if aid not in gone for f in [aid] + [r.get("from") for r in a.get("refs", [])]
+            if f and any(same_file(resolve(proj, assets, f), p) for g in gone for p in files_of(proj, "out", g)[::2])]
+
+
+def move_out(proj, words, assets, gone, keep):
+    """assets.json becomes keep, and the pictures of the entries gone from it go to _rejected/<id>.dropped.png: both or
+    neither, so the same command works once the cause is gone. Returns whose pictures moved."""
+    save_manifest(proj, keep)  # before the pictures: an entry without its picture would be drawn, and paid for, again
+    drawn, moved = [aid for aid in gone if os.path.exists(out_png(proj, aid))], []
+    try:
+        for aid in drawn:
+            moved.append((aid, put_aside(proj, aid, "dropped")))
+    except OSError as e:
+        for aid, dst in moved:
+            put_back(proj, aid, dst)
+        save_manifest(proj, list(assets.values()))
+        sys.exit(f"{words}, cannot move pictures to _rejected/ ({e})")
+    return drawn
 
 
 def drop(proj, names):
@@ -2729,34 +3077,10 @@ def drop(proj, names):
     if missing:
         sys.exit(f"explore: no subject {', '.join(map(repr, missing))} to drop; there are: {', '.join(dict.fromkeys(subject.values()))}")
     gone = [aid for aid, name in subject.items() if name in names]
-    same = lambda p, q: os.path.realpath(p) == os.path.realpath(q) or \
-        os.path.exists(p) and os.path.exists(q) and os.path.samefile(p, q)  # macOS: out/Crow.png is out/crow.png
-    used = [f"{aid} uses {f}" for aid, a in assets.items() if aid not in gone for f in [aid] + [r.get("from") for r in a.get("refs", [])]
-            if f and any(same(resolve(proj, assets, f), p) for g in gone for p in files_of(proj, "out", g)[::2])]
+    used = users(proj, assets, gone)
     if used:
         sys.exit(f"explore: nothing dropped, other entries use these pictures: {'; '.join(used)}. Change those first")
-    path = os.path.realpath(os.path.join(proj, "assets.json"))
-    entries = json.load(open(path))
-
-    def save(entries):  # whole or not at all: a full disk must not cost the manifest
-        try:
-            with open(path + ".part", "w") as f:
-                json.dump(entries, f, ensure_ascii=False, indent=1)
-            shutil.copymode(path, path + ".part")
-            os.replace(path + ".part", path)
-        except OSError:
-            discard(path + ".part")
-            raise
-    save([a for a in entries if a["id"] not in gone])  # before the pictures: an entry without its picture would be drawn, and paid for, again
-    drawn, moved = [aid for aid in gone if os.path.exists(out_png(proj, aid))], []
-    try:
-        for aid in drawn:
-            moved.append((aid, put_aside(proj, aid, "dropped")))
-    except OSError as e:
-        for aid, dst in moved:  # all or nothing, so the same command works once the cause is gone
-            put_back(proj, aid, dst)
-        save(entries)
-        sys.exit(f"explore: nothing dropped, cannot move pictures to _rejected/ ({e})")
+    drawn = move_out(proj, "explore: nothing dropped", assets, gone, [a for aid, a in assets.items() if aid not in gone])
     print(f"dropped {', '.join(names)}: {len(gone)} entries" + (f", {len(drawn)} pictures moved to _rejected/<id>.dropped.png" if drawn else ""))
 
 
@@ -2832,10 +3156,14 @@ def narrow(proj, picks, dest):
     missing = [lk for lk in picks if "look: " + lk not in blocks]
     if missing:
         sys.exit(f"narrow: style.md has no look {', '.join(missing)}; looks: {', '.join(looks(blocks))}")
-    if os.path.exists(os.path.join(dest, "style.md")):
-        sys.exit(f"narrow: {dest}/style.md exists; give a new folder")
-    os.makedirs(os.path.join(dest, "anchors"), exist_ok=True)
     row = {lk: [aid for aid, a in assets.items() if a.get("look") == lk and os.path.exists(out_png(proj, aid))] for lk in picks}
+    there = [f for f in ["style.md", "assets.json"] + [f"anchors/{aid}.png" for aid in sum(row.values(), [])] if os.path.lexists(os.path.join(dest, f))]
+    away = [aid for aid in sum(row.values(), []) if outside(proj, out_png(proj, aid))]
+    if away:  # as an anchor it would pass for the new project's own, and run would upload it
+        sys.exit(f"narrow: the pictures of {', '.join(away)} are links to files outside the project; put the pictures themselves in out/")
+    if there:
+        sys.exit(f"narrow: {dest} already has {', '.join(there)}; give a new folder")
+    os.makedirs(os.path.join(dest, "anchors"), exist_ok=True)
     for aid in sum(row.values(), []):
         shutil.copy(out_png(proj, aid), os.path.join(dest, "anchors", aid + ".png"))
     raw = open(os.path.join(proj, "style.md")).read()
@@ -2843,11 +3171,14 @@ def narrow(proj, picks, dest):
             if n.strip() != "style" and not n.startswith("look: ")]
     style = " ".join([blocks.get("style", "")] + [blocks["look: " + lk] for lk in picks]).strip()
     with open(os.path.join(dest, "style.md"), "w") as f:
-        f.write(f"# Style pack (narrowed from an exploration)\n\nVersion 1. From {os.path.abspath(proj)}, look "
+        f.write(f"# Style pack (narrowed from an exploration)\n\nVersion 1. From {os.path.basename(os.path.abspath(proj))}, look "
                 f"{' + '.join(picks)} (exploration style.md {version}). Same hand: anchors/ are style references.\n"
                 "To do before the style gate: " + ("cut the looks' paragraphs in ## style into one (what to take from "
                 "each); " if len(picks) > 1 else "") + "write the display size; turn the copied exploration kind(s) "
                 "into the game's kinds.\n\n## style\n" + (f"spec: {json.dumps(specs['style'])}\n" if specs.get("style") else "") + style + "\n\n" + "\n".join(rest))
+    undrawn = [aid for aid, a in assets.items() if a.get("look") in picks and aid not in sum(row.values(), [])]
+    if undrawn:
+        print(f"not drawn, so not in the new pack: {', '.join(undrawn)}")
     subs = {}  # subject -> (kind, text), from the picked rows
     for lk in picks:
         for aid in row[lk]:
@@ -2864,6 +3195,8 @@ def narrow(proj, picks, dest):
                 nxt = min(others, key=lambda aid: aid in scenes)
                 refs.append({"from": f"anchors/{nxt}.png", "role": f"style anchor, look {lk}"})
                 print(f"{name}\tref {refs[-1]['from']}" + ("\ta scene: the row has no other picture of one thing" if nxt in scenes else ""))
+        if not refs:
+            print(f"{name}\tno style reference: the row has no other picture")
         entries.append({"id": name, "kind": kind, "subject": text, **({"refs": refs} if refs else {})})
     json.dump(entries, open(os.path.join(dest, "assets.json"), "w"), ensure_ascii=False, indent=1)
     print(f"{dest}/style.md, {len(entries)} check entries in assets.json, {len(sum(row.values(), []))} anchors")

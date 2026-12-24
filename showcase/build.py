@@ -65,18 +65,21 @@ def upscale(src, k):
 
 
 def numbers(src):
-    """Seconds and input tokens per Codex drawing, from every project's log.tsv."""
+    """Seconds and input tokens per Codex drawing, from every project's log.tsv: not what an API drew, nor what take filed."""
     secs, toks = [], []
     logs = glob.glob(os.path.join(src, "test", "*", "log.tsv")) + glob.glob(os.path.join(src, "prax-tests", "prax-*", "art", "*", "log.tsv"))
     for path in logs:
         for line in open(path, encoding="utf-8"):
             f = line.rstrip("\n").split("\t")
-            if len(f) > 4 and f[2] == "ok" and f[3].endswith("s") and f[3][:-1].isdigit():
+            by_codex = f[6:7] in ([], ["codex"]) and not (len(f) > 5 and f[5].startswith("taken from "))  # old logs name no backend
+            if by_codex and len(f) > 4 and f[2] == "ok" and f[3].endswith("s") and f[3][:-1].isdigit():
                 secs.append(int(f[3][:-1]))
                 try:
                     toks.append(json.loads(f[4])["input_tokens"])
                 except (ValueError, KeyError):
                     pass
+    if not secs or not toks:
+        return print(f"numbers\t{len(secs)} drawings in {len(logs)} logs, {len(toks)} with tokens: no medians")
     print(f"numbers\t{len(secs)} drawings in {len(logs)} logs; median {statistics.median(secs)} s, "
           f"median {statistics.median(toks):,.0f} input tokens ({len(toks)} with tokens)")
 

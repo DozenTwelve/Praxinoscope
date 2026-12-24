@@ -96,8 +96,10 @@ function shown() {
     (!q || (it.id + " " + it.subject + " " + (it.name || "")).toLowerCase().includes(q)));
 }
 
+const url = path => esc(String(path).split("/").map(encodeURIComponent).join("/"));  // "hero#2" is a name, not an anchor
+
 function thumb(src, label) {
-  return `<div class="well">${src ? `<img loading="lazy" src="/${esc(src)}?${lib.t}" alt="${esc(label)}">` : `<span class="none">not drawn</span>`}</div>`;
+  return `<div class="well">${src ? `<img loading="lazy" src="/${url(src)}?${lib.t}" alt="${esc(label)}">` : `<span class="none">not drawn</span>`}</div>`;
 }
 
 const card = it => `<button class="card ${it.state} ${seen(it) ? "seen" : ""} ${it.id === sel ? "sel" : ""}" data-id="${esc(it.id)}">
@@ -111,7 +113,7 @@ function matrix(items) {  // exploration: a row per look, a column per subject; 
 }
 
 function draw() {
-  let items = shown(), groups = {}, q = $("#q").value.trim().toLowerCase();
+  let items = shown(), groups = Object.create(null), q = $("#q").value.trim().toLowerCase();
   const mx = view === "matrix" && lib.items.some(it => it.look) ? matrix(items.filter(it => it.look)) : "";
   if (mx) items = items.filter(it => !it.look);
   items.forEach(it => (groups[fam(it.id)] ??= []).push(it));
@@ -134,9 +136,9 @@ function openSeq(name) {
   const frames = s.frames.map(id => { const it = lib.items.find(x => x.id === id);
     return `<figure data-go="${esc(id)}">${thumb(it && (it.baked || it.png), id)}<figcaption>${esc(id)}</figcaption></figure>`; }).join("");
   p.innerHTML = `
-    <div id="big">${s.gif ? `<img src="/${esc(s.gif)}?${lib.t}" alt="${esc(name)} playing" style="image-rendering:pixelated">` : `<span class="meta">not shown: ${esc(s.why)}. Run ${s.frames.length ? "bake" : "motion again"}</span>`}</div>
+    <div id="big">${s.gif ? `<img src="/${url(s.gif)}?${lib.t}" alt="${esc(name)} playing" style="image-rendering:pixelated">` : `<span class="meta">not shown: ${esc(s.why)}. Run ${s.frames.length ? "bake" : "motion again"}</span>`}</div>
     <div class="row"><b>${esc(name)}</b><span class="meta">${s.frames.length ? s.frames.length + " frames from the manifest" : "made in code (motion)"}</span></div>
-    ${s.onion ? `<h2>what changes against frame 0 (pink)</h2><img src="/${esc(s.onion)}?${lib.t}" alt="frames and their differences" style="max-width:100%;image-rendering:pixelated">` : ""}
+    ${s.onion ? `<h2>what changes against frame 0 (pink)</h2><img src="/${url(s.onion)}?${lib.t}" alt="frames and their differences" style="max-width:100%;image-rendering:pixelated">` : ""}
     ${frames ? `<h2>frames</h2><div class="refs">${frames}</div>` : ""}
     ${s.sheet ? `<p class="meta">sheet: ${esc(s.sheet)} · ${esc(s.sheet.replace(/png$/, "json"))}</p>` : ""}`;
   p.querySelectorAll("[data-go]").forEach(f => f.onclick = () => open(f.dataset.go));
@@ -152,9 +154,9 @@ function open(id) {
   }).join("");
   const hist = it.rejected.map(f => `<figure>${thumb(f, f)}<figcaption>${esc(f.split("/").pop().slice(it.id.length + 1, -4))}</figcaption></figure>`).join("");
   p.innerHTML = `
-    <div id="big">${it.png ? `<img src="/${esc(it.png)}?${lib.t}" alt="${esc(it.id)}">` : `<span class="meta">not drawn yet</span>`}</div>
-    ${it.baked ? `<div class="row"><span class="meta">in game:</span><div class="well" style="height:auto;padding:8px"><img src="/${esc(it.baked)}?${lib.t}" style="width:auto;height:auto;image-rendering:pixelated;transform:scale(2)"></div></div>` : it.unbaked ? `<p class="meta">in game: not shown, ${esc(it.unbaked)}. Run bake</p>` : ""}
-    <div class="row"><b>${esc(it.id)}</b><span class="meta">${esc(it.kind)}${it.drawn ? " · " + esc(it.drawn) : ""}${it.seconds ? " · " + it.seconds + " s" : ""}</span></div>
+    <div id="big">${it.png ? `<img src="/${url(it.png)}?${lib.t}" alt="${esc(it.id)}">` : `<span class="meta">not drawn yet</span>`}</div>
+    ${it.baked ? `<div class="row"><span class="meta">in game:</span><div class="well" style="height:auto;padding:8px"><img src="/${url(it.baked)}?${lib.t}" style="width:auto;height:auto;image-rendering:pixelated;transform:scale(2)"></div></div>` : it.unbaked ? `<p class="meta">in game: not shown, ${esc(it.unbaked)}. Run bake</p>` : ""}
+    <div class="row"><b>${esc(it.id)}</b><span class="meta">${esc(it.kind)}${it.drawn ? " · " + esc(it.drawn) : ""}${it.seconds ? " · " + esc(it.seconds) + " s" : ""}</span></div>
     ${it.why ? `<div class="why">stale: ${esc(it.why)}</div>` : ""}
     ${it.png ? `<div class="row">
       <button class="act yes" data-what="keep">keep <kbd>y</kbd></button>

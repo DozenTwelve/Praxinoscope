@@ -1,5 +1,43 @@
 # Changelog
 
+## [Unreleased]
+
+The third and last part of the two Codex reviews of 0.2.0: each finding was checked against the code first, and each fix has a test that fails without it. No picture of an existing project becomes stale, moves or is redrawn because of these changes.
+
+**Nothing is overwritten or deleted by accident**
+
+- Ids and sequence names that differ only in upper and lower case, or in how an accent is written, name one file on macOS and Windows. `lint` stops there and warns on other systems, also when a sequence and an id want the same file; `turn` checks the names it is about to write. Before, `Crow` replaced `crow` and nothing said so.
+- `narrow` stops when the new folder already has a style pack, a manifest or an anchor picture it would write; before, only `style.md` was looked at and an `assets.json` was lost. It names the subjects it leaves out because they are not drawn, and entries left without a style reference.
+- `export --out DIR` replaces and deletes only atlas files an earlier export wrote, stops when another `atlas*` file is in the way, and refuses the project's own picture folders; before, it deleted by name.
+- `assets.json`, sidecars, sheets and baked pictures are written beside their place and then put there, so a full disk or a crash leaves the old file whole. `turn` has every picture ready before it puts the first in place, and a view it no longer renders moves to `_rejected/` instead of being deleted.
+- A paid picture that cannot be filed in `out/` is kept in the first place that takes it: `_rejected/`, the project folder, the temporary folder; the message says where, or that none did. A charge reported with a refusal or an error, or one that cannot be read, is recorded and named. An account that is locked or out of credit (on fal) stops the run before anything is moved or drawn.
+- `showcase/reddit.py` builds every card before it touches the output folder, deletes only earlier numbers of its own cards, and with `--only` needs only that game's project.
+
+**A project from someone else**
+
+- Nothing is written or appended through a file that is a link to outside the project, and `narrow` takes in no picture from outside. A project folder (`out/`, `baked/` …) that is a link still works; `lint` now names one that leads outside.
+- Text from a sidecar is escaped on the `serve` page, and `serve` shows only pictures; every other project file is offered as a download, so a project's HTML cannot act on the page.
+- Signed links are cut out of what is noted in `refs/sources.tsv`, and a file inside the project is noted by its path in the project, not on this computer.
+
+**What the pictures show**
+
+- Opaque frames of a sequence are aligned by what differs from their background, and the strip a shift leaves free gets the background's colour. A fixed `ar` keeps a render's floor point in place, and `scene` puts a sequence's frame down by its anchor.
+- `turn --action` starts every action from the still pose, so a part it does not move no longer keeps the pose of the last action; an action of one key frame is one frame; the beginning of a name that fits two actions stops and lists them. It says when Blender is missing.
+- `check` compares silhouettes of palette pictures too, and says when it cannot compare one because it has no transparency.
+- `export --godot 1` survives a frame of 0 ms, and `lint` warns of an `ms` that is no time.
+- Sequence names with brackets or a leading dot are found by `export`, `lift` and the page.
+
+**Stale**
+
+- A picture goes stale when its prompt and its references together are none that were drawn or accepted; before, an accepted prompt with other references could pass. A redraw within the same second is noticed. Pictures and verdicts of earlier versions read as before.
+- `lint` warns of a reference that is written as a path to another entry's picture (`out/hero.png` for `hero`): redraws of it are not noticed.
+- `status` says when a lifted model's file is gone.
+
+**Messages and texts**
+
+- Broken JSON in a `spec:` or `bake:` line, a failed `describe`, `export` without any `bake:` line and a `cut` cell's real size are said in plain words. A line that starts with `spec:` in notes outside `## style` and `## kind:` no longer stops loading.
+- The references and the README were checked against the code: what `explore`, `describe`, `serve`, `lift` and `turn` really do, `seamless` and `palette`, painted-over anchors, what is missing from a cost total, and the numbers (316 drawings by `run`, median 65 s; the 325 before counted nine that `take` filed).
+
 ## [0.2.2] - 2026-12-21
 
 - Kinds with `"alpha": true` work with models that cannot draw a transparent background (Flux Klein on fal, 56 of the 69 image models on OpenRouter); before, `check` failed each of their pictures. `run` asks such a model for one flat colour behind the subject, magenta or the `"key"` in the kind's `spec`, and cuts it out when it files the picture: soft edges, no rim of the key's colour, gaps between arm and body open. References that are cut out already are laid on the same colour before they are sent. A picture without a flat key colour is filed as it came, and `check` says why. The picture as it came stays in `out/raw/`, and the new command `key` cuts again from it without paying. Codex, and models that can draw transparency, are asked as before. Tested live on 2026-12-21 with Flux Klein 4B on fal: 4 pictures, $0.025. Its magenta was cb3e70 and a94c77 beside a muted palette, so the cut goes by the hue the model drew and not by the exact colour.

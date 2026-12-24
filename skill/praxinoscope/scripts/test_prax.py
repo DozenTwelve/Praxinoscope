@@ -25,10 +25,13 @@ def test_load_reads_spec_and_bake():
 def test_bake_crops_keeps_shape_snaps_and_cuts_alpha():
     im = Image.new("RGBA", (200, 200))
     ImageDraw.Draw(im).rectangle((50, 80, 149, 119), fill=(250, 40, 140, 255))  # 100x40 thing in a wide margin
+    ImageDraw.Draw(im).rectangle((90, 80, 99, 119), fill=(250, 40, 140, 150))  # half see-through, inside the crop: there
+    ImageDraw.Draw(im).rectangle((100, 80, 109, 119), fill=(250, 40, 140, 90))  # and not there
     out = prax.bake_one(im, {"size": 20, "resample": "box", "palette": ["ff2d95", "000000"], "alpha": 110})
     assert out.size == (20, 8), out.size
     assert not any(out.getchannel("A").histogram()[1:255])
-    assert out.convert("RGB").getpixel((10, 4)) == (255, 45, 149)
+    assert [out.getpixel((x, 4))[3] for x in (2, 8, 9, 10, 11, 17)] == [255, 255, 255, 0, 0, 255]
+    assert out.convert("RGB").getpixel((2, 4)) == (255, 45, 149)
 
 
 def test_bake_seamless_wraps():
@@ -64,12 +67,11 @@ def test_lint_refuses_ids_that_are_not_file_names():
     bad = ["../x", "/tmp/x", "..", "", "a/b", "a\\b", "a:b", "what?", "a\nb", "aux.lever", "CON", "com1.x", "COM\u00b9", "CONIN$", "x" * 191, "\u6708" * 64, 5]
     good = ["girl.cry", "bg.gate.night", "a..b", "console", "auxiliary.x", "com10", "x" * 190, "\u6708", "with space", "-x"]
     d = project("## kind: s\nx\n", [{"id": i, "kind": "s", "subject": "x"} for i in bad + good])
-    blocks, specs, assets, _ = prax.load(d)
-    err, _ = prax.lint(d, blocks, assets, specs)
+    listed = lambda d: {a["id"]: a for a in json.load(open(os.path.join(d, "assets.json")))}  # load itself stops at a slash
+    err, _ = prax.lint(d, {"kind: s": "x"}, listed(d), {})
     assert [e.split(": the id ")[0] for e in err] == [str(i) for i in bad], err
     d = project("## kind: s\nx\n", [{"id": f"f{n}", "kind": "s", "subject": "x", "seq": q} for n, q in enumerate(("../walk", "a/b", "hero.walk"))])
-    blocks, specs, assets, _ = prax.load(d)
-    err, _ = prax.lint(d, blocks, assets, specs)
+    err, _ = prax.lint(d, {"kind: s": "x"}, listed(d), {})
     assert [e.split(" has ")[0] for e in err] == ["f0: its seq '../walk'", "f1: its seq 'a/b'"], err  # baked/<seq>.* too
 
 
@@ -390,6 +392,7 @@ def test_export_packs_pages_extrudes_and_reads_back():
             assert meta["frames"]["w0"]["pivot"] == meta["frames"]["w0"]["anchor"] == {"x": 0.5, "y": 1.0}
             assert 'name": &"w"' in open(p[:-5] + ".tres").read()
     assert set(seen) == set(pics), set(pics) ^ set(seen)
+    assert sum("w" in json.load(open(p))["animations"] for p in pages) == 1  # or all that is said of w above was never looked at
     os.remove(os.path.join(d, "out", "w1.png"))  # a frame rejected after the bake: its old sheet must not ship
     with contextlib.redirect_stdout(log):
         prax.export(d, maxside=128)
@@ -480,7 +483,7 @@ def test_explore_drops_a_subject_and_keeps_its_pictures():
     assert os.path.exists(prax.out_png(d, "pix.coin"))  # a full disk costs neither the manifest nor a picture
     open(os.path.join(d, "mine.png"), "w").write("mine")
     json.dump(entries + [{"id": "../mine", "kind": "probe", "look": "pp", "subject": "x"}], open(path, "w"))
-    refused(["mine"], "no subject 'mine'")  # "mine" only by its length: nothing outside out/ is moved
+    refused(["mine"], "outside its folder")  # nothing outside out/ is moved
     assert os.path.exists(os.path.join(d, "mine.png"))
     os.link(prax.out_png(d, "pix.coin"), prax.out_png(d, "pix.Coin2"))  # two entries, one file: pix.Coin and pix.coin on macOS
     json.dump(entries + [{"id": "pix.Coin2", "kind": "probe", "look": "pix", "subject": "x"}], open(path, "w"))
@@ -500,6 +503,18 @@ def test_explore_drops_a_subject_and_keeps_its_pictures():
     finally:
         prax.put_aside = real
     assert len(calls) == 2 and json.load(open(path)) == entries
+    move = prax.os.replace
+
+    def json_stays(src, dst):  # review of 0.2.0: the picture had moved, its json could not: a pair half gone
+        if dst.endswith("pix.hero.dropped.json"):
+            raise PermissionError("no room")
+        move(src, dst)
+    prax.os.replace = json_stays
+    try:
+        refused(["hero"], "nothing dropped", "no room")
+    finally:
+        prax.os.replace = move
+    assert not any("hero" in f for f in os.listdir(os.path.join(d, "_rejected")))
     entries[1]["refs"] = [{"from": "pix.coin"}]  # between two that both go: no reason to refuse
     json.dump(entries, open(path, "w"))
     prax.drop(d, ["coin"])
@@ -832,8 +847,10 @@ def test_turn_plays_shape_key_actions_and_rests_what_an_action_does_not_drive():
     space["use"](None)
     space["still"] = [space["pose_of"](o) for o in space["animated"]]
     cube.matrix_basis = Matrix([5])  # where the last frame looked at left it
+    key.key_blocks[1].value = 0.9  # review of 0.2.0: a channel stretch does not drive kept what the action before it left there
     space["use"](stretch)
     assert key.animation_data.action is stretch and key.animation_data.action_slot.identifier == "KECube"
+    assert key.key_blocks[1].value == 0.0
     assert cube.animation_data.action is None and cube.matrix_basis == [0]  # not this action's: back as in the still
     assert all(t.mute for t in key.animation_data.nla_tracks)
     assert face_key.animation_data.action is None  # stretch has slots for KEY, but none for Face
@@ -2375,7 +2392,7 @@ def test_a_request_that_may_have_been_charged_is_not_sent_again():
             worse = run(full, **openrouter)
         finally:
             prax.record = record
-        assert "STOPPED" in worse and "nor could it be kept" in worse and "not sent again: a." in worse and not os.listdir(os.path.join(full, "out")), worse
+        assert "STOPPED" in worse and "what came is in a.unfiled-" in worse and "not sent again: a." in worse and not os.listdir(os.path.join(full, "out")), worse
         assert "STOPPED" in said and "not sent again: a." in said and len(srv.calls) == 1 and "cost: $0.5000" in said and not os.listdir(os.path.join(d, "out")), said
         assert open(glob.glob(os.path.join(d, "_rejected", "a.unfiled-*.png"))[0], "rb").read() == png_bytes()
         def full(*_):
@@ -2529,14 +2546,15 @@ def test_serve_stops_by_itself_after_minutes():
     # coldstart 3: a headless session waits for its background jobs, and a serve that never ends hangs it
     import threading, urllib.request
     d = project('## style\nA game.\n', [])
-    t = threading.Thread(target=prax.serve, args=(d, 8797, 0.02), daemon=True)
+    t, answers = threading.Thread(target=prax.serve, args=(d, 8797, 0.02), daemon=True), 0
     t.start()
     for _ in range(50):
         try:
-            assert urllib.request.urlopen("http://127.0.0.1:8797/").status == 200
+            answers += urllib.request.urlopen("http://127.0.0.1:8797/").status == 200
             break
         except OSError:
             t.join(0.05)
+    assert answers == 1, "serve never answered"  # one that dies at once has stopped too
     t.join(10)
     assert not t.is_alive(), "serve --minutes did not stop"
 
@@ -2629,6 +2647,7 @@ def test_lift_resume_keeps_what_was_submitted():
     old = prax.file_sha1(prax.out_png(d, "chest"))
     other = {"source": "out/chest.pending.png", "source_sha1": old}  # review: an id of its own, lifted before
     json.dump(other, open(os.path.join(d, "models", "chest.pending.json"), "w"))
+    open(os.path.join(d, "models", "chest.pending.glb"), "wb").close()
     bin_, mode = os.path.join(d, "bin"), os.path.join(d, "mode")
     os.makedirs(bin_)
     open(os.path.join(bin_, "curl"), "w").write(FAKE_CURL % sys.executable)
@@ -3042,6 +3061,862 @@ def test_explore_starts_from_a_style_alone():
     open(os.path.join(d, "style.md"), "a").write("\n## look: ink\nInk.\n")
     quiet(prax.explore, d, ["hero=a hero"], "probe")
     assert list(prax.load(d)[2]) == ["ink.hero"]
+
+
+def folds(d):
+    """Whether this disk takes style.md and STYLE.MD for one file (macOS and Windows, unless formatted otherwise)."""
+    return os.path.exists(os.path.join(d, "STYLE.MD"))
+
+
+def test_two_names_for_one_file_are_told_and_overwrite_nothing():
+    # review of 0.2.0: Crow and crow passed lint, both were paid for, and on macOS one picture was left
+    entry = lambda aid, **kw: {"id": aid, "kind": "s", "subject": "x", **kw}
+    d = project("## kind: s\nx\n", [entry("Crow"), entry("crow"), entry("caf\u00e9"), entry("cafe\u0301"), entry("w1", seq="Walk"), entry("w2", seq="walk")])
+    blocks, specs, assets, _ = prax.load(d)
+    err, warn = prax.lint(d, blocks, assets, specs)
+    said = err if folds(d) else err + warn  # where they are two files the project works: a warning, for the others who get it
+    assert sorted(e.split(" is the same")[0] for e in said) == ["cafe\u0301: the id", "crow: the id", "walk: the seq"], (err, warn)
+    pic = os.path.join(d, "p.png")
+    for aid, colour in (("Crow", "red"), ("crow", "blue")):
+        Image.new("RGB", (4, 4), colour).save(pic)
+        said = quiet(prax.take, d, aid, pic)
+        assert ("EXIT take: Crow and crow" in said) == folds(d), said
+    assert os.path.exists(os.path.join(d, "out")) != folds(d)
+    d = project("## kind: s\nx\n", [entry("M.s")])
+    Image.new("RGB", (4, 4), "red").save(pic)
+    quiet(prax.take, d, "M.s", pic)
+    os.makedirs(os.path.join(d, "models"))
+    open(os.path.join(d, "models", "m.glb"), "wb").write(b"glb")
+    os.environ["BLENDER"] = fake_blender(d, 2)
+    try:
+        said = quiet(prax.turn, d, "models/m.glb", "m", "s", views=1)
+        assert ("already in assets.json" in said) == folds(d), said
+        assert Image.open(prax.out_png(d, "M.s")).size == (4, 4)
+        assert "a character file names cannot have" in quiet(prax.turn, d, "models/m.glb", "../m", "s", views=1)
+    finally:
+        del os.environ["BLENDER"]
+
+
+def test_names_are_compared_as_the_disk_of_the_pictures_does():
+    # review: only the project's own disk was asked, and out/ may be a link to another one; Walk's sheet and walk.sheet
+    # are two files on Linux, and bake refused both
+    d = project('## kind: s\nbake: {"h": 4}\nx\n', [{"id": "walk.sheet", "kind": "s", "subject": "x"}, {"id": "w0", "kind": "s", "subject": "x", "seq": "Walk"}, {"id": "W0", "kind": "s", "subject": "x"}])
+    blocks, specs, assets, _ = prax.load(d)
+    os.makedirs(os.path.join(d, "out"))
+    real, platform = prax.folding, sys.platform
+    try:
+        prax.folding = lambda folder: False
+        sys.platform = "linux"
+        err, warn = prax.lint(d, blocks, assets, specs)
+        assert err == [] and len(warn) == 2 and prax.under_sheet(d, assets, "Walk") == set(), (err, warn)
+        prax.folding = lambda folder: os.path.basename(folder) == "out"
+        err, warn = prax.lint(d, blocks, assets, specs)
+        assert len(err) == 2 and warn == [] and prax.under_sheet(d, assets, "Walk") == {"walk.sheet"}, (err, warn)
+    finally:
+        prax.folding, sys.platform = real, platform
+    assert real(d) == folds(d) and real(os.path.join(d, "out")) is None
+    scandir = prax.os.scandir
+    prax.os.scandir = lambda *a: (_ for _ in ()).throw(PermissionError("no"))  # review: a folder that may not be listed stopped lint
+    try:
+        assert prax.lint(d, blocks, {"w0": assets["w0"]}, specs) == ([], [])
+        assert len(prax.lint(d, blocks, assets, specs)[0]) == 2  # and what cannot be known is not risked
+    finally:
+        prax.os.scandir = scandir
+
+
+def test_a_name_that_leaves_its_folder_stops_every_command():
+    # review of 0.2.0: lint refused "../assets", but take did not look, and its json replaced the manifest
+    for bad in ({"id": "../assets"}, {"id": "a", "seq": "../w"}):
+        d = project("## kind: s\nbake: {\"h\": 4}\nx\n", [{"kind": "s", "subject": "x", **bad}])
+        os.makedirs(os.path.join(d, "out"))
+        pic, before = os.path.join(d, "p.png"), open(os.path.join(d, "assets.json")).read()
+        Image.new("RGB", (4, 4)).save(pic)
+        for f in (lambda: prax.take(d, bad["id"], pic), lambda: prax.bake(d, {}), lambda: prax.verdict(d, bad["id"], "reject"), lambda: prax.run(d, {})):
+            assert "would lie outside its folder" in quiet(f), bad
+        assert open(os.path.join(d, "assets.json")).read() == before and sorted(os.listdir(d)) == ["assets.json", "out", "p.png", "style.md"]
+
+    def test(d, say, calls):  # and a manifest edited while run waits for the limit
+        os.environ["FAKE_FAILS"] = "2"
+        real = prax.time.sleep
+        prax.time.sleep = lambda s: json.dump([{"id": "../assets", "kind": "s", "subject": "x"}], open(os.path.join(d, "assets.json"), "w"))
+        try:
+            prax.run(d, {"wait": "1"})
+            assert False
+        except SystemExit as e:
+            assert "would lie outside its folder" in str(e) and calls() == 2
+        finally:
+            prax.time.sleep = real
+    fake_codex(test)
+    import ntpath
+    real, prax.os.path.splitdrive = prax.os.path.splitdrive, ntpath.splitdrive  # as on Windows, where C:hero.png is on another disk
+    try:
+        assert [("a drive in the " + w) in e for w, e in zip(("id", "seq"), prax.shape([{"id": "C:hero", "kind": "s"}, {"id": "b", "seq": "C:w", "kind": "s"}]))] == [True] * 2
+    finally:
+        prax.os.path.splitdrive = real
+
+
+def test_a_sequence_and_a_picture_never_share_a_file():
+    # review of 0.2.0: an entry "w.sheet" was baked over the sheet of the sequence "w"
+    entry = lambda aid, **kw: {"id": aid, "kind": "s", "subject": "x", **kw}
+    entries = [entry("w1", seq="w"), entry("w.sheet"), entry("i"), entry("i.onion")]
+    d = project('## kind: s\nbake: {"h": 4}\nx\n', entries)
+    blocks, specs, assets, _ = prax.load(d)
+    assert ["w.sheet: baked/w.sheet.png" in e for e in prax.lint(d, blocks, assets, specs)[0]] == [True], prax.lint(d, blocks, assets, specs)
+    os.makedirs(os.path.join(d, "out"))
+    Image.new("RGB", (4, 4)).save(prax.out_png(d, "i"))
+    assert "baked/i.onion.png" in quiet(prax.motion, d, "i", "i", bob=0.1) and "a character" in quiet(prax.motion, d, "i", "../i", bob=0.1)
+    assert not os.path.exists(os.path.join(d, "baked")) and not os.path.exists(os.path.join(d, "i.sheet.png"))
+    for aid in ("w1", "w.sheet"):
+        Image.new("RGB", (4, 4), "red" if aid == "w1" else "blue").save(prax.out_png(d, aid))
+    for only in ({}, {"only": "w"}):  # bake does not go through lint
+        assert "EXIT bake: nothing baked. w.sheet: baked/w.sheet.png is also" in quiet(prax.bake, d, only) and os.listdir(os.path.join(d, "out")) and not os.path.exists(os.path.join(d, "baked"))
+    d = project('## kind: s\nbake: {"h": 4}\nx\n\n## kind: plain\nx\n', [entry("w1", seq="w"), {**entry("w.sheet"), "kind": "plain"}])
+    blocks, specs, assets, _ = prax.load(d)  # not a baked kind: the sequence works, and its sheet is not taken for the entry's picture
+    err, warn = prax.lint(d, blocks, assets, specs)
+    assert not err and "w.sheet: baked/w.sheet.png is also" in warn[0], (err, warn)
+    os.makedirs(os.path.join(d, "out"))
+    for aid in assets:
+        Image.new("RGB", (4, 4), "red" if aid == "w1" else "blue").save(prax.out_png(d, aid))
+    assert quiet(prax.bake, d, {}) == "baked 1\n" and "w.sheet\tNOT BAKED" in quiet(prax.export, d)
+    assert list(json.load(open(os.path.join(d, "export", "atlas.json")))["frames"]) == ["w1"]
+    assert "4 frames" in quiet(prax.motion, d, "w.sheet", "idle", bob=0.1)  # review: from its drawing, as before the sequence was baked
+
+
+def test_narrow_and_export_overwrite_nothing_of_another_kind():
+    # review of 0.2.0: narrow replaced an assets.json that had no style.md beside it; export --out deleted every
+    # atlas-named file in the folder it was given, also the drawing of an entry called atlas
+    d, dest = explored(), tempfile.mkdtemp()
+    mine = os.path.join(dest, "assets.json")
+    open(mine, "w").write("[1]")
+    assert "already has assets.json" in quiet(prax.narrow, d, ["pix"], dest) and open(mine).read() == "[1]" and os.listdir(dest) == ["assets.json"]
+    os.remove(mine)
+    open(os.path.join(dest, ".DS_Store"), "w").close()  # what macOS leaves in a folder one has looked into
+    assert "check entries" in quiet(prax.narrow, d, ["pix"], dest)
+
+    d = project('## kind: s\nbake: {"h": 4}\nx\n', [{"id": "atlas", "kind": "s", "subject": "x"}])
+    pic = os.path.join(d, "p.png")
+    Image.new("RGB", (4, 4), "red").save(pic)
+    quiet(prax.take, d, "atlas", pic)
+    quiet(prax.bake, d, {})
+    for own in ("out", "baked", "OUT" if folds(d) else "out", "out/../out"):
+        before = {f: open(os.path.join(d, own, f), "rb").read() for f in sorted(os.listdir(os.path.join(d, own))) if os.path.isfile(os.path.join(d, own, f))}
+        assert "EXIT export: --out" in quiet(prax.export, d, os.path.join(d, own)), own
+        assert before == {f: open(os.path.join(d, own, f), "rb").read() for f in before} and before
+    game = tempfile.mkdtemp()
+    write = lambda f, text: open(os.path.join(game, f), "w").write(text)
+    write("atlas-4.json", '{"frames": {}, "meta": {"app": "https://www.codeandweb.com/texturepacker"}}')
+    write("atlas-4.png", "theirs")
+    write("atlas-7.json", '["not", "an atlas"]')
+    quiet(prax.export, d, game)
+    assert sorted(os.listdir(game)) == ["atlas-4.json", "atlas-4.png", "atlas-7.json", "atlas.json", "atlas.png"]
+    os.rename(os.path.join(game, "atlas.json"), os.path.join(game, "atlas-1.json"))  # an earlier export of ours had more pages
+    os.rename(os.path.join(game, "atlas.png"), os.path.join(game, "atlas-1.png"))
+    quiet(prax.export, d, game)
+    assert "atlas-1.png" not in os.listdir(game) and "atlas-1.json" not in os.listdir(game) and "atlas-4.png" in os.listdir(game)
+    write("atlas.json", '{"frames": {}, "meta": {"app": "another"}}')
+    os.remove(os.path.join(game, "atlas.png"))
+    said = quiet(prax.export, d, game)
+    assert "EXIT export:" in said and "atlas.json" in said and "another" in open(os.path.join(game, "atlas.json")).read(), said
+    if folds(d):  # review: Atlas.png is the file atlas.png would be written to
+        other = tempfile.mkdtemp()
+        open(os.path.join(other, "Atlas.png"), "w").write("theirs")
+        assert "EXIT export: atlas.png" in quiet(prax.export, d, other) and open(os.path.join(other, "Atlas.png")).read() == "theirs"
+    d, game = project('## kind: s\nbake: {"h": 4}\nx\n', [{"id": "a", "kind": "s", "subject": "x"}]), tempfile.mkdtemp()
+    quiet(prax.take, d, "a", pic)
+    quiet(prax.bake, d, {})
+    open(os.path.join(game, "atlas.tres"), "w").write("mine")  # review: a page of stills gets no .tres, so nothing is in the way
+    assert "1 frames" in quiet(prax.export, d, game, godot=True) and open(os.path.join(game, "atlas.tres")).read() == "mine"
+    d, game = two_frame_seq(), tempfile.mkdtemp()
+    quiet(prax.bake, d, {})
+    quiet(prax.export, d, game)
+    tres = os.path.join(game, "atlas.tres")
+    open(tres, "w").write("mine")  # review: not from export, though the atlas.json beside it is
+    quiet(prax.export, d, game)
+    assert open(tres).read() == "mine" and "EXIT export: atlas.tres" in quiet(prax.export, d, game, godot=True) and open(tres).read() == "mine"
+    os.remove(tres)
+    quiet(prax.export, d, game, godot=True)
+    quiet(prax.export, d, game, godot=True)
+    page = '\n[ext_resource type="Texture2D" path="atlas-4.png" id="1"]\n'
+    for text, beside in ((page, True), ('[gd_resource type="SpriteFrames" format=3]\n' + page, False)):  # review: of another type, or beside no atlas of ours
+        open(os.path.join(game, "atlas-4.tres"), "w").write(text)
+        open(os.path.join(game, "atlas-4.json"), "w").write('{"meta": {"app": "praxinoscope"}}' if beside else "{}")
+        quiet(prax.export, d, game)
+        assert open(os.path.join(game, "atlas-4.tres")).read() == text, text
+        os.remove(os.path.join(game, "atlas-4.tres"))
+    quiet(prax.export, d, game, godot=True)
+    assert "SpriteFrames" in open(tres).read()
+    quiet(prax.export, d, game)
+    assert not os.path.exists(tres)
+
+
+def test_nothing_is_written_through_a_link():
+    # review of 0.2.0: out/a.json as a link to style.md, in a project from someone else, had run replace the style pack
+    other = tempfile.mkdtemp()
+    mine = os.path.join(other, "mine")
+
+    def linked(d, *names):
+        for f in names:
+            os.makedirs(os.path.dirname(os.path.join(d, f)), exist_ok=True)
+            if os.path.lexists(os.path.join(d, f)):
+                os.remove(os.path.join(d, f))
+            os.symlink(mine, os.path.join(d, f))
+
+    def kept(d, *names):
+        assert open(mine).read() == "mine" and not any(os.path.islink(os.path.join(d, f)) for f in names), names
+
+    def f(srv, run):
+        srv.answer = picture()
+        d = sprites(assets=BASE_AND_COPY[:1])
+        open(mine, "w").write("mine")
+        linked(d, "out/a.json")
+        run(d, backend="openrouter", model="g/full")
+        kept(d, "out/a.json")
+        os.remove(prax.out_png(d, "a"))
+        os.symlink(os.path.join(other, "new.png"), prax.out_png(d, "a"))  # leads nowhere yet: not drawn, so run draws it
+        run(d, backend="openrouter", model="g/full")
+        assert os.listdir(other) == ["mine"] and side(d, "a") and not os.path.islink(prax.out_png(d, "a"))
+        linked(d, "log.tsv")
+        srv.calls[:] = []
+        os.remove(prax.out_png(d, "a"))
+        assert "EXIT log.tsv is a link to a file outside the project" in run(d, backend="openrouter", model="g/full") and not srv.calls
+        kept(d)
+    with_images(f)
+    d = two_frame_seq()
+    files = ("baked/w0.png", "baked/w.sheet.png", "baked/w.sheet.json", "baked/w.gif", "baked/w.onion.png", "baked/bake.json")
+    linked(d, *files[:-1])
+    quiet(prax.bake, d, {"force": True})
+    kept(d, *files)
+    os.rename(os.path.join(d, "baked"), os.path.join(other, "baked"))  # a linked folder is followed, but lint says so
+    os.symlink(os.path.join(other, "baked"), os.path.join(d, "baked"))
+    blocks, specs, assets, _ = prax.load(d)
+    assert ["baked/ is a link to a folder outside" in w for w in prax.lint(d, blocks, assets, specs)[1]] == [True] and quiet(prax.bake, d, {}) == "baked 0\n"
+    os.rename(os.path.join(d, "assets.json"), os.path.join(other, "assets.json"))  # review: another project's, which could not be written before
+    os.symlink(os.path.join(other, "assets.json"), os.path.join(d, "assets.json"))
+    open(os.path.join(d, "style.md"), "a").write("\n## look: ink\nInk.\n")
+    before = open(os.path.join(other, "assets.json")).read()
+    assert "assets.json is a link" in quiet(prax.explore, d, ["crow=a crow"], "c") and open(os.path.join(other, "assets.json")).read() == before
+    linked(d, "review.tsv")
+    json.dump({}, open(os.path.join(d, "out", "w0.json"), "w"))
+    assert "review.tsv is a link" in quiet(prax.verdict, d, "w0", "reject", "x; rm") and os.path.exists(prax.out_png(d, "w0"))
+    kept(d)
+
+
+def test_a_full_disk_costs_no_file_that_was_there():
+    # review of 0.2.0: explore, turn, "accept" and lift cut the old file off before they wrote the new one
+    d = explored()
+    path, real = os.path.join(d, "assets.json"), prax.json.dump
+    before, rec = open(path).read(), open(os.path.join(d, "out", "pix.coin.json")).read()
+    os.makedirs(os.path.join(d, "models"))
+    open(os.path.join(d, "models", "m.glb"), "wb").write(b"glb")
+    os.environ["BLENDER"] = fake_blender(d, 2)
+    full = lambda o, f, **kw: real(o, f, **kw) if "job.json" in str(getattr(f, "name", "")) else f.write("[") and (_ for _ in ()).throw(OSError("disk full"))
+    prax.json.dump = full
+    try:
+        for f in (lambda: prax.explore(d, ["bell=a bell"], "probe"), lambda: prax.turn(d, "models/m.glb", "m", "probe", views=1),
+                  lambda: prax.verdict(d, "pix.coin", "accept")):
+            try:
+                assert "disk full" in quiet(f)
+            except OSError:
+                pass
+            assert open(path).read() == before and open(os.path.join(d, "out", "pix.coin.json")).read() == rec
+    finally:
+        prax.json.dump = real
+        del os.environ["BLENDER"]
+    assert not glob.glob(os.path.join(d, "**", "*.part"), recursive=True)
+
+
+def test_a_paid_picture_is_kept_somewhere():
+    # review of 0.2.0: the picture was filed, its json was not, _rejected/ could not be written: the only copy was deleted
+    def f(srv, run):
+        srv.answer, d = picture(cost=0.5), sprites(assets=THREE)
+        open(os.path.join(d, "_rejected"), "w").close()
+        os.makedirs(os.path.join(d, "out", "a.json"))
+        said = run(d, backend="openrouter", model="g/full")
+        there = glob.glob(os.path.join(d, "a.unfiled-*.png"))
+        assert "a\tSTOP" in said and "not sent again: a." in said and len(srv.calls) == 1 and not os.path.exists(prax.out_png(d, "a")), said
+        assert len(there) == 1 and open(there[0], "rb").read() == png_bytes() and f"what came is in {os.path.basename(there[0])}" in said, said
+    with_images(f)
+
+
+def test_codex_cut_off_half_way_through_the_copy():
+    # review of 0.2.0: twelve bytes of out.png were filed as ok while the whole picture lay in Codex's own folder
+    def test(d, say, calls):
+        exe = os.path.join(d, "bin", "codex")
+        text = open(exe).read().replace('.save("out.png")', '.save("out.png"); open("out.png", "r+b").truncate(int(os.environ["FAKE_BYTES"]))')
+        open(exe, "w").write(text)
+        os.environ["FAKE_BYTES"] = "12"
+        try:
+            prax.run(d, {})
+            assert "a\tFAIL" in say() and not os.path.exists(prax.out_png(d, "a")) and "out.png is not a whole picture" in open(os.path.join(d, "log.tsv")).read()
+            store = os.path.join(prax.GENERATED, "t1")
+            os.makedirs(store)
+            open(os.path.join(store, "one.png"), "wb").write(png_bytes())
+            open(os.path.join(store, "two.png"), "wb").write(png_bytes()[:20])  # newer, and cut off too
+            open(os.path.join(store, "three.png"), "wb").write(b"\xff\xd8\xff")  # review: the first bytes of a JPEG
+            open(os.path.join(store, "four.png"), "wb").write(png_bytes("WEBP")[:-1])
+            os.utime(os.path.join(store, "one.png"), (1, 1))
+            prax.run(d, {})
+            assert open(prax.out_png(d, "a"), "rb").read() == png_bytes()
+            for kind in ("JPEG", "WEBP"):  # whole, they are taken as they always were
+                open(os.path.join(d, "pic"), "wb").write(png_bytes(kind))
+                assert not prax.cut_off(os.path.join(d, "pic"))
+        finally:
+            del os.environ["FAKE_BYTES"]
+    fake_codex(test)
+
+
+def test_turn_keeps_what_was_edited_meanwhile_and_clears_away_what_it_no_longer_renders():
+    # review of 0.2.0: turn wrote back the manifest it had read before Blender ran; after a turn with fewer views the
+    # pictures of the others stayed in out/, where a new entry of that name looked drawn
+    d = project("## kind: k\nA render.\n", [])
+    os.makedirs(os.path.join(d, "models"))
+    open(os.path.join(d, "models", "m.glb"), "wb").write(b"glb")
+    path, read = os.path.join(d, "assets.json"), lambda: json.load(open(os.path.join(d, "assets.json")))
+    os.environ["BLENDER"] = fake_blender(d, 2)
+    spawn = prax.subprocess.run
+    try:
+        quiet(prax.turn, d, "models/m.glb", "m", "k", views=4)
+        json.dump(read() + [{"id": "copy", "kind": "k", "subject": "x", "refs": [{"from": "m.w"}]}], open(path, "w"))
+        before = read()
+        assert "copy uses m.w" in quiet(prax.turn, d, "models/m.glb", "m", "k", views=2) and read() == before and os.path.exists(prax.out_png(d, "m.w"))
+        json.dump(before[:-1], open(path, "w"))
+
+        def edited(*a, **kw):
+            json.dump(read() + [{"id": "new", "kind": "k", "subject": "x"}], open(path, "w"))
+            return spawn(*a, **kw)
+        old = {f: open(os.path.join(d, "out", f), "rb").read() for f in os.listdir(os.path.join(d, "out"))}
+        whole = lambda: {f: open(os.path.join(d, "out", f), "rb").read() for f in os.listdir(os.path.join(d, "out"))} == old and read() == before[:-1]
+        open(os.path.join(d, "_rejected"), "w").close()  # review: the others were dropped from the manifest, and their pictures stayed
+        assert "turn: nothing written, cannot move pictures" in quiet(prax.turn, d, "models/m.glb", "m", "k", views=2, angle=50) and whole()
+        os.remove(os.path.join(d, "_rejected"))
+        dump = prax.json.dump
+
+        def full(o, f, **kw):  # review: a render of the new angle beside the json of the old one passed for current
+            if isinstance(o, dict) and o.get("id") == "m.w":
+                raise OSError("disk full")
+            return dump(o, f, **kw)
+        prax.json.dump = full
+        try:
+            assert "EXIT turn: the renders could not all be filed (disk full)" in quiet(prax.turn, d, "models/m.glb", "m", "k", views=4, angle=50) and whole()
+        finally:
+            prax.json.dump = dump
+        real = prax.os.replace
+
+        def held(src, dst):  # review: one of them is open in another program
+            if dst.endswith("m.n.png"):
+                raise PermissionError("in use")
+            real(src, dst)
+        prax.os.replace = held
+        try:
+            assert "EXIT turn: the renders could not all be filed (in use)" in quiet(prax.turn, d, "models/m.glb", "m", "k", views=4, angle=50)
+        finally:
+            prax.os.replace = real
+        assert "m.n" in prax.stale(d, *prax.load(d)[::2]) and not glob.glob(os.path.join(d, "**", "*.part"), recursive=True)
+        quiet(prax.turn, d, "models/m.glb", "m", "k", views=4)
+        assert prax.stale(d, *prax.load(d)[::2]) == {}
+        prax.subprocess.run = edited
+        said = quiet(prax.turn, d, "models/m.glb", "m", "k", views=2)
+        assert [a["id"] for a in read()] == ["new", "m.s", "m.n"], read()
+        assert sorted(os.listdir(os.path.join(d, "out"))) == ["m.n.json", "m.n.png", "m.s.json", "m.s.png"]
+        assert sorted(os.listdir(os.path.join(d, "_rejected"))) == [f"m.{v}.dropped.{e}" for v in "ew" for e in ("json", "png")] and "m.w, m.e" in said, said
+        prax.subprocess.run = spawn
+        os.environ["BLENDER"] = os.path.join(d, "gone")
+        assert "BLENDER=" in quiet(prax.turn, d, "models/m.glb", "m", "k", views=2)
+    finally:
+        prax.subprocess.run = spawn
+        del os.environ["BLENDER"]
+
+
+def test_a_sheet_cut_off_half_way_is_baked_again():
+    # review of 0.2.0: frames newer than their drawings beside an old sheet passed for a finished bake
+    d = two_frame_seq()
+    im = Image.new("RGBA", (64, 64), (0, 0, 250, 255))
+    im.save(prax.out_png(d, "w1"))
+    os.utime(prax.out_png(d, "w1"), (2e9, 2e9))
+    _, specs, assets, _ = prax.load(d)
+    real, put = Image.Image.save, prax.os.replace
+    files = lambda: {f: open(os.path.join(d, "baked", f), "rb").read() for f in os.listdir(os.path.join(d, "baked")) if f != "bake.json"}
+    before = files()
+    for where in ("w1.png", ".onion.png", ".gif"):  # review: a sheet of motion's was gone when its new one could not be written
+        def stops(self, f, *a, **kw):
+            if where in str(f):
+                raise OSError("disk full")
+            return real(self, f, *a, **kw)
+        Image.Image.save = stops
+        try:
+            prax.bake(d, {})
+            assert False
+        except OSError:
+            assert files() == before and any(prax.bake_old(d, specs, assets).values()), where
+        finally:
+            Image.Image.save = real
+
+    def half(part, path):
+        if str(path).endswith("w0.png"):
+            raise OSError("disk full")
+        put(part, path)
+    prax.os.replace = half  # review: also between two frames, when the crop of both has changed
+    try:
+        prax.bake(d, {})
+        assert False
+    except OSError:
+        now = files()
+        assert now["w0.png"] == before["w0.png"] and now["w1.png"] != before["w1.png"] and "w.sheet.json" not in now
+        os.utime(prax.out_png(d, "w1"), (1e9, 1e9))
+        assert all(prax.bake_old(d, specs, assets).values())
+    finally:
+        prax.os.replace = put
+    assert "w\tNOT BAKED" in quiet(prax.export, d) and quiet(prax.bake, d, {}) == "baked 2\n"
+    old, gone = open(prax.baked_png(d, "w0"), "rb").read(), prax.os.remove
+
+    def kept(path):
+        if str(path).endswith(".sheet.json"):
+            raise PermissionError("read-only")
+        gone(path)
+    Image.new("RGBA", (64, 64), (9, 9, 9, 255)).save(prax.out_png(d, "w0"))
+    prax.os.remove = kept  # review: a sheet that cannot be taken away first must not end up beside new frames
+    try:
+        prax.bake(d, {"force": True})
+        assert False
+    except PermissionError:
+        assert open(prax.baked_png(d, "w0"), "rb").read() == old
+    finally:
+        prax.os.remove = gone
+    sheet = Image.open(os.path.join(d, "baked", "w.sheet.png"))
+    assert sheet.getpixel((sheet.width - 1, sheet.height // 2)) == (0, 0, 250, 255)
+
+
+def test_a_charge_is_read_however_it_is_written():
+    # review of 0.2.0: a cost of "2E-2" was dropped, so the failure looked free and was sent again; "1e400" tokens threw
+    # the paid picture away before it was filed
+    openrouter = {"backend": "openrouter", "model": "g/full"}
+
+    def f(srv, run):
+        for cost, told in (("2E-2", "cost: $0.0200"), ("+0.02", "cost: $0.0200"), ("two cents", ""), ({"usd": 1}, ""), ("1e400", "")):
+            for code in (429, 403):  # review: 403 stops the batch by itself, and there nothing said that it may have been charged
+                srv.answer, srv.calls[:] = (code, {"error": {"message": "limited"}, "usage": {"cost": cost}}), []
+                said = run(sprites(assets=THREE), wait="1", **openrouter)
+                assert len(srv.calls) == 1 and "a\tSTOP" in said and "not sent again: a." in said and told in said, (code, cost, said)
+        srv.answer, srv.calls[:], real = (429, {}), [], prax.http  # review: the same for fal's own way to say it
+        prax.http = lambda url, *a, heads=None, **kw: (real(url, *a, heads=heads, **kw), heads is not None and heads.update({"x-fal-billable-units": "1e400"}))[0]
+        try:
+            said = run(sprites(assets=THREE), wait="1", backend="fal", model="f/klein")
+        finally:
+            prax.http = real
+        assert len(srv.calls) == 1 and "not sent again: a." in said, said
+        for cost in (None, 0, "0"):  # said to be free
+            srv.answer, srv.calls[:] = (502, {"error": {"message": "boom"}, "usage": {"cost": cost}}), []
+            assert "a\tFAIL" in run(sprites(assets=THREE[:1]), **openrouter) and len(srv.calls) == 2, cost
+        for usage in ({"total_tokens": "1e400"}, {"total_tokens": [1]}, {"cost": "nan", "input_tokens": "-3"}, {"output_tokens": True}):
+            d, srv.answer = sprites(assets=THREE[:1]), picture(**usage)
+            assert "a\tok" in run(d, **openrouter) and open(prax.out_png(d, "a"), "rb").read() == png_bytes(), usage
+            assert side(d, "a")["usage"] == {}, side(d, "a")
+        srv.answer, srv.calls[:] = (429, {"error": {"message": "Key limit exceeded", "metadata": {"limit_source": "openrouter_key_limit"}}}), []
+        said = run(sprites(assets=THREE), wait="1", **openrouter)
+        assert "spending limit" in said and "STOPPED" in said and len(srv.calls) == 1, said
+    with_images(f)
+
+
+def test_a_fal_account_that_cannot_pay_stops_before_anything_moves():
+    # review of 0.2.0: 402 from fal's price list passed for "price not known", and --stale moved the pictures
+    def f(srv, run):
+        d = sprites(assets=THREE[:1])
+        prax.record(d, THREE[0], "v", os.path.join(d, "ref.jpg"), "an older prompt")
+        real = prax.http
+        escaped = SECRET.replace("key", "\\u006bey")
+        for code, body in ((402, "{}"), (403, '{"detail": "User is locked. Reason: Exhausted balance."}'), (402, '{"detail": "locked %s"}' % escaped)):
+            prax.http = lambda url, *a, **kw: (code, body) if "pricing" in url else real(url, *a, **kw)
+            try:
+                said = run(d, stale="1", backend="fal", model="f/klein")
+            finally:
+                prax.http = real
+            assert "fal.ai/dashboard/billing" in said and "refused the key" not in said and escaped not in said and not srv.calls and os.path.exists(prax.out_png(d, "a")), said
+    with_images(f)
+
+
+def test_lift_shows_no_key_however_it_is_written():
+    # review of 0.2.0: an error that repeats the key as "a\\/b" under "error" was shown as it came
+    key = os.environ.get("FAL_KEY")
+    os.environ["FAL_KEY"] = "test/key"
+    try:
+        for text in ('{"error": "bad key test\\/key"}', '{"error": "bad key test\\u002fkey"}', '["test\\/key"]', '{"detail": "test/key"}', "<p>test/key"):
+            said = quiet(prax.fal_fail, "submit", 500, text)
+            assert "***" in said and "key" not in said.replace("bad key", ""), said
+    finally:
+        os.environ.pop("FAL_KEY") if key is None else os.environ.__setitem__("FAL_KEY", key)
+
+
+def test_narrow_takes_no_picture_from_outside():
+    # review of 0.2.0: a drawing that is a link to a private picture became an anchor of the new pack, which run uploads
+    d, other, dest = explored(), tempfile.mkdtemp(), os.path.join(tempfile.mkdtemp(), "new")
+    Image.new("RGB", (8, 8)).save(os.path.join(other, "private.png"))
+    os.remove(prax.out_png(d, "pix.coin"))
+    os.symlink(os.path.join(other, "private.png"), prax.out_png(d, "pix.coin"))
+    assert "outside the project" in quiet(prax.narrow, d, ["pix"], dest) and not os.path.exists(dest)
+
+
+def test_serve_gives_a_strangers_page_no_way_to_act():
+    # review of 0.2.0: an .html of the project ran as the library's own page and could file verdicts; so did HTML in "seconds"
+    import contextlib, http.client, io, re, threading
+    d = project("## kind: s\nx\n", [{"id": "a", "kind": "s", "subject": "x"}])
+    os.makedirs(os.path.join(d, "out"))
+    Image.new("RGB", (4, 4)).save(prax.out_png(d, "a"))
+    for name in ("x.html", "x.svg", "x.xhtml", "out/fake.png.html"):
+        open(os.path.join(d, name), "w").write("<script>1</script>")
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        threading.Thread(target=prax.serve, args=(d, 0, 0.05), daemon=True).start()
+        for _ in range(100):
+            if "http://" in said.getvalue():
+                break
+            threading.Event().wait(0.05)
+    port = int(re.search(r":(\d+)/", said.getvalue()).group(1))
+
+    def get(path):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.request("GET", path)
+        r = c.getresponse()
+        return r.status, r.getheader("Content-Type"), r.getheader("Content-Disposition"), r.getheader("X-Content-Type-Options")
+    assert get("/out/a.png") == (200, "image/png", None, "nosniff")
+    for name in ("x.html", "x.svg", "x.xhtml", "out/fake.png.html", "style.md"):
+        assert get("/" + name) == (200, "application/octet-stream", "attachment", "nosniff"), name
+    page = open(os.path.join(os.path.dirname(prax.__file__), "page.html")).read()
+    assert "it.seconds + " not in page and "esc(it.seconds)" in page
+    # and an id is not a piece of an address (hero#2), nor a name every object already has (constructor.x)
+    assert re.findall(r'src="/\$\{(\w+)\(', page) and set(re.findall(r'src="/\$\{(\w+)\(', page)) == {"url"} and "Object.create(null)" in page
+
+
+def test_no_record_says_where_your_files_lie_or_what_signs_an_address():
+    # review of 0.2.0: log.tsv, describe.txt and a narrowed style.md had whole paths with the user's name in them, and
+    # refs/sources.tsv, the errors and ps the signature of a link
+    d, other = explored(), tempfile.mkdtemp()
+    pic = os.path.join(other, "drawn.png")
+    Image.new("RGB", (8, 8)).save(pic)
+    quiet(prax.take, d, "pix.coin", pic)
+    os.rename(pic, os.path.join(d, "mine.png"))
+    quiet(prax.take, d, "pix.coin", os.path.join(d, "mine.png"))
+    log = open(os.path.join(d, "log.tsv")).read()
+    assert "taken from drawn.png" in log and "taken from mine.png" in log and d not in log and other not in log, log
+    quiet(prax.narrow, d, ["pix"], os.path.join(other, "new"))
+    assert d not in open(os.path.join(other, "new", "style.md")).read()
+    bin_, path = os.path.join(d, "bin"), os.environ["PATH"]
+    os.makedirs(bin_)
+    open(os.path.join(bin_, "codex"), "w").write(f"#!{sys.executable}\nimport sys\nprint(sys.argv[-1])\n")
+    os.chmod(os.path.join(bin_, "codex"), 0o755)
+    os.environ["PATH"] = bin_ + os.pathsep + path
+    try:
+        quiet(prax.describe, d, ["mine.png", os.path.join(d, "mine.png")], "what is it?")
+    finally:
+        os.environ["PATH"] = path
+    told = open(os.path.join(d, "describe.txt")).read()
+    assert "ref1 = mine.png, ref2 = mine.png" in told and d not in told, told
+
+    def f(srv, run):
+        spawn, seen = prax.subprocess.run, []
+        prax.subprocess.run = lambda cmd, **kw: seen.append(" ".join(cmd)) or spawn(cmd, **kw)
+        address = srv.url.replace("http://", "http://me:PASS@") + "/pic?id=7&X-Amz-Signature=SIGNED&token=SIGNED&sign=SIGNED&passcode=SIGNED&HM=SIGNED&w=2&design=7&author=me&keyword=crow" + "".join(
+            f"&{k}=SIGNED" for k in ("apiKey", "apikey", "API_KEY", "accessToken", "X%2DAmz%2DDate", "sig", "se", "Expires", "Key-Pair-Id"))
+        try:
+            said = quiet(prax.ref, d, address, "crow") + quiet(prax.ref, d, srv.url.replace("127", "me:PASS@127") + "/v1?sig=SIGNED", "page")
+        finally:
+            prax.subprocess.run = spawn
+        tsv = open(os.path.join(d, "refs", "sources.tsv")).read()
+        assert srv.url + "/pic?id=7&w=2&design=7&author=me&keyword=crow\t" in tsv and tsv.count("\n") == 1 and os.path.exists(os.path.join(d, "refs", "crow.png")), (tsv, said)
+        real, prax.os.path.commonpath = prax.os.path.commonpath, lambda paths: (_ for _ in ()).throw(ValueError("Paths don't have the same drive"))
+        try:
+            assert prax.called(d, os.path.join(other, "pic.png")) == "pic.png"  # review: Windows, the picture on D:
+        finally:
+            prax.os.path.commonpath = real
+        assert "is not a picture" in said and not any(w in tsv + said + " ".join(seen) for w in ("SIGNED", "PASS")), (tsv, said, seen)
+    with_images(f)
+
+
+def test_opaque_frames_are_cropped_to_what_is_drawn():
+    # review of 0.2.0: aligning left see-through borders on an opaque frame, and then its whole background counted as the
+    # drawing; a yellow part on white was cut away, too light for a threshold meant for alpha
+    def bake(boxes, align, extra=None):
+        d = project('## kind: c\nbake: {"align": %s}\nx\n' % align, [{"id": f"w{i}", "kind": "c", "subject": "x", "seq": "w"} for i in range(len(boxes))])
+        os.makedirs(os.path.join(d, "out"))
+        for i, b in enumerate(boxes):
+            im = Image.new("RGB", (128, 128), "white")
+            ImageDraw.Draw(im).rectangle(b, fill="black")
+            if extra:
+                ImageDraw.Draw(im).rectangle(extra, fill="yellow")
+            im.save(prax.out_png(d, f"w{i}"))
+        quiet(prax.bake, d, {})
+        return [Image.open(prax.baked_png(d, f"w{i}")) for i in range(len(boxes))]
+    ims = bake([(30, 40, 80, 90), (38, 40, 88, 90)], "true")
+    assert max(im.width for im in ims) <= 53 and ims[0].height <= 53 and ims[0].size == ims[1].size, [im.size for im in ims]
+    assert all(im.getchannel("A").getextrema() == (255, 255) for im in ims)  # no holes at the edge either
+    d = project('## kind: c\nbake: {"crop": false}\nx\n', [{"id": f"w{i}", "kind": "c", "subject": "x", "seq": "w"} for i in (0, 1)])
+    os.makedirs(os.path.join(d, "out"))
+    for colour in ("red", "yellow"):  # review: yellow on white, too little of a difference in grey, stayed where frame 0 has it
+        for i, (body, hand) in enumerate(((60, 236), (92, 210))):  # review: the hand frame 0 has at the edge came back in frame 1
+            im = Image.new("RGB", (256, 256), "white")
+            ImageDraw.Draw(im).rectangle((body, 60, body + 80, 200), fill="black")
+            ImageDraw.Draw(im).rectangle((hand, 120, hand + 12, 132), fill=colour)
+            im.save(prax.out_png(d, f"w{i}"))
+        quiet(prax.bake, d, {"force": True})
+        im = Image.open(prax.baked_png(d, "w1")).convert("RGB")
+        hand = [x for x in range(256) if im.getpixel((x, 126))[0] > 150 and im.getpixel((x, 126))[2] < 100]
+        assert hand and max(hand) < 200 and im.getpixel((255, 126)) == (255, 255, 255), (colour, hand)
+        onion = Image.open(os.path.join(d, "baked", "w.onion.png"))  # and the onion picture shows that it moved
+        assert onion.getpixel((256 + hand[len(hand) // 2], 256 + 126)) == (255, 45, 149), colour
+    ims = bake([(30, 40, 80, 90)] * 2, "false", (81, 60, 100, 70))
+    assert ims[0].size == (71, 51), ims[0].size
+
+
+def test_a_fixed_frame_keeps_its_ratio_and_a_renders_floor():
+    # review of 0.2.0: "ar": "1:1" of a 4x3 picture gave 100x75; cutting a render to "ar" left its floor point where it was before
+    one = prax.bake_one(Image.new("RGBA", (4, 3), "red"), {"ar": "1:1", "w": 100})
+    assert one.size == (100, 100), one.size
+    assert prax.bake_one(Image.new("RGBA", (1, 3), "red"), {"ar": "2:1", "h": 64}).size == (64, 64)  # review: a crop of no pixels
+    d = project('## kind: r\nbake: {"ar": "2:1"}\nx\n', [{"id": "m.walk.s.00", "kind": "r", "subject": "x", "seq": "m.walk.s", "render": {"model": "m.glb"}}])
+    os.makedirs(os.path.join(d, "out"))
+    im = Image.new("RGBA", (100, 100))
+    ImageDraw.Draw(im).rectangle((40, 30, 60, 69), fill="red")  # its feet are on the floor, at 0.7
+    im.save(prax.out_png(d, "m.walk.s.00"))
+    json.dump({"ground": [0.5, 0.7]}, open(os.path.join(d, "out", "m.walk.s.00.json"), "w"))
+    quiet(prax.bake, d, {})
+    meta = json.load(open(os.path.join(d, "baked", "m.walk.s.sheet.json")))
+    assert meta["size"] == [100, 50] and meta["anchor"] == [50, 45], meta
+    # and scene puts that point where it is told to, as the engine does
+    quiet(prax.scene, d, os.path.join(d, "shot.png"), "100x100", puts=["m.walk.s.00:50:80:50"])
+    Image.new("RGB", (7, 7), "blue").save(os.path.join(d, "dot.png"))
+    quiet(prax.scene, d, os.path.join(d, "dots.png"), "20x20", puts=["dot.png:10:10:7"])  # review: what has no foot of its own stays centred
+    dots = Image.open(os.path.join(d, "dots.png")).convert("RGB")
+    assert [x for x in range(20) if dots.getpixel((x, 5)) == (0, 0, 255)] == list(range(7, 14))
+    e = project('## kind: r\nbake: {"h": 14}\nx\n', [{"id": "n.s", "kind": "r", "subject": "x", "seq": "n", "render": {"model": "m.glb"}}])
+    os.makedirs(os.path.join(e, "out"))
+    Image.new("RGBA", (8, 14), "red").save(prax.out_png(e, "n.s"))
+    json.dump({"ground": [0.75, 1]}, open(os.path.join(e, "out", "n.s.json"), "w"))
+    quiet(prax.bake, e, {})
+    quiet(prax.scene, e, os.path.join(e, "s.png"), "20x20", puts=["n.s:10:10:6"])  # review: 3 wide, by its height it went 1 px left
+    s = Image.open(os.path.join(e, "s.png")).convert("RGB")
+    assert [x for x in range(20) if s.getpixel((x, 7)) == (255, 0, 0)] == [8, 9, 10]
+    shot = Image.open(os.path.join(d, "shot.png")).convert("RGB")
+    assert shot.getpixel((50, 79)) == (255, 0, 0) and shot.getpixel((50, 80)) == (0, 0, 0), [shot.getpixel((50, y)) for y in range(70, 90)]
+
+
+def test_a_frame_that_lasts_no_time_breaks_no_export():
+    # review of 0.2.0: an action of one key frame, or "ms": 0, passed lint and stopped export --godot with a division by zero
+    entry = lambda aid, ms: {"id": aid, "kind": "s", "subject": "x", "seq": "w", "ms": ms}
+    d = project('## kind: s\nbake: {"h": 4, "align": false}\nx\n', [entry("w1", 0), entry("w2", 80), entry("w3", "fast")])
+    blocks, specs, assets, _ = prax.load(d)
+    assert [w.split(":")[0] for w in prax.lint(d, blocks, assets, specs)[1]] == ["w1", "w3"], prax.lint(d, blocks, assets, specs)
+    json.dump([entry("w1", 0), entry("w2", 80)], open(os.path.join(d, "assets.json"), "w"))
+    os.makedirs(os.path.join(d, "out"))
+    for aid in ("w1", "w2"):
+        Image.new("RGB", (8, 8), "red").save(prax.out_png(d, aid))
+    quiet(prax.bake, d, {})
+    assert "2 frames" in quiet(prax.export, d, godot=True) and '"speed": 8.0' in open(os.path.join(d, "export", "atlas.tres")).read()
+    import types
+    src = open(os.path.join(os.path.dirname(prax.__file__), "turn.py")).read()
+    space = {"job": {"fps": 10}, "sc": types.SimpleNamespace(render=types.SimpleNamespace(fps=24), frame_start=1)}
+    exec(compile(src[src.index("def span("):src.index("\ndef at(")], "turn.py", "exec"), space)
+    assert space["span"](types.SimpleNamespace(frame_range=(5, 5))) == ([5], 100)
+    assert "--fps is a number of frames above 0" in quiet(prax.turn, d, "m.glb", "m", "s", fps=0)
+    # and a name that starts two actions is asked about, not settled by which comes first
+    part = src[src.index("act = None\n"):src.index("\nuse(None)")]
+    acts = [types.SimpleNamespace(name=n) for n in ("WalkFast", "WalkSlow", "Run")]
+
+    def pick(action):
+        space = {"sys": sys, "job": {"action": action}, "actions": [a.name for a in acts], "bpy": types.SimpleNamespace(data=types.SimpleNamespace(actions=acts))}
+        try:
+            exec(compile(part, "turn.py", "exec"), space)
+        except SystemExit as e:
+            return str(e)
+        return space["act"].name
+    assert pick("run") == "Run" and pick("walks") == "WalkSlow" and "WalkFast, WalkSlow" in pick("walk") and "it has" in pick("jump")
+
+
+def test_a_name_with_a_leading_dot_and_a_folder_with_brackets_are_found():
+    # review of 0.2.0: a glob skips .w.sheet.json, and takes the brackets of art[1] for a pattern
+    d = os.path.join(tempfile.mkdtemp(), "art[1]")
+    os.rename(project('## kind: s\nbake: {"h": 4}\nx\n', [{"id": "w1", "kind": "s", "subject": "x", "seq": ".w"}]), d)
+    os.makedirs(os.path.join(d, "out"))
+    Image.new("RGB", (8, 8), "red").save(prax.out_png(d, "w1"))
+    quiet(prax.bake, d, {})
+    os.makedirs(os.path.join(d, "models"))
+    for f in ("baked/._.w.sheet.json", "models/._m.json"):  # review: macOS's own, on a disk that is not its kind
+        open(os.path.join(d, f), "wb").write(b"\0\5\x16\7\xff")
+    quiet(prax.export, d)
+    assert json.load(open(os.path.join(d, "export", "atlas.json")))["animations"] == {".w": ["w1"]} and prax.lift_stale(d) == {}
+    json.dump({"source": "out/w1.png", "source_sha1": prax.file_sha1(prax.out_png(d, "w1"))}, open(os.path.join(d, "models", ".m.json"), "w"))
+    assert prax.lift_stale(d) == {"models/.m.glb": "missing (its .json is still there; lift again)"}  # it said ok without the model
+    open(os.path.join(d, "models", ".m.glb"), "wb").close()
+    assert prax.lift_stale(d) == {"models/.m.glb": "ok"}
+    os.rename(os.path.join(d, "models", ".m.json"), os.path.join(d, "models", "._x.json"))  # review: a name of ours that only begins alike
+    assert list(prax.lift_stale(d)) == ["models/._x.glb"]
+
+
+def test_check_sees_the_transparency_of_a_palette_picture():
+    # review of 0.2.0: a palette PNG with a see-through colour was told it has no transparent background, and its
+    # silhouette was not compared; without any transparency nothing said that it could not be
+    d = project('## kind: s\nspec: {"alpha": true}\nx\n\n## kind: plain\nx\n', [{"id": "a", "kind": "s", "subject": "x"}, {"id": "b", "kind": "s", "subject": "x", "refs": [{"from": "a", "keep": "all", "same": "silhouette"}]},
+                {"id": "c", "kind": "plain", "subject": "x", "refs": [{"from": "a", "keep": "all", "same": "silhouette"}]}])
+    os.makedirs(os.path.join(d, "out"))
+    for aid, box in (("a", (20, 20, 40, 40)), ("b", (10, 10, 50, 50))):
+        im = Image.new("P", (64, 64), 0)
+        im.putpalette([255, 0, 255, 0, 0, 0])
+        im.paste(1, box)
+        im.save(prax.out_png(d, aid), transparency=0)
+    Image.new("RGB", (64, 64)).save(prax.out_png(d, "c"))
+    said = quiet(prax.check, d, []).splitlines()
+    assert said[0] == "a\tOK" and said[1].startswith("b\tWARN silhouette moved") and said[2] == "c\tWARN silhouette not compared with a: the picture has no transparency", said
+
+
+def test_words_that_look_like_settings_and_colours_with_a_hash():
+    # review of 0.2.0: a note that begins with "bake:" stopped every command, and a palette of "#ff0000" a bake
+    d = project('## kind: s\nbake: {"palette": ["#ff0000", "0000ff"]}\nx\n\n## notes\nbake: not before the crow is approved\n', [{"id": "a", "kind": "s", "subject": "x"}])
+    blocks, specs, _, _ = prax.load(d)
+    assert "not before the crow" in blocks["notes"] and "notes" not in specs
+    os.makedirs(os.path.join(d, "out"))
+    Image.new("RGB", (8, 8), (240, 10, 0)).save(prax.out_png(d, "a"))
+    assert quiet(prax.bake, d, {}) == "baked 1\n" and Image.open(prax.baked_png(d, "a")).convert("RGB").getpixel((0, 0)) == (255, 0, 0)
+    open(os.path.join(d, "style.md"), "w").write("## kind: s\nbake: {h: 4}\nx\n")
+    assert "EXIT style.md, ## kind: s: bake: is not JSON" in quiet(prax.bake, d, {})
+
+
+def test_accepting_one_state_does_not_approve_a_mix_of_two():
+    # review of 0.2.0: drawn from A with x.png, accepted as B with y.png: B with x.png, which nobody has seen, passed for current
+    d = project("## kind: s\nx\n", [])
+    path = os.path.join(d, "assets.json")
+    for f in ("x.png", "y.png"):
+        Image.new("RGB", (4, 4)).save(os.path.join(d, f))
+
+    def state(subject, ref):
+        json.dump([{"id": "a", "kind": "s", "subject": subject, "refs": [{"from": ref}]}], open(path, "w"))
+        return prax.stale(d, *prax.load(d)[::2])
+    state("A", "x.png")
+    quiet(prax.take, d, "a", os.path.join(d, "x.png"))
+    assert state("B", "y.png") == {"a": "prompt changed"}
+    prax.verdict(d, "a", "accept")
+    assert state("B", "y.png") == {} and state("A", "x.png") == {}
+    assert state("B", "x.png") == {"a": "refs changed"} and state("A", "y.png") == {"a": "refs changed"}
+    rec = side(d, "a")  # as in test/cards: accepted by a version that did not note the refs, so with those it was drawn from
+    del rec["accepted"]["refs"]
+    json.dump(rec, open(os.path.join(d, "out", "a.json"), "w"))
+    assert state("B", "x.png") == {} and state("B", "y.png") == {"a": "refs changed"}
+
+
+def test_a_redraw_within_the_same_second_counts():
+    # review of 0.2.0: a base replaced in the second its copy was drawn in left the copy current; with take that is quick
+    import datetime
+    d = project("## kind: s\nx\n", [{"id": "base", "kind": "s", "subject": "x"}, {"id": "copy", "kind": "s", "subject": "x", "refs": [{"from": "base", "keep": "all"}]}])
+    pic = os.path.join(d, "p.png")
+    Image.new("RGB", (4, 4)).save(pic)
+    clock, real = [100], prax.now
+
+    def now():
+        clock[0] += 1
+        return real(datetime.datetime(2026, 12, 24, 10, 0, 0, clock[0]))
+    prax.now = now
+    try:
+        stale = lambda: prax.stale(d, *prax.load(d)[::2])
+        for aid in ("base", "copy"):
+            quiet(prax.take, d, aid, pic)
+        assert stale() == {} and side(d, "copy")["drawn"] == "2026-12-24 10:00:00"
+        quiet(prax.take, d, "base", pic)
+        assert stale() == {"copy": "redrawn since: base"}
+        prax.verdict(d, "copy", "accept")
+        assert stale() == {}
+        quiet(prax.take, d, "base", pic)
+        assert stale() == {"copy": "redrawn since: base"}
+    finally:
+        prax.now = real
+    for aid in ("base", "copy"):  # as 0.2.2 wrote them, in one second: they stay current
+        rec = side(d, aid)
+        json.dump({k: v for k, v in rec.items() if k not in ("drawn_us", "accepted")}, open(os.path.join(d, "out", aid + ".json"), "w"))
+    assert stale() == {}
+
+
+def test_what_an_agent_is_told_says_what_to_do():
+    # review of 0.2.0: "run bake first" after a bake that had nothing to bake; the size of a cut before its inset; the
+    # error of a describe that failed saved as its answer; undrawn subjects that a narrowed pack silently lacks
+    d = project("## kind: s\nx\n", [{"id": "a", "kind": "s", "subject": "x"}, {"id": "b", "kind": "s", "subject": "x", "refs": [{"from": "./out/a.png", "keep": "all"}]}])
+    pic = os.path.join(d, "p.png")
+    Image.new("RGB", (192, 96)).save(pic)
+    quiet(prax.take, d, "a", pic)
+    blocks, specs, assets, _ = prax.load(d)
+    assert prax.lint(d, blocks, assets, specs) == ([], ["b: ref './out/a.png' is the picture of a: write \"from\": \"a\", or a change of a goes unnoticed"])
+    ref = assets["b"]["refs"][0]
+    if os.path.exists(os.path.join(d, "out", "A.png")):  # review: on macOS and Windows that is a's picture too
+        ref["from"] = "out/A.png"
+        assert "is the picture of a" in str(prax.lint(d, blocks, assets, specs)[1])
+    ref["from"] = "out/a.png"
+    if not folds(d):  # review: where Crow and crow are two files, the last one hid the other
+        assert "is the picture of a:" in str(prax.lint(d, blocks, {**assets, "A": {**assets["a"], "id": "A"}}, specs)[1])
+    ref["from"] = "a\0b"  # review: a traceback
+    assert "neither an id nor a file" in str(prax.lint(d, blocks, assets, specs)[0])
+    ref["from"] = "out/a.png"
+    del ref["keep"]  # review: a style reference is not followed by its id either, so nothing is promised
+    ref["from"] = "out/a.png"
+    assert prax.lint(d, blocks, assets, specs) == ([], [])
+    assets["a\0b"] = {**assets["a"], "id": "a\0b"}  # review: lint ended in a traceback before it could name it
+    assert any("the id" in e for e in prax.lint(d, blocks, assets, specs)[0])
+    assert "no kind has a bake: line" in quiet(prax.export, d)
+    said = quiet(prax.cut, d, "p.png", "2x1", inset=0.03)
+    w, h = Image.open(os.path.join(d, "refs", "p-r1c1.png")).size
+    assert f"({w}x{h} each)" in said and w < 96, said
+    Image.new("RGB", (200, 96)).save(os.path.join(d, "q.png"))
+    assert "each at least 1" in quiet(prax.cut, d, "q.png", "-2x-1")
+    assert "(63x90 or 62x90 each)" in quiet(prax.cut, d, "q.png", "3x1", inset=0.03)  # review: said the last cell's size for all
+    bin_, path = os.path.join(d, "bin"), os.environ["PATH"]
+    os.makedirs(bin_)
+    open(os.path.join(bin_, "codex"), "w").write(f"#!{sys.executable}\nimport sys\nsys.exit('error: not logged in')\n")
+    os.chmod(os.path.join(bin_, "codex"), 0o755)
+    os.environ["PATH"] = bin_ + os.pathsep + path
+    try:
+        said = quiet(prax.describe, d, ["p.png"], "what is it?")
+    finally:
+        os.environ["PATH"] = path
+    assert "EXIT describe: Codex failed" in said and "not logged in" in said and not os.path.exists(os.path.join(d, "describe.txt")), said
+    d = explored()
+    for ext in ("png", "json"):
+        os.remove(os.path.join(d, "out", "pix.coin." + ext))
+    said = quiet(prax.narrow, d, ["pix"], os.path.join(d, "new"))
+    assert "not drawn, so not in the new pack: pix.coin" in said and "hero\tno style reference" in said, said
+
+
+def test_the_showcase_scripts_delete_and_count_only_what_is_theirs():
+    # review of 0.2.0: a full gallery build deleted every 03-xyz.jpg before it looked for its projects; --only intro needed
+    # them all; pictures of an API, or filed by take, counted as Codex drawings
+    here = os.path.join(os.path.dirname(os.path.abspath(prax.__file__)), "..", "..", "..", "showcase")
+    if not os.path.exists(here):
+        return  # the skill alone, installed
+    sys.path.insert(0, here)
+    import build, reddit
+    src, out, argv = tempfile.mkdtemp(), tempfile.mkdtemp(), sys.argv
+    for name in ("03-sketch.jpg", "07-intro.jpg"):
+        open(os.path.join(out, name), "w").write("mine")
+    card, reddit.intro_card = reddit.intro_card, lambda banner: Image.new("RGB", (reddit.W, reddit.H))
+    try:
+        sys.argv = ["reddit.py", "--src", src, "--out", out]
+        try:
+            reddit.main()
+            assert False, "there are no projects"
+        except (OSError, SystemExit):
+            assert sorted(os.listdir(out)) == ["03-sketch.jpg", "07-intro.jpg"]
+        sys.argv += ["--only", "intro"]
+        placing, prax.placing = prax.placing, lambda path: (_ for _ in ()).throw(OSError(28, "No space left on device"))
+        try:  # review: the earlier card was gone by the time the new one could not be written
+            quiet(reddit.main)
+            assert False, "the disk is full"
+        except OSError:
+            assert sorted(os.listdir(out)) == ["03-sketch.jpg", "07-intro.jpg"]
+        finally:
+            prax.placing = placing
+        quiet(reddit.main)
+        assert sorted(os.listdir(out)) == ["01-intro.jpg", "03-sketch.jpg"]  # an earlier number of the same card goes
+    finally:
+        reddit.intro_card, sys.argv = card, argv
+    os.makedirs(os.path.join(src, "test", "x"))
+    assert "0 drawings in 0 logs" in quiet(build.numbers, src)
+    line = "12-01 10:00:00\ta\tok\t%ds\t{\"input_tokens\": 100}\t%s"
+    open(os.path.join(src, "test", "x", "log.tsv"), "w").write("\n".join((
+        line % (60, ""), line % (70, "") + "\tcodex", line % (0, "taken from a.png") + "\tcodex", line % (2, "") + "\tfal\tf/klein\t0.01")))
+    assert "2 drawings in 1 logs; median 65" in quiet(build.numbers, src), quiet(build.numbers, src)
 
 
 if __name__ == "__main__":

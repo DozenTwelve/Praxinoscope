@@ -7,7 +7,7 @@ pack fixes) -> 3 batch (the bulk set drawn to match) -> 4 in game. A stage with 
 --src is a checkout whose test/ and prax-tests/ still hold the (git-ignored) pictures; default: this repo.
 --out gets 01-intro.jpg, 02-....jpg ... and contact.jpg (every card on one sheet); default: ~/Desktop/reddit-v2.
 """
-import argparse, json, os, re, sys, tempfile
+import argparse, io, json, os, re, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "skill", "praxinoscope", "scripts"))
@@ -294,64 +294,82 @@ def level(proj, far, mid, near, tile, pieces):
     return scene(proj, fill=f"baked/{far}.png", puts=puts)
 
 
-def games(src):
-    test = os.path.join(src, "test")
-    shan, cards, neon = (os.path.join(test, p) for p in ("shanhai", "cards", "neon"))
-    out = lambda proj, *ids: [os.path.join(proj, "out", i + ".png") for i in ids]  # noqa: E731
+def out(proj, *ids):
+    return [os.path.join(proj, "out", i + ".png") for i in ids]
+
+
+def night_orchard(src):
+    orch = os.path.join(src, "prax-tests", "prax-reddit", "orchard", "prax")
+    monsters = sorted(a for a in prax.load(orch)[2] if a.startswith(("enemy.", "elite.", "boss.")))
+    looks = ("pixel", "inkwash", "toon", "glow", "felt", "linocut")
+    return dict(slug="night-orchard", title="Night Orchard", genre="survivors-like", family="the monsters",
+                premise="A scarecrow with a lantern holds the last orchard through one cursed night.",
+                concept=[(os.path.join(orch, "..", "explore", "out", f"{k}.ghoul.png"), k, k == "toon") for k in looks],
+                concept_note="six looks, one picked",
+                base=out(orch, "enemy.ghoul", "enemy.crow", "elite.brute"), base_note="the pilot, drawn with the pack",
+                batch=out(orch, *[m for m in monsters if m not in ("enemy.ghoul", "enemy.crow", "elite.brute")]),
+                batch_note=f"{len(monsters)} monsters in all, every one different, one hand",
+                game=[arena := horde(orch), arena.crop((560, 380, 1360, 830))], game_note="the batch in a test arena, then 2×")
+
+
+def tock(src):
+    tock = os.path.join(src, "prax-tests", "prax-reddit", "tock", "prax")
+    env = [a for a in prax.load(tock)[2] if a != "hero"]
+    return dict(slug="tock", title="Tock", genre="platformer", family="the environment",
+                premise="A wind-up tin mouse climbs an abandoned clocktower to restart its heart.",
+                concept=[(os.path.join(tock, "..", "explore", "out", f"{k}.level.png"), k, k == "papercut")
+                         for k in ("gouache", "pixel", "vector", "rubberhose", "papercut", "blueprint")],
+                concept_note="six looks, one picked",
+                base=out(tock, "tile.stone", "platform.ledge", "prop.pendulum", "far.clock"), base_note="the pilot, drawn with the pack",
+                batch=out(tock, *[e for e in env if e not in ("tile.stone", "platform.ledge", "prop.pendulum", "far.clock")]),
+                batch_note=f"{len(env)} tiles, platforms, props, parallax layers in all",
+                game=[level(tock, "far.clock", "mid.gears", "near.frame", "tile.stone", TOCK_A),
+                      level(tock, "far.belfry", "mid.rooftops", "near.vines", "tile.brick", TOCK_B)],
+                game_note="baked pieces, stacked as parallax")
+
+
+def shanhai(src):
+    shan = os.path.join(src, "test", "shanhai")
     beasts = sorted(f[:-4] for f in os.listdir(os.path.join(shan, "out")) if f.endswith(".png") and
-                    f[:-4] not in ("jiuweihu", "zhulong"))
+                           f[:-4] not in ("jiuweihu", "zhulong"))
+    return dict(slug="shanhai", title="Shanhai", genre="card battler", family="the beasts",
+                premise="Monsters from the Classic of Mountains and Seas, as Ming woodblock prints.",
+                base=out(shan, "jiuweihu", "zhulong"), base_note="two pilots fix the look",
+                batch=out(shan, *beasts), batch_note=f"{len(beasts)} cards, every beast different, one carver",
+                game=[hand(out(shan, "jiuweihu", "xiangliu", "s-houyi", "kaiming", "s-guixu", "zhulong", "bifang", "kun", "taowu"),
+                          size=(1000, 1150), rows=3)])
+
+
+def exact_change(src):
+    cards = os.path.join(src, "test", "cards")
     names = {a["id"]: a.get("name", a["id"]) for a in json.load(open(os.path.join(cards, "assets.json")))}
     ab = [a for a in names if a.startswith(("ab.", "ev."))]
     chars = [a for a in names if a.startswith("char.")]
+    return dict(slug="exact-change", title="Exact Change", genre="card game", family="the card art",
+                premise="A vigilante pays strangers’ bus fares, lectures them, and goes viral.",
+                concept=[(os.path.join(cards, "out", f"x.avenger.{k}.png"), k.replace("onehue", "one hue"), k == "onehue")
+                         for k in ("shards", "knife", "smear", "onehue")],
+                concept_note="from the person’s references",
+                base=out(cards, "char.avenger", "char.chief"), base_note="one hue per character",
+                batch=out(cards, *chars[2:], *ab), batch_note=f"{len(chars) - 2 + len(ab)} cards: people, abilities, events",
+                game=[hand([os.path.join(cards, "baked", i + ".png") for i in
+                            ("char.avenger", "ab.retribution.walk", "char.anchor", "ab.spectacle.ratings", "char.viewer")],
+                           [names[i] for i in ("char.avenger", "ab.retribution.walk", "char.anchor", "ab.spectacle.ratings", "char.viewer")])])
+
+
+def neon(src):
+    neon = os.path.join(src, "test", "neon")
     neon_batch = [f"prop.{p}" for p in ("jukebox", "pooltable", "sofa", "phonebooth", "fridge", "tv", "boombox", "car", "palm",
-                                        "bar", "desk", "bed", "neonsign", "crate", "plantbush", "toilet")] + \
-                 [f"tile.{t}" for t in ("carpet", "wood", "grass", "pool", "bathroom", "asphalt")]
-    orch, tock = (os.path.join(src, "prax-tests", "prax-reddit", g, "prax") for g in ("orchard", "tock"))
-    monsters = sorted(a for a in prax.load(orch)[2] if a.startswith(("enemy.", "elite.", "boss.")))
-    looks = ("pixel", "inkwash", "toon", "glow", "felt", "linocut")
-    env = [a for a in prax.load(tock)[2] if a != "hero"]
-    return [
-        dict(slug="night-orchard", title="Night Orchard", genre="survivors-like", family="the monsters",
-             premise="A scarecrow with a lantern holds the last orchard through one cursed night.",
-             concept=[(os.path.join(orch, "..", "explore", "out", f"{k}.ghoul.png"), k, k == "toon") for k in looks],
-             concept_note="six looks, one picked",
-             base=out(orch, "enemy.ghoul", "enemy.crow", "elite.brute"), base_note="the pilot, drawn with the pack",
-             batch=out(orch, *[m for m in monsters if m not in ("enemy.ghoul", "enemy.crow", "elite.brute")]),
-             batch_note=f"{len(monsters)} monsters in all, every one different, one hand",
-             game=[arena := horde(orch), arena.crop((560, 380, 1360, 830))], game_note="the batch in a test arena, then 2×"),
-        dict(slug="tock", title="Tock", genre="platformer", family="the environment",
-             premise="A wind-up tin mouse climbs an abandoned clocktower to restart its heart.",
-             concept=[(os.path.join(tock, "..", "explore", "out", f"{k}.level.png"), k, k == "papercut")
-                      for k in ("gouache", "pixel", "vector", "rubberhose", "papercut", "blueprint")],
-             concept_note="six looks, one picked",
-             base=out(tock, "tile.stone", "platform.ledge", "prop.pendulum", "far.clock"), base_note="the pilot, drawn with the pack",
-             batch=out(tock, *[e for e in env if e not in ("tile.stone", "platform.ledge", "prop.pendulum", "far.clock")]),
-             batch_note=f"{len(env)} tiles, platforms, props, parallax layers in all",
-             game=[level(tock, "far.clock", "mid.gears", "near.frame", "tile.stone", TOCK_A),
-                   level(tock, "far.belfry", "mid.rooftops", "near.vines", "tile.brick", TOCK_B)],
-             game_note="baked pieces, stacked as parallax"),
-        dict(slug="shanhai", title="Shanhai", genre="card battler", family="the beasts",
-             premise="Monsters from the Classic of Mountains and Seas, as Ming woodblock prints.",
-             base=out(shan, "jiuweihu", "zhulong"), base_note="two pilots fix the look",
-             batch=out(shan, *beasts), batch_note=f"{len(beasts)} cards, every beast different, one carver",
-             game=[hand(out(shan, "jiuweihu", "xiangliu", "s-houyi", "kaiming", "s-guixu", "zhulong", "bifang", "kun", "taowu"),
-                       size=(1000, 1150), rows=3)]),
-        dict(slug="exact-change", title="Exact Change", genre="card game", family="the card art",
-             premise="A vigilante pays strangers’ bus fares, lectures them, and goes viral.",
-             concept=[(os.path.join(cards, "out", f"x.avenger.{k}.png"), k.replace("onehue", "one hue"), k == "onehue")
-                      for k in ("shards", "knife", "smear", "onehue")],
-             concept_note="from the person’s references",
-             base=out(cards, "char.avenger", "char.chief"), base_note="one hue per character",
-             batch=out(cards, *chars[2:], *ab), batch_note=f"{len(chars) - 2 + len(ab)} cards: people, abilities, events",
-             game=[hand([os.path.join(cards, "baked", i + ".png") for i in
-                         ("char.avenger", "ab.retribution.walk", "char.anchor", "ab.spectacle.ratings", "char.viewer")],
-                        [names[i] for i in ("char.avenger", "ab.retribution.walk", "char.anchor", "ab.spectacle.ratings", "char.viewer")])]),
-        dict(slug="neon", title="Neon 1987", genre="top-down action", family="props and floors", pixel=True,
-             premise="A pixel crime spree in a made-up seaside city, 1987.",
-             base=out(neon, "prop.arcade", "tile.checker"), base_note="two pilots fix the look",
-             batch=out(neon, *neon_batch), batch_note=f"{len(neon_batch)} props and floor tiles",
-             game=[Image.open(os.path.join(neon, "pix", "room.png"))], game_note="squeezed to 480\u00d7270, one palette"),
-    ]
+                                               "bar", "desk", "bed", "neonsign", "crate", "plantbush", "toilet")] + \
+                        [f"tile.{t}" for t in ("carpet", "wood", "grass", "pool", "bathroom", "asphalt")]
+    return dict(slug="neon", title="Neon 1987", genre="top-down action", family="props and floors", pixel=True,
+                premise="A pixel crime spree in a made-up seaside city, 1987.",
+                base=out(neon, "prop.arcade", "tile.checker"), base_note="two pilots fix the look",
+                batch=out(neon, *neon_batch), batch_note=f"{len(neon_batch)} props and floor tiles",
+                game=[Image.open(os.path.join(neon, "pix", "room.png"))], game_note="squeezed to 480\u00d7270, one palette")
+
+
+GAMES = {"night-orchard": night_orchard, "tock": tock, "shanhai": shanhai, "exact-change": exact_change, "neon": neon}  # read only when built
 
 
 def main():
@@ -362,15 +380,9 @@ def main():
     ap.add_argument("--only", help="build only the cards whose slug is listed, comma-separated")
     a = ap.parse_args()
     src = os.path.abspath(a.src)
-    os.makedirs(a.out, exist_ok=True)
-    if not a.only:  # a full build replaces every numbered card, so a dropped or renumbered one does not linger
-        for f in os.listdir(a.out):
-            if re.fullmatch(r"\d\d-[\w-]+\.jpg", f):
-                os.remove(os.path.join(a.out, f))
-    gs = games(src)
     test = os.path.join(src, "test")
     cards = [("intro", lambda: intro_card(os.path.join(HERE, "img", "banner.webp")))]
-    cards += [(g["slug"], lambda g=g: game_card(g)) for g in gs]
+    cards += [(slug, lambda game=game: game_card(game(src))) for slug, game in GAMES.items()]
     cards.append(("loop", lambda: loop_card(
         os.path.join(HERE, "img", "serve.webp"),
         [[(os.path.join(test, "neon", "_rejected", f"tile.carpet.{r}.png"), r, False) for r in ("seam", "loud")] +
@@ -380,18 +392,26 @@ def main():
          [(os.path.join(test, "cards", "out", "char.chief.png"), "now", True)],
          [(os.path.join(test, "cards", "_rejected", "char.viewer.stale.png"), "stale", False),
           (os.path.join(test, "cards", "out", "char.viewer.png"), "redrawn", True)]])))
-    built = []
+    built, files = [], []
     for n, (slug, make) in enumerate(cards, 1):
         if a.only and slug not in a.only.split(","):
             continue
         c = make()
         footer(c, n, len(cards))
-        path = os.path.join(a.out, f"{n:02d}-{slug}.jpg")
-        c.save(path, quality=90, optimize=True)
-        size = os.path.getsize(path)
-        assert size < 2e6, f"{path} is {size / 1e6:.1f} MB, over Reddit's 2 MB"
-        print(f"{os.path.basename(path)}\t{size / 1e3:.0f} KB")
+        jpg = io.BytesIO()
+        c.save(jpg, "JPEG", quality=90, optimize=True)
+        files.append((f"{n:02d}-{slug}.jpg", jpg.getvalue()))
+        assert len(files[-1][1]) < 2e6, f"{files[-1][0]} is {len(files[-1][1]) / 1e6:.1f} MB, over Reddit's 2 MB"
         built.append(c)
+    os.makedirs(a.out, exist_ok=True)
+    for name, data in files:
+        with prax.placing(os.path.join(a.out, name)) as part, open(part, "wb") as f:
+            f.write(data)
+        print(f"{name}\t{len(data) / 1e3:.0f} KB")
+    names = {name for name, _ in files}
+    for f in os.listdir(a.out):  # only now that every card is there: these cards under an earlier number
+        if f not in names and f[3:] in {name[3:] for name in names} and re.fullmatch(r"\d\d-[\w-]+\.jpg", f):
+            os.remove(os.path.join(a.out, f))
     if not a.only:  # every card on one sheet, for approving the set at a glance
         sheet = Image.new("RGB", (W * 2 + 40, (H + 40) * -(-len(built) // 2)), (40, 40, 40))
         for k, c in enumerate(built):

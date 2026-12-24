@@ -8,9 +8,9 @@ One folder per project (inside the game's repo, e.g. `art/prax/`):
 style.md        the style pack
 assets.json     the manifest
 anchors/        anchor pictures, references from the person
-out/<id>.png    the model's picture; out/<id>.json holds its exact prompt, refs, style version, backend, model, time, tokens and cost
+out/<id>.png    the model's picture; out/<id>.json holds its exact prompt, refs, style version, backend, model, time and, where reported, tokens and cost
 out/raw/<id>.png the picture as it came, when its key colour was cut out (below)
-log.tsv         one line per call: time, id, ok/FAIL/BLOCKED, seconds, tokens, error tail, backend (not Codex: also model, cost)
+log.tsv         one line per call: time, id, ok/FAIL/BLOCKED (not Codex: also LIMIT/STOP/UNSURE), seconds, tokens, error tail, backend (not Codex: also model, cost)
 review.tsv      the person's verdicts from serve: time (2026-12-21 18:00:00; lines of 0.2.0 and earlier have no year), id, keep/reject/accept, reason
 baked/<id>.png  the picture as the game uses it (bake)
 baked/bake.json the bake: settings each baked picture was made with (bake), so a changed line is noticed
@@ -52,9 +52,9 @@ A kind's `spec` is for `check`: `ar` aspect ratio (±5%), `alpha` must have a tr
 - `ar`: crop the middle to a fixed frame first (cards: `"5:7"`); Codex picks its own size near the one asked
 - size: `size` long side, `h` height or `w` width, in pixels; `resample`: `"box"` for pixel art, `"nearest"` to take single pixels, lanczos by default
 - `crop`: `false` keeps the whole picture with its empty margin, for a sequence too
-- colour: `palette`, a list of hex colours (fixed palette for pixel art), or `colors`, a count
+- colour: `palette`, a list of hex colours, `["ff2d95", "101014"]` (fixed palette for pixel art), or `colors`, a count
 - `alpha`: a threshold; transparency becomes all or nothing (pixel art)
-- `seamless`: for tiles; blends in a copy shifted by half so it always tiles
+- `seamless`: for square tiles, with a `size`; blends in a copy shifted by half. A strong line through the middle can still leave a seam: look at the baked tile repeated (`scene --tile 1`)
 - transparent pixels always get the colour of their opaque neighbours (the model leaves coloured halos under alpha 0, which engines bleed into the edge when they filter); visible pixels are unchanged
 - `glow`: for lights added in-game; the model's "black" becomes pure black and the edges fade out, otherwise it adds a box
 - `align`: `false` for a sequence that is meant to change size or place (an explosion, growing); its frames are then neither aligned nor pinned, only cropped to one box and scaled alike
@@ -72,11 +72,11 @@ How `bake` treats a sequence: [bake-sequences-motion.md](bake-sequences-motion.m
 ]
 ```
 
-Frames of one animation share `"seq": "girl.walk"` (frame order is manifest order, frame 0 first; optional `"ms"` per frame, default 125) and one kind; the name follows the same rule as an id (below). Every frame keeps the same picture (the still, or frame 0).
+Frames of one animation share `"seq": "girl.walk"` (frame order is manifest order, frame 0 first; optional `"ms"` per frame, above 0, default 125) and one kind; the name follows the same rule as an id (below). Every frame keeps the same picture (the still, or frame 0).
 
 Exploration entries carry `"look": "NAME"` (a `## look: NAME` in `style.md`) and are written by `explore`, not by hand; `lint` reports a look that is not there.
 
-`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix; they name files, so `lint` refuses one with a slash or anything else a file name cannot have on macOS, Linux or Windows. To redraw: move both `out/<id>.png` and `out/<id>.json` to `_rejected/<id>.<reason>.png` and `.json` (and `out/raw/<id>.png`, if there is one, to `_rejected/raw/<id>.<reason>.png`), never over an earlier one (`<reason>2`, `<reason>3` …; reject on the page does all this), change `subject` or `style.md`, then `run --only` those ids: a bare `run` draws every entry without a picture, also those that have not passed the pilot. When the old picture should guide its redraw ("same key, older shape"), copy it into `anchors/` and point `from` there, not into `_rejected/`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1 --only` those ids redraws it (without `--only` it also draws every entry not drawn yet).
+`from` is another entry's id (it waits until that one is drawn) or a path in the project. Ids are dotted (`girl.cry`, `bg.gate.night`) so sheets and the page group them by prefix; they name files, so `lint` refuses one with a slash or anything else a file name cannot have on macOS, Linux or Windows. Two that differ only in upper and lower case, or in how an accent is written, are one file on macOS and Windows: `lint` stops there and warns elsewhere. To redraw: move both `out/<id>.png` and `out/<id>.json` to `_rejected/<id>.<reason>.png` and `.json` (and `out/raw/<id>.png`, if there is one, to `_rejected/raw/<id>.<reason>.png`), never over an earlier one (`<reason>2`, `<reason>3` …; reject on the page does all this), change `subject` or `style.md`, then `run --only` those ids: a bare `run` draws every entry without a picture, also those that have not passed the pilot. When the old picture should guide its redraw ("same key, older shape"), copy it into `anchors/` and point `from` there, not into `_rejected/`. After changing the style pack or the manifest, `status` lists what is stale and `run --stale 1 --only` those ids redraws it (without `--only` it also draws every entry not drawn yet).
 
 Entries made by `turn` carry `"render"` instead of being drawn: [3d.md](3d.md).
 
@@ -91,4 +91,4 @@ Keep writing "on a transparent background" in the kind: for a model that cannot 
 
 ## Stale
 
-Stale: the prompt the picture would get now differs from the one it got (style pack, `subject`, or a reference's keep/change changed), its references are other pictures than the ones it was drawn from (a `from` swapped, even for one with the same role), or a picture it copies (a reference with `keep`) was redrawn since; whatever copies a stale picture is stale too, unless it was accepted as it is while that picture was stale (it goes stale again when that picture, or any picture it copies in turn, is redrawn or its prompt or refs change). A style reference (no `keep`) being redrawn does not count. Times come from `out/<id>.json`, so copies and git checkouts don't matter.
+Stale: the prompt the picture would get now differs from the one it got (style pack, `subject`, or a reference's keep/change changed), its references are other pictures than the ones it was drawn from (a `from` swapped, even for one with the same role), or a picture it copies (a reference with `keep`) was redrawn since; whatever copies a stale picture is stale too, unless it was accepted as it is while that picture was stale (it goes stale again when that picture, or any picture it copies in turn, is redrawn or its prompt or refs change). A style reference (no `keep`) being redrawn does not count. Times come from `out/<id>.json`, so copies and git checkouts don't matter. A file in `anchors/` or `refs/` painted over under the same name is not noticed: give the new picture a new name and point `from` at it.

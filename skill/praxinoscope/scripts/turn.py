@@ -73,6 +73,8 @@ def use(act):
     """Play only this action (None: the one the file opens with) on every owner it fits; the others keep the still's
     pose (with no action they would keep whatever the last frame looked at left them in)."""
     for i, (o, first) in enumerate(zip(animated, opening)):
+        if still:  # also with an action: it may move only some of what the last one moved
+            set_pose(o, still[i])
         ad = o.animation_data
         for t in ad.nla_tracks:
             t.mute = True
@@ -92,8 +94,6 @@ def use(act):
                 ad.action_slot = slot
             else:  # another mesh's action (a slot of the same kind, but not for this one): it rests
                 ad.action = None
-        if not ad.action and still:
-            set_pose(o, still[i])
 
 
 def span(act):
@@ -101,6 +101,8 @@ def span(act):
     if not act:
         return [sc.frame_start], 0
     s, e = act.frame_range
+    if e <= s:  # one key frame: a pose
+        return [s], round(1000 / job["fps"])
     n = max(1, round((e - s) / sc.render.fps * job["fps"]))
     return [s + k * (e - s) / n for k in range(n)], round((e - s) / n / sc.render.fps * 1000)
 
@@ -111,8 +113,11 @@ def at(f):
 
 act = None
 if job.get("action"):
-    act = next((a for a in bpy.data.actions if a.name.lower() == job["action"].lower()), None) or \
-        next((a for a in bpy.data.actions if a.name.lower().startswith(job["action"].lower())), None)
+    named = [a for a in bpy.data.actions if a.name.lower() == job["action"].lower()][:1] or \
+        [a for a in bpy.data.actions if a.name.lower().startswith(job["action"].lower())]
+    if len(named) > 1:
+        sys.exit(f"turn: {job['action']!r} could be {', '.join(sorted(a.name for a in named))}: give the whole name")
+    act = named[0] if named else None
     if not act:
         sys.exit(f"turn: no action {job['action']!r} in the model; it has: {', '.join(actions) or 'none'}")
 

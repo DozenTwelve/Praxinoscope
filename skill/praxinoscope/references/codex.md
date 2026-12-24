@@ -12,4 +12,5 @@ Everything in SKILL.md holds when Codex itself is the agent; only drawing and th
   - With Codex drawing, `run` fails at once: its nested `codex exec` cannot write `$CODEX_HOME`. It works only with full access; for an overnight batch, ask the person to run it in their own terminal.
   - `uv run --with pillow` cannot fetch Pillow or write uv's cache. Ask the person to start Codex with `--add-dir "$(uv cache dir)"` (enough once Pillow is cached) or to allow network.
   - `serve` cannot open a port. Give the person the command to run in their terminal, and show the sheets meanwhile.
+- `describe` starts a nested `codex exec` too: look at the pictures yourself and write the description.
 - At a gate, end your turn with the question; the person answers in the next turn (`codex exec resume` when non-interactive).

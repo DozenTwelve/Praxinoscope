@@ -20,7 +20,7 @@ Codex's habits and prompt-writing tricks that hold for any game. All of it was l
 ## What the model should not do
 
 - Ask whether the model must draw it at all: breathing, recolours and symmetric patterns are better done in code (`motion`).
-- The model does not reliably draw seamless tiles (3 of 6 had seams, 2 still after a rule): `check` finds seams, `bake`'s `seamless` fixes them in code.
+- The model does not reliably draw seamless tiles (3 of 6 had seams, 2 still after a rule): `check` finds seams, `bake`'s `seamless` blends them away in code (look at the result repeated in a `scene`).
 
 ## Changing things
 
