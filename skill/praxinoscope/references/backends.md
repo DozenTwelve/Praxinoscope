@@ -2,7 +2,7 @@
 
 `run` draws through one of four backends. The rest (manifest, references, stale, check, bake, serve, export) is the same for all.
 
-**`openai` has been tested only against a fake local server: tell the person so, and ask them to report in a [GitHub issue](https://github.com/DozenTwelve/Praxinoscope/issues).** Tested live: `fal` with Flux 2 Klein 4B (9 pictures, about $0.007 each); `openrouter` on 2026-12-24 with `google/gemini-nano-banana-3` (4, $0.043 each) and Klein 4B (4, $0.015 each).
+**`openai` has been tested only against a fake local server: tell the person so, and ask them to report in a [GitHub issue](https://github.com/DozenTwelve/Praxinoscope/issues).** Tested live: `fal` with Flux 2 Klein 4B (9 pictures, about $0.007 each); `openrouter`, 4 each, with Gemini Nano Banana 3 ($0.043 each), GPT Image 2.6 Sunburst at `low` ($0.036) and Klein 4B ($0.015).
 
 | Backend | What it is | Needs in the environment | Cost |
 |---|---|---|---|

@@ -59,7 +59,7 @@ spec: {"backend": "openrouter", "model": "google/gemini-nano-banana-3"}
 
 A Gemini app subscription is not used. OpenRouter is a separate account: you need a key with credit on it, and you pay for each picture.
 
-The skill was tested, and its pictures below drawn, with Codex (exceptions are marked). Other models follow reference pictures better or worse, and many cannot draw a transparent background (`run` has them draw a key colour and cuts it out), so draw a small pilot batch before a large run. OpenRouter was tested live on 2026-12-24 with Gemini Nano Banana 3 and Flux 2 Klein 4B, four pictures each, and fal with Klein 4B, nine pictures. The self-hosted backend has so far been tested only against a fake local server, not with a real model; if you try one, please say how it went in a [GitHub issue](https://github.com/DozenTwelve/Praxinoscope/issues). Details: [backends.md](skill/praxinoscope/references/backends.md).
+The skill was tested, and its pictures below drawn, with Codex (exceptions are marked). Other models follow reference pictures better or worse, and many cannot draw a transparent background (`run` has them draw a key colour and cuts it out), so draw a small pilot batch before a large run. OpenRouter was tested live on 2026-12-24 with Gemini Nano Banana 3, GPT Image 2.6 Sunburst and Flux 2 Klein 4B, four pictures each, and fal with Klein 4B, nine pictures. The self-hosted backend has so far been tested only against a fake local server, not with a real model; if you try one, please say how it went in a [GitHub issue](https://github.com/DozenTwelve/Praxinoscope/issues). Details: [backends.md](skill/praxinoscope/references/backends.md).
 
 ## What it does
 
