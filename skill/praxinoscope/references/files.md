@@ -57,9 +57,10 @@ A kind's `spec` is for `check`: `ar` aspect ratio (±5%), `alpha` must have a tr
 - `seamless`: for square tiles, with a `size`; blends in a copy shifted by half. A strong line through the middle can still leave a seam: look at the baked tile repeated (`scene --tile 1`)
 - transparent pixels always get the colour of their opaque neighbours (the model leaves coloured halos under alpha 0, which engines bleed into the edge when they filter); visible pixels are unchanged
 - `glow`: for lights added in-game; the model's "black" becomes pure black and the edges fade out, otherwise it adds a box
+- `anchor`: the point it stands on or turns about, shares of the drawing: `[0.5, 0.4]`
 - `align`: `false` for a sequence that is meant to change size or place (an explosion, growing); its frames are then neither aligned nor pinned, only cropped to one box and scaled alike
 
-How `bake` treats a sequence: [bake-sequences-motion.md](bake-sequences-motion.md).
+How `bake` treats a sequence, when to set `anchor`: [bake-sequences-motion.md](bake-sequences-motion.md).
 
 ## assets.json
 
@@ -73,6 +74,8 @@ How `bake` treats a sequence: [bake-sequences-motion.md](bake-sequences-motion.m
 ```
 
 Frames of one animation share `"seq": "girl.walk"` (frame order is manifest order, frame 0 first; optional `"ms"` per frame, above 0, default 125) and one kind; the name follows the same rule as an id (below). Every frame keeps the same picture (the still, or frame 0).
+
+An entry's own `"bake": {"w": 82}` goes over its kind's `bake:` line ([how](bake-sequences-motion.md#sizes-and-turning-points)).
 
 Exploration entries carry `"look": "NAME"` (a `## look: NAME` in `style.md`) and are written by `explore`, not by hand; `lint` reports a look that is not there.
 

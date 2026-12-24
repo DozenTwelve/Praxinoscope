@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+Three gaps that building Neon showed, a playable game seen from above. Existing projects bake and export byte for byte as before; an export of several pages gets one more file.
+
+- An entry in `assets.json` can have bake settings of its own, `"bake": {"size": 162}`, laid over its kind's `bake:` line key by key; until now a car and a boombox of one kind were fitted into the same box. An entry's `size`, `w` or `h` takes the place of all three, its `palette` or `colors` of both. A change bakes that entry again and nothing else. A sequence goes by its frame 0. `turn` run again keeps an entry's `"bake"`. `lint` warns of keys `bake` does not know and values it cannot use, in kinds too.
+- `"anchor": [0.5, 0.4]` in the bake settings: the point a thing stands on or turns about, as shares of the whole drawing. The crop no longer moves it: the sheet's `anchor`, the atlas's `pivot` (now for single pictures too), `scene` and `motion` use it. Without the key everything stays as it was.
+- An export of several pages loads in Phaser: `atlas.json` beside the pages lists them for `load.multiatlas`, with the sequences. Before, the loader ended with 0 frames and no error, and `export.md` said Phaser reads it. Tested in a headless browser with Phaser 3.90 and 4.3; PixiJS (8.24) loads the pages as before.
+- Two lessons: the words that give people truly from above, and "no legs, no shoes" for the body of a character in two layers.
 - A project can choose the quality its model draws with: `"quality": "low"` in the `spec:` line, or `run --quality low` for one run. OpenAI's image models on OpenRouter bill by output token, so the price depends on it; until now the model picked it. `run` stops before anything is paid when the model does not take that quality (OpenRouter and fal say which ones it takes; a self-hosted server gets it as it is), and Codex cannot be told one. When none is set, nothing is sent, as before, and `run` says so with the values the model takes. `out/<id>.json` and `log.tsv` record what was sent; changing it makes nothing stale. Tested live on 2026-12-24 with `openai/gpt-image-2.6-sunburst` at `low`: four pictures of a black-ink set for $0.14, all usable at game size; a reference picture adds about $0.015 to each.
 
 ## [0.2.3] - 2026-12-24

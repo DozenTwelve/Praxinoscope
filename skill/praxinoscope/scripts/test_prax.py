@@ -400,6 +400,132 @@ def test_export_packs_pages_extrudes_and_reads_back():
     assert not any("w0" in json.load(open(p))["frames"] for p in glob.glob(os.path.join(d, "export", "atlas*.json")))
 
 
+def test_an_entry_has_bake_settings_of_its_own():
+    # Neon: "bake:" belongs to a kind, so a car and a boombox were fitted into the same 56 px
+    line = lambda kind, own, **kw: prax.bake_line({"kind: k": {"bake": kind}} if kind is not None else {}, {"a": {"id": "a", "kind": "k", "bake": own, **kw}}, "a")
+    assert line({"size": 56, "alpha": 110}, {"size": 162}) == {"size": 162, "alpha": 110}
+    assert line({"size": 56}, {"w": 82}) == {"w": 82} and line({"w": 56}, {"size": 82}) == {"size": 82} and line({"w": 9}, {"h": 8}) == {"h": 8}
+    assert line({"palette": ["ff2d95"], "size": 8}, {"colors": 14}) == {"size": 8, "colors": 14}  # bake_one would take the palette
+    assert line(None, {"h": 8}) == {"h": 8} and line({"h": 9}, {}) == {"h": 9}
+    assert line({"h": 9}, {"crop": True}, render={"view": 0}) == {"h": 9, "crop": False, "align": False}  # a render stays whole
+
+    entry = lambda aid, **kw: {"id": aid, "kind": "s", "subject": "x", **kw}
+    assets = [entry("car"), entry("box"), entry("w1", seq="w"), entry("w2", seq="w"), {**entry("lone"), "kind": "bare"}]
+    d = project('## kind: s\nbake: {"size": 32, "align": false}\nx\n\n## kind: bare\nx\n', assets)
+    os.makedirs(os.path.join(d, "out"))
+    for a in assets:
+        Image.new("RGBA", (128, 64), "red").save(prax.out_png(d, a["id"]))
+    size = lambda f: Image.open(os.path.join(d, "baked", f + ".png")).size
+
+    def own(n, b):
+        assets[n]["bake"] = b
+        json.dump(assets, open(os.path.join(d, "assets.json"), "w"))
+    assert quiet(prax.bake, d, {}) == "baked 4\n" and size("car") == (32, 16)
+    assert "lone\tNOT BAKED (kind bare has no bake: line)" in quiet(prax.export, d)
+    own(0, {"h": 40})  # this entry and nothing else, and everything knows before
+    assert "car\tSTALE BAKE" in quiet(prax.export, d)
+    assert quiet(prax.bake, d, {}) == "baked 1\n" and size("car") == (80, 40) and size("box") == (32, 16)
+    own(4, {"h": 10})  # its kind has no line
+    assert "lone\tNOT BAKED, left out" in quiet(prax.export, d)
+    assert quiet(prax.bake, d, {}) == "baked 1\n" and size("lone") == (20, 10)
+    own(3, {"size": 8})  # not frame 0: no effect, and lint says so
+    assert quiet(prax.bake, d, {}) == "baked 0\n"
+    blocks, specs, listed, _ = prax.load(d)
+    assert [w for w in prax.lint(d, blocks, listed, specs)[1] if "bake" in w] == ['w2: its "bake" does nothing: that of frame 0, w1, counts for all of sequence w']
+    own(2, {"size": 8})  # frame 0: all of them, and what they say agrees now
+    assert quiet(prax.bake, d, {}) == "baked 2\n" and size("w1") == size("w2") == (8, 4) and size("w.sheet") == (16, 4)
+    blocks, specs, listed, _ = prax.load(d)
+    assert not [w for w in prax.lint(d, blocks, listed, specs)[1] if "bake" in w]
+
+
+def test_lint_names_what_bake_would_not_understand():
+    good = {"size": 56, "w": 1.5, "h": 8, "crop": False, "seamless": True, "glow": True, "align": False, "ar": "2.5:3.5", "resample": "lanczos",
+            "palette": ["ff2d95", "#101014"], "colors": 14, "alpha": 0, "anchor": [0.5, 1]}
+    assert set(good) == set(prax.BAKE) and prax.bake_slips(good) == []
+    bad = {"size": "56", "w": 0, "h": True, "crop": 0, "seamless": "yes", "glow": 1, "align": None, "ar": 0.7, "resample": "bilinear",
+           "palette": "ff2d95", "colors": 1.5, "alpha": 256, "anchor": [627, 690]}
+    assert set(bad) == set(prax.BAKE) and len(prax.bake_slips(bad)) == len(bad), prax.bake_slips(bad)
+    d = project('## kind: s\nbake: {"sise": 32}\nx\n', [{"id": "a", "kind": "s", "subject": "x", "bake": {"pivot": [0.5, 0.5], "size": "56"}}])
+    blocks, specs, assets, _ = prax.load(d)
+    err, warn = prax.lint(d, blocks, assets, specs)
+    assert not err and len(warn) == 3, (err, warn)
+    assert warn[0].startswith("a: bake has no 'pivot'; it knows size, ") and warn[1] == "a: its bake 'size' is \"56\", not a number of pixels, 1 or more" and "kind s: bake has no 'sise'" in warn[2], warn
+    for line, said in ((64, ["kind s: its bake: is 64, not settings like {\"size\": 64}"]), (None, [])):  # run goes on: it draws, it does not bake
+        assert prax.lint(d, blocks, {"b": {"id": "b", "kind": "s", "subject": "x"}}, {"kind: s": {"bake": line}}) == ([], said)
+    json.dump([{"id": "a", "kind": "s", "subject": "x", "bake": 56}], open(os.path.join(d, "assets.json"), "w"))
+    assert "a: \"bake\" is not settings" in quiet(prax.bake, d, {})
+
+
+def test_an_anchor_is_a_point_of_the_drawing_wherever_the_crop_falls():
+    # Neon: seen from above and turned by code, a character needs the middle of its head; the crowbar moved the box in every frame
+    entry = lambda aid, **kw: {"id": aid, "kind": "c", "subject": "x", **kw}
+    d = project('## kind: c\nbake: {"size": 40, "resample": "box", "align": false, "anchor": [0.5, 0.4]}\nx\n',
+                [entry("still"), entry("wide", bake={"ar": "1:1", "anchor": [0.25, 0.4]}), entry("s1", seq="s"), entry("s2", seq="s"),
+                 entry("plain", kind="p"), entry("out", bake={"anchor": [0, 0.4]})])
+    open(os.path.join(d, "style.md"), "a").write('\n## kind: p\nbake: {"size": 40}\nx\n')
+    os.makedirs(os.path.join(d, "out"))
+
+    def draw(aid, *bar):  # a body of 40x40 round (100, 80) of 200x200, its head a blue dot on that point, and a weapon
+        im = Image.new("RGBA", (200, 200))
+        ImageDraw.Draw(im).rectangle((80, 60, 119, 99), fill="red")
+        ImageDraw.Draw(im).rectangle(bar, fill="red")
+        ImageDraw.Draw(im).rectangle((95, 75, 104, 84), fill="blue")
+        im.save(prax.out_png(d, aid))
+    for aid in ("still", "s1", "plain", "out"):
+        draw(aid, 120, 70, 159, 79)  # to the right: the box is 80..160 x 60..100
+    draw("s2", 40, 70, 79, 79)  # and to the left
+    draw("wide", 40, 60, 119, 99)  # 80 x 40, cut to its middle: 60..100
+    quiet(prax.bake, d, {})
+    quiet(prax.export, d)
+    frames = json.load(open(os.path.join(d, "export", "atlas.json")))["frames"]
+    assert frames["still"]["pivot"] == frames["still"]["anchor"] == {"x": 0.25, "y": 0.5} and "duration" not in frames["still"], frames["still"]
+    assert frames["wide"]["pivot"] == {"x": -0.25, "y": 0.5}, frames["wide"]  # 50 lies left of what is kept
+    assert frames["out"]["pivot"] == {"x": -1.0, "y": 0.5} and "pivot" not in frames["plain"] and "anchor" not in frames["plain"]
+    meta = json.load(open(os.path.join(d, "baked", "s.sheet.json")))  # 40..160 x 60..100 -> 40 x 13
+    assert meta["size"] == [80, 13] and meta["anchor"] == [20, 6], meta
+    assert frames["s1"]["pivot"] == frames["s2"]["pivot"] == {"x": 0.5, "y": round(6 / 13, 4)}
+
+    def head(item):  # where scene puts the blue dot
+        quiet(prax.scene, d, os.path.join(d, "shot.png"), "200x100", puts=[f"{item}:100:50:{Image.open(prax.baked_png(d, item)).height}"])
+        r, _, b = Image.open(os.path.join(d, "shot.png")).split()
+        x0, y0, x1, y1 = ImageChops.subtract(b, r).point(lambda v: 255 if v > 125 else 0).getbbox()
+        return abs((x0 + x1) / 2 - 100) <= 1 and abs((y0 + y1) / 2 - 50) <= 1
+    assert head("still") and head("s1") and head("s2") and not head("plain")
+    # what motion makes of them turns about the same point
+    for src, name in (("still", "still.red"), ("s1", "s1.red"), ("s", "s.red")):
+        quiet(prax.motion, d, src, name, swap="0000ff:00ff00")
+    at = lambda name: json.load(open(os.path.join(d, "baked", name + ".sheet.json")))["anchor"]
+    assert at("still.red") == [10, 10] and at("s1.red") == at("s.red") == [20, 6]
+    quiet(prax.motion, d, "still", "breath", bob=0.1)
+    assert at("breath") == [12, 10]  # with the margin bob adds
+
+
+def test_an_atlas_of_several_pages_has_a_list_for_phaser():
+    # Neon: load.multiatlas wants one JSON with "textures"; it read a page's, ended with 0 frames and said nothing
+    ids = [f"p{i}" for i in range(5)] + ["w1", "w2"]
+    d = project('## kind: k\nbake: {"size": 40, "align": false}\nx\n', [{"id": i, "kind": "k", "subject": "x", **({"seq": "w"} if i[0] == "w" else {})} for i in ids])
+    os.makedirs(os.path.join(d, "out"))
+    for n, i in enumerate(ids):
+        Image.new("RGBA", (40, 40), (30 * n, 200, 90, 255)).save(prax.out_png(d, i))
+    quiet(prax.bake, d, {})
+    there = os.path.join(d, "game")
+    read = lambda f: json.load(open(os.path.join(there, f)))
+    os.makedirs(there)
+    Image.new("RGB", (3, 3)).save(os.path.join(there, "atlas.png"))  # the game's own: no page of ours has this name now
+    for _ in range(2):  # the second one clears the first away, and only that
+        said = quiet(prax.export, d, there, 100)
+        assert "atlas.json\tall 2 pages" in said and Image.open(os.path.join(there, "atlas.png")).size == (3, 3), said
+    many, pages = read("atlas.json"), [read("atlas-0.json"), read("atlas-1.json")]
+    assert [t["image"] for t in many["textures"]] == [p["meta"]["image"] for p in pages] and "textures" not in pages[0]
+    for t, p in zip(many["textures"], pages):
+        assert {f["filename"]: {k: v for k, v in f.items() if k != "filename"} for f in t["frames"]} == p["frames"] != {}
+    assert many["textures"][0]["animations"] == {"w": ["w1", "w2"]} and "animations" not in many["textures"][1]
+    assert "atlas.png" in quiet(prax.export, d, there) and os.path.exists(os.path.join(there, "atlas-0.json"))  # one page would replace it
+    os.remove(os.path.join(there, "atlas.png"))
+    quiet(prax.export, d, there)
+    assert sorted(os.listdir(there)) == ["atlas.json", "atlas.png"] and "textures" not in read("atlas.json")
+
+
 def explored():
     """An exploration: 3 looks x 2 subjects, every picture a flat colour of its own, as if drawn."""
     d = project('## style\nA game.\n\n## kind: probe\nspec: {"ar": "1:1"}\nOne square picture.\n\n'
@@ -3423,6 +3549,9 @@ def test_turn_keeps_what_was_edited_meanwhile_and_clears_away_what_it_no_longer_
     spawn = prax.subprocess.run
     try:
         quiet(prax.turn, d, "models/m.glb", "m", "k", views=4)
+        json.dump([{**a, "bake": {"h": 9}} if a["id"] == "m.s" else a for a in read()], open(path, "w"))
+        quiet(prax.turn, d, "models/m.glb", "m", "k", views=4)
+        assert [a.get("bake") for a in read()] == [{"h": 9} if a["id"] == "m.s" else None for a in read()], read()  # a person's, not the render's
         json.dump(read() + [{"id": "copy", "kind": "k", "subject": "x", "refs": [{"from": "m.w"}]}], open(path, "w"))
         before = read()
         assert "copy uses m.w" in quiet(prax.turn, d, "models/m.glb", "m", "k", views=2) and read() == before and os.path.exists(prax.out_png(d, "m.w"))

@@ -38,7 +38,7 @@ the same. Only --put and --subject may be given more than once. A wrong command 
 
 PROJECT is a folder with style.md (the style pack), assets.json (the manifest) and anchors/; run writes out/<id>.png,
 out/<id>.json (the exact prompt, refs and style version behind the picture) and log.tsv; bake writes baked/<id>.png
-(the picture at the size and palette the game uses, per the kind's bake: line); a sequence also gets
+(the picture at the size and palette the game uses, per the kind's bake: line and the entry's own "bake"); a sequence also gets
 baked/<seq>.sheet.png, .sheet.json, .gif and .onion.png. An ITEM is an asset id, a
 path inside PROJECT, or "/" to start a new row of a sheet. The skill's SKILL.md says how to write the two files.
 
@@ -103,6 +103,8 @@ def shape(assets):
                 wrong.append(f"{a['id']}: its files would lie outside its folder, with a slash or a drive in the {what} {a[what]!r}; use dots, bg.gate.night")
         if not isinstance(a.get("kind"), str):
             wrong.append(f"{a['id']}: no \"kind\" (one of the '## kind:' sections of style.md)")
+        if not isinstance(a.get("bake", {}), dict):
+            wrong.append(f"{a['id']}: \"bake\" is not settings like {{\"size\": 64}}")
         refs = a.get("refs", [])
         if not isinstance(refs, list):
             wrong.append(f"{a['id']}: \"refs\" is not a list: [ {{\"from\": ...}} ]")
@@ -300,6 +302,30 @@ def collisions(proj, specs, assets):
     return err, warn
 
 
+def numeric(v, low, high=math.inf):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and low <= v <= high
+
+
+BAKE = {  # what bake: and an entry's "bake" may say: the value in words, and its test
+    **dict.fromkeys(("size", "w", "h"), ("a number of pixels, 1 or more", lambda v: numeric(v, 1))),
+    **dict.fromkeys(("crop", "seamless", "glow", "align"), ("true or false", lambda v: isinstance(v, bool))),
+    "ar": ('a ratio like "5:7"', lambda v: isinstance(v, str) and bool(re.fullmatch(r"\d*\.?\d+:\d*\.?\d+", v))),
+    "resample": ('"box", "nearest" or "lanczos"', lambda v: v in ("box", "nearest", "lanczos")),
+    "palette": ('a list of hex colours, ["ff2d95", "101014"]', lambda v: isinstance(v, list) and bool(v) and all(isinstance(c, str) and good_key(c.lstrip("#")) for c in v)),
+    "colors": ("a whole number from 1 to 256", lambda v: isinstance(v, int) and numeric(v, 1, 256)),
+    "alpha": ("a number from 0 to 255", lambda v: numeric(v, 0, 255)),
+    "anchor": ("two shares of the drawing, across and down, [0.5, 0.5]", lambda v: isinstance(v, list) and len(v) == 2 and all(numeric(n, 0, 1) for n in v)),
+}
+
+
+def bake_slips(b):
+    """What bake would not understand in its settings, a kind's or an entry's."""
+    if not isinstance(b, dict):  # only a kind's: load stops at an entry's
+        return [f"its bake: is {json.dumps(b)}, not settings like {{\"size\": 64}}"]
+    return [f"bake has no {k!r}; it knows {', '.join(BAKE)}" if k not in BAKE else f"its bake {k!r} is {json.dumps(v)}, not {BAKE[k][0]}"
+            for k, v in b.items() if k not in BAKE or not BAKE[k][1](v)]
+
+
 def lint(proj, blocks, assets, specs=None):
     """Mistakes in the manifest that would waste a drawing. Returns (errors, warnings)."""
     err, warn = collisions(proj, specs or {}, assets)
@@ -313,6 +339,7 @@ def lint(proj, blocks, assets, specs=None):
             err.append(f"{aid}: the id {bad_name(aid)}")
         if "ms" in a and (isinstance(a["ms"], bool) or not isinstance(a["ms"], (int, float)) or a["ms"] <= 0):
             warn.append(f"{aid}: its ms {a['ms']!r} is no time a frame can last; give whole milliseconds, 125")
+        warn += [f"{aid}: {w}" for w in bake_slips(a.get("bake", {}))]
         if a.get("seq") and bad_name(a["seq"]):
             err.append(f"{aid}: its seq {a['seq']!r} {bad_name(a['seq'])}")
         if not a.get("subject"):
@@ -336,6 +363,8 @@ def lint(proj, blocks, assets, specs=None):
             err.append(f"{aid}: the same ref twice")
         if a.get("seq") and a.get("kind") != assets[seqs(assets)[a["seq"]][0]].get("kind"):
             err.append(f"{aid}: not the same kind as frame 0 of sequence {a['seq']} (one bake for all its frames)")
+        if a.get("seq") and "bake" in a and a["bake"] != assets[seqs(assets)[a["seq"]][0]].get("bake"):
+            warn.append(f"{aid}: its \"bake\" does nothing: that of frame 0, {seqs(assets)[a['seq']][0]}, counts for all of sequence {a['seq']}")
         if len(refs) > 1 and not all(r.get("role") for r in refs):
             warn.append(f"{aid}: {len(refs)} refs, not every one says its role")
         for r in refs:
@@ -348,6 +377,7 @@ def lint(proj, blocks, assets, specs=None):
             err.append(f"kind {kind}: \"key\" is {spec['key']!r}, not six hex digits like \"00ff00\"")
         elif "key" in spec and not spec.get("alpha"):
             warn.append(f"kind {kind}: \"key\" does nothing without \"alpha\": true")
+        warn += [f"kind {kind}: {w}" for w in bake_slips(spec.get("bake") or {})]
         if "ar" in (specs or {}).get("kind: " + kind, {}) and not re.search(fmt, blocks.get("kind: " + kind, ""), re.I):
             warn.append(f"kind {kind}: spec has an aspect ratio but the text never states the format (the model only reads the text)")
         for name in dict.fromkeys(re.findall(SLOT, blocks.get("kind: " + kind, ""))):
@@ -1820,13 +1850,12 @@ def scene(proj, out, size="1280x720", fill=None, puts=(), say=None, pixel=1, til
             s = max(W / im.width, H / im.height)
             im = im.resize((round(im.width * s), round(im.height * s)), rs)
             frame.paste(im, ((W - im.width) // 2, (H - im.height) // 2), im)
-    for p in puts:  # ITEM:x:y:h, x the centre, y the foot, h the height, all in frame pixels
+    for p in puts:  # ITEM:x:y:h, x the centre, y the foot (or both its anchor), h the height, all in frame pixels
         item, x, y, h = p.rsplit(":", 3)
         im = Image.open(pick(item)).convert("RGBA")
-        foot, (w, tall) = None, im.size
-        if old_bake.get(item) == "" and assets[item].get("seq"):  # a frame has a foot of its own, which engines get too
-            meta = json.load(open(os.path.join(proj, "baked", assets[item]["seq"] + ".sheet.json")))
-            foot = meta["anchor"]
+        foot, (w, tall) = None, im.size  # a frame, or what has an "anchor", has a foot of its own, which engines get too
+        if old_bake.get(item) == "":
+            foot = anchor_of(proj, specs, assets, item)
         im = im.resize((max(1, round(im.width * int(h) / im.height)), int(h)), rs)
         ax, ay = (round(foot[0] * im.width / w), round(foot[1] * im.height / tall)) if foot else (im.width // 2, im.height)
         frame.paste(im, (int(x) - ax, int(y) - ay), im)
@@ -1854,11 +1883,28 @@ def ar_box(w, h, ar):
     return x, y, x + round(cw), y + round(ch)
 
 
+def kept_box(im, b):
+    """The part of the model's picture that bake_one keeps: the thing without its margin, then the middle in the ratio "ar"."""
+    box = (0, 0, *im.size)
+    if not b.get("glow") and b.get("crop", True) and im.getchannel("A").getextrema()[0] < 255:  # the margin the model leaves varies
+        box = im.getchannel("A").point(lambda v: 255 if v > b.get("alpha", 128) else 0).getbbox() or box
+    if "ar" in b:  # a fixed frame (a card): crop the middle to that ratio
+        x, y, x1, y1 = ar_box(box[2] - box[0], box[3] - box[1], b["ar"])
+        box = (box[0] + x, box[1] + y, box[0] + x1, box[1] + y1)
+    return box
+
+
+def share_in(p, size, box):
+    """A point as shares of a picture of this size -> as shares of a box cut out of it; outside the box, below 0 or above 1."""
+    return [(p[i] * size[i] - box[i]) / (box[i + 2] - box[i]) for i in (0, 1)]
+
+
 def bake_one(im, b):
     """The model's picture -> the game's: crop to the thing, scale keeping its shape, palette, hard alpha, wrap, glow.
     b is the kind's bake: line, e.g. {"size": 56, "resample": "box", "palette": ["0b0710", ...], "alpha": 110}."""
     from PIL import Image, ImageChops
     im = im.convert("RGBA")
+    box = kept_box(im, b)
     if b.get("glow"):  # added in-game: the model's "black" is dark grey and its glow runs to the edge; both show as a box
         w, h = im.size
         rgb = Image.eval(im.convert("RGB"), lambda v: max(0, v - 24) * 255 // 231)
@@ -1866,10 +1912,7 @@ def bake_one(im, b):
         fade.putdata([int(255 * max(0.0, min(1.0, (0.5 - ((x / w - .5) ** 2 + (y / h - .5) ** 2) ** .5) / .2)))
                       for y in range(h) for x in range(w)])
         im = Image.composite(rgb, Image.new("RGB", (w, h)), fade).convert("RGBA")
-    elif b.get("crop", True) and im.getchannel("A").getextrema()[0] < 255:  # the margin the model leaves varies
-        im = im.crop(im.getchannel("A").point(lambda v: 255 if v > b.get("alpha", 128) else 0).getbbox() or (0, 0, *im.size))
-    if "ar" in b:  # a fixed frame (a card): crop the middle to that ratio
-        im = im.crop(ar_box(*im.size, b["ar"]))
+    im = im.crop(box)
     rs = {"box": Image.BOX, "nearest": Image.NEAREST}.get(b.get("resample"), Image.LANCZOS)
     if b.get("seamless"):  # the model does not reliably draw tiles that wrap: blend in a copy shifted by half
         n = b.get("size", min(im.size))
@@ -1920,10 +1963,15 @@ def baked_png(proj, aid):
 
 
 def bake_line(specs, assets, aid):
-    """The settings an entry is baked with, or None when its kind has no bake: line. A sequence has those of its frame 0."""
+    """The settings an entry is baked with, its own "bake" laid over its kind's bake: line, or None when it has neither.
+    A sequence has those of its frame 0. An entry's size, w or h takes the place of all three, and so do its palette or
+    colors: bake_one looks at one of each, and the kind's could be the one it looks at."""
     seq = assets[aid].get("seq")
     a = assets[seqs(assets)[seq][0]] if seq else assets[aid]
     b = specs.get("kind: " + a["kind"], {}).get("bake", {} if seq else None)
+    if "bake" in a:
+        gone = {k for one in (("size", "w", "h"), ("palette", "colors")) if set(one) & set(a["bake"]) for k in one}
+        b = {**{k: v for k, v in (b or {}).items() if k not in gone}, **a["bake"]}
     # a render's frame is the camera's, the same for every view and frame: keep it whole, nothing to align
     return {**b, "align": False, "crop": False} if a.get("render") and b is not None else b
 
@@ -1932,6 +1980,19 @@ def bake_notes(proj):
     """baked/bake.json: id -> the settings its picture was baked with."""
     path = os.path.join(proj, "baked", "bake.json")
     return json.load(open(path)) if os.path.exists(path) else {}
+
+
+def anchor_of(proj, specs, assets, aid):
+    """The point of baked/<aid>.png, in its pixels, by which it is put down: a frame has that of its sheet, a single
+    picture the "anchor" it was baked with, or None."""
+    from PIL import Image
+    if assets[aid].get("seq"):
+        return json.load(open(os.path.join(proj, "baked", assets[aid]["seq"] + ".sheet.json")))["anchor"]
+    b = bake_notes(proj).get(aid, bake_line(specs, assets, aid)) or {}
+    if "anchor" not in b:
+        return None
+    im = Image.open(out_png(proj, aid)).convert("RGBA")
+    return [round(p * side) for p, side in zip(share_in(b["anchor"], im.size, kept_box(im, b)), Image.open(baked_png(proj, aid)).size)]
 
 
 def bake_old(proj, specs, assets):
@@ -2122,10 +2183,11 @@ def bake_seq(proj, name, ids, assets, b):
     out = [bake_one(f.crop(box), {**b, "crop": False}) for f in frames]
     side = os.path.join(proj, "out", ids[0] + ".json")  # a render knows where the floor is, the same in every view
     g = json.load(open(side)).get("ground") if assets[ids[0]].get("render") and os.path.exists(side) else None
-    if g and "ar" in b:  # the floor in the whole render -> in what is left of it
-        w, h = frames[0].size
-        x0, y0, x1, y1 = ar_box(w, h, b["ar"])
-        g = [(g[0] * w - x0) / (x1 - x0), (g[1] * h - y0) / (y1 - y0)]
+    if "anchor" in b:
+        g = share_in(b["anchor"], ims[0].size, box)
+    if g and "ar" in b:  # that point in the whole picture -> in what is left of it
+        size = (box[2] - box[0], box[3] - box[1])
+        g = share_in(g, size, ar_box(*size, b["ar"]))
     write_seq(proj, name, out, [assets[i].get("ms", 125) for i in ids], ids,
               g and [round(g[0] * out[0].width), round(g[1] * out[0].height)], "turn" if assets[ids[0]].get("render") else "manifest", single=True)
 
@@ -2205,7 +2267,7 @@ def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=None):
     swap recolours exactly, "ff2d95:00e5ff,ffffff:202020" (for baked, palette pictures). Written as baked/<name>.*
     ms for every frame; without it a recoloured sequence keeps each frame's own, and the rest get 125. Refuses a frame
     that is rejected or whose bake is outdated, and notes in the sheet what it was made from (motion_old).
-    A sequence's anchor (a render's floor point) carries over: a recolour keeps it, bob squashes about it."""
+    An anchor (a sequence's, a render's floor point, a still's own) carries over: a recolour keeps it, bob squashes about it."""
     import math
     from PIL import Image, ImageChops
     _, specs, assets, _ = load(proj)
@@ -2231,6 +2293,8 @@ def motion(proj, src, name, bob=0.0, frames=4, swap="", ms=None):
     if src in seqs(assets) and os.path.exists(side):
         meta = json.load(open(side))
         anchor = meta["anchor"] if [meta["frames"][0]["w"], meta["frames"][0]["h"]] == list(ims[0].size) else None
+    elif baked and "anchor" in (bake_line(specs, assets, ids[0]) or {}):
+        anchor = anchor_of(proj, specs, assets, ids[0])
     if bob:
         im, W, H, each = ims[0], ims[0].width, ims[0].height, [125] * frames
         hard = not any(im.getchannel("A").histogram()[1:255])  # pixel art: keep the pixels square
@@ -2292,8 +2356,9 @@ def extruded(im, e):
 
 def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
     """baked/ -> atlas pages + TexturePacker JSON (hash), which PixiJS and Phaser load: each frame's rectangle, a pivot
-    (also as "anchor", the key Pixi reads) and duration in ms for sequence frames; sequences under "animations";
-    several pages linked by meta.related_multi_packs. Packing is shelves, tallest first; a sequence stays on one page.
+    (also as "anchor", the key Pixi reads) for sequence frames and what has an "anchor", and duration in ms for sequence
+    frames; sequences under "animations"; several pages linked by meta.related_multi_packs, which only PixiJS follows, so
+    atlas.json then lists them all for Phaser's load.multiatlas. Packing is shelves, tallest first; a sequence stays on one page.
     Every picture is extruded (its edge repeated) and padded. godot: also a Godot 4 SpriteFrames .tres per page."""
     from PIL import Image
     _, specs, assets, _ = load(proj)
@@ -2303,18 +2368,20 @@ def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
     baked, given, out = os.path.join(proj, "baked"), out, out or os.path.join(proj, "export")
     old_bake = bake_old(proj, specs, assets)
     groups = []  # ([(frame name, picture, extra json)], sequence name or None)
+    pivot = lambda at, w, h: {"x": round(at[0] / w, 4), "y": round(at[1] / h, 4)}
     for aid, a in assets.items():
         src, dst = out_png(proj, aid), os.path.join(baked, aid + ".png")
         if not os.path.exists(src):
             print(f"{aid}\tnot drawn")
         elif old_bake[aid] == "not baked":
-            print(f"{aid}\tNOT BAKED" + ("" if specs.get("kind: " + a["kind"], {}).get("bake") else
+            print(f"{aid}\tNOT BAKED" + ("" if specs.get("kind: " + a["kind"], {}).get("bake") or a.get("bake") else
                                          f" (kind {a['kind']} has no bake: line)") + ", left out")
         else:
             if old_bake[aid] not in ("", OLD_SEQ):  # the sheet has a line of its own below
                 print(f"{aid}\tSTALE BAKE: {old_bake[aid]}, run bake")
             if not a.get("seq"):
-                groups.append(([(aid, Image.open(dst).convert("RGBA"), {})], None))
+                im, at = Image.open(dst).convert("RGBA"), anchor_of(proj, specs, assets, aid)
+                groups.append(([(aid, im, {"pivot": pivot(at, *im.size)} if at else {})], None))
     for name, ids in seqs(assets).items():
         if not os.path.exists(os.path.join(baked, name + ".sheet.json")) and all(os.path.exists(baked_png(proj, i)) for i in ids):
             print(f"{name}\tNOT BAKED: it has no sheet (a bake cut off?), left out; run bake")
@@ -2335,8 +2402,7 @@ def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
             continue
         sheet = Image.open(os.path.join(baked, meta["image"])).convert("RGBA")
         groups.append(([(fr["id"], sheet.crop((fr["x"], fr["y"], fr["x"] + fr["w"], fr["y"] + fr["h"])),
-                         {"pivot": {"x": round(meta["anchor"][0] / fr["w"], 4), "y": round(meta["anchor"][1] / fr["h"], 4)},
-                          "duration": fr["ms"]}) for fr in meta["frames"]], name))
+                         {"pivot": pivot(meta["anchor"], fr["w"], fr["h"]), "duration": fr["ms"]}) for fr in meta["frames"]], name))
 
     names = [n for frames, _ in groups for n, _, _ in frames]
     twice = sorted({n for n in names if names.count(n) > 1})
@@ -2371,28 +2437,30 @@ def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
         if name:
             page[2][name] = [n for n, _, _ in frames]
     if not pages:
-        sys.exit("export: nothing baked yet; " + ("run bake first" if any("bake" in b for b in specs.values()) or seqs(assets) else
+        sys.exit("export: nothing baked yet; " + ("run bake first" if any("bake" in b for b in [*specs.values(), *assets.values()]) or seqs(assets) else
                                                   "no kind has a bake: line, so bake has nothing to do: add one to style.md, then run bake"))
     stems = ["atlas"] if len(pages) == 1 else [f"atlas-{i}" for i in range(len(pages))]
     os.makedirs(out, exist_ok=True)
     old = [f for f in os.listdir(out) if re.fullmatch(r"atlas(-\d+)?\.(png|json|tres)", f)]
     ours = {f for f in old if not given or by_export(out, f)}  # export/ is ours, any other folder may not be
     want = [stem + ext for stem, page in zip(stems, pages) for ext in (".png", ".json", ".tres")[:3 if godot and page[2] else 2]]
+    want += ["atlas.json"] if len(pages) > 1 else []
     theirs = [f for f in want if f not in ours and os.path.lexists(os.path.join(out, f))]  # Atlas.png is atlas.png on macOS
     if theirs:
         sys.exit(f"export: {', '.join(sorted(theirs))} in {out} is not from an earlier export, and would be replaced; give another --out or move it")
     for f in ours:  # an earlier export may have had more pages
         os.remove(os.path.join(out, f))
+    textures = []
     for stem, (_, items, anims) in zip(stems, pages):
         W = max(x + im.width + 2 * extrude for _, im, _, x, _ in items)
         H = max(y + im.height + 2 * extrude for _, im, _, _, y in items)
         atlas, frames = Image.new("RGBA", (W, H)), {}
         for n, im, extra, x, y in items:
             atlas.paste(extruded(im, extrude), (x, y))
-            pivot = {"anchor": extra["pivot"]} if "pivot" in extra else {}
+            anchor = {"anchor": extra["pivot"]} if "pivot" in extra else {}
             frames[n] = {"frame": {"x": x + extrude, "y": y + extrude, "w": im.width, "h": im.height}, "rotated": False,
                          "trimmed": False, "spriteSourceSize": {"x": 0, "y": 0, "w": im.width, "h": im.height},
-                         "sourceSize": {"w": im.width, "h": im.height}, **extra, **pivot}
+                         "sourceSize": {"w": im.width, "h": im.height}, **extra, **anchor}
         meta = {"app": "praxinoscope", "version": "1.0", "image": stem + ".png", "format": "RGBA8888",
                 "size": {"w": W, "h": H}, "scale": "1"}
         if len(pages) > 1:
@@ -2401,7 +2469,14 @@ def export(proj, out=None, maxside=2048, pad=2, extrude=1, godot=False):
         atlas.save(os.path.join(out, stem + ".png"))  # after the .json, which says whose it is
         if godot and anims:
             godot_frames(os.path.join(out, stem + ".tres"), stem + ".png", anims, frames)
+        textures.append({"image": stem + ".png", "format": "RGBA8888", "size": {"w": W, "h": H}, "scale": 1,
+                         "frames": [{"filename": n, **f} for n, f in frames.items()]})
         print(f"{os.path.join(out, stem)}.png\t{W}x{H}\t{len(frames)} frames\t{len(anims)} sequences")
+    if len(pages) > 1:  # Phaser does not follow related_multi_packs. It keeps what else a texture says, the last one's of a key: one says it
+        textures[0]["animations"] = {name: ids for _, _, anims in pages for name, ids in anims.items()}
+        with open(os.path.join(out, "atlas.json"), "w") as f:
+            json.dump({"textures": textures, "meta": {"app": "praxinoscope", "version": "1.0"}}, f, indent=1)
+        print(f"{os.path.join(out, 'atlas')}.json\tall {len(pages)} pages, for Phaser's load.multiatlas")
 
 
 def with_ending(folder, end):
@@ -2423,7 +2498,8 @@ def by_export(folder, name):
             if not head.startswith('[gd_resource type="SpriteFrames" ') or TRES_PAGE.format(os.path.basename(stem) + ".png") not in head:
                 return False
         with open(stem + ".json") as f:
-            return json.load(f)["meta"]["app"] == "praxinoscope"
+            meta = json.load(f)["meta"]
+            return meta["app"] == "praxinoscope" and (ext == ".json" or "image" in meta)  # without: the list of all pages, which has no picture
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -2562,6 +2638,8 @@ def turn(proj, model, name, kind, views=8, angle=30.0, ortho=True, size=512, act
                     say = f"rendered by Blender from {rel}, view {v}/{views}, camera {angle} degrees down" + \
                           (f", {action} frame {k}" if action else "")
                     a = {"id": aid, "kind": kind, "subject": say, "render": render}
+                    if "bake" in assets.get(aid, {}):  # the person's, not the render's
+                        a["bake"] = assets[aid]["bake"]
                     if action:
                         a.update(seq=aid.rsplit(".", 1)[0], ms=res["ms"])
                     new.append(a)
