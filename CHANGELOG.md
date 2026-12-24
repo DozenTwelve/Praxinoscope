@@ -1,9 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.5] - 2026-12-24
 
 Five gaps that drawing Neon's second art set (ink) showed. Existing projects bake and export byte for byte as before.
 
+- **Changed:** `run` ends with exit status 1 when a picture it was asked for is still missing (a limit, a failure, blocked), and names those it will not try again. It was 0, so `run && bake` went on with half a set. A script that relied on 0 has to allow for it.
 - `check` names a picture with a soft hole in it: light grey or white parts inside the drawing that Codex's image tool took away with the background. Three of ink's 65 pictures had one and `check` said OK. On the 546 pictures of the test projects and the two demo sets it names those three and no other. `"fill": "cfcfcf"` in an entry's `"bake"` puts a colour behind them.
 - `run` prints Codex's own words once when it starts to wait or stops, `Codex says: Your workspace is out of credits. Add credits to continue.`; until now it only guessed "usage limit?" and the sentence stood in `log.tsv`. What looks like a key is masked. When it waits, retries and stops is unchanged.
 - `"bake": {"crop": "prop.bar"}`: an entry can be cropped like another one, so a smashed bar that lost its stools stays where the whole one stood instead of being cropped to what is left. When the other is redrawn, rejected or cropped another way, this bake is out of date and says so. `lint` names an id that is not there, a circle and sizes that do not match.

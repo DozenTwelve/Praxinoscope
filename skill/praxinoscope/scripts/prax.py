@@ -4,6 +4,7 @@
     python3 prax.py run   PROJECT [--only ID,ID] [--par 3] [--wait SECONDS] [--stale 0|1] [--effort low]
                                        [--backend codex|openrouter|fal|openai] [--model M] [--edit M] [--quality Q]   # for this run only
                                        # --wait: at a limit, sleep that long and go on; without it, stop. --effort: Codex's
+                                       # exit status 1 when a picture it was asked for is still missing at the end
     uv run --with pillow prax.py run PROJECT ...   # the same; every backend but codex may need Pillow to make a PNG
     python3 prax.py status PROJECT
     python3 prax.py lint  PROJECT
@@ -1515,7 +1516,7 @@ def locked(folder, cmd, busy=None):
 def run(proj, args):
     with locked(proj, "run", f"run: another run is already drawing in {proj} (or waiting for a limit, with --wait). Nothing was "
                 "drawn or moved; let it finish, or stop it first"):
-        batch(proj, args)
+        return batch(proj, args)
 
 
 def never(proj, assets, aid, blocked):
@@ -1584,6 +1585,7 @@ def only_complete(proj, assets, first, outdated, blocked, only, redraw):
 
 
 def batch(proj, args):
+    """Draws what is missing. Returns the entries it was asked for that still have no picture."""
     par, wait_s = int(args.get("par", 3)), int(args.get("wait", 0))
     lock = threading.Lock()
     blocks, specs, assets, version = load(proj)
@@ -1734,12 +1736,16 @@ def batch(proj, args):
                 else "only failures: usage limit?"
         print((f"STOPPED ({why}) " if quota.is_set() else "finished ") + (f"- not drawn: {', '.join(left)}" if left else ""),
               flush=True)
+        missing = [k for k, a in assets.items() if (only is None or k in only) and not a.get("render") and not os.path.exists(out_png(proj, k))]
+        rest = [k for k in missing if k not in left and k not in unsure]
+        if rest:  # blocked, now or in an earlier run, or rejected since: a run does not try these again by itself
+            print(f"no picture either, and not tried again: {', '.join(rest)} (see status)")
         if unsure:
             print(f"may have been charged, but no picture was filed, so not sent again: {', '.join(unsure)}. Look at the "
                   "account's activity page or the server's log; running again draws, and pays for, them once more: the person decides")
         if costs:
             print(f"cost: ${sum(costs):.4f}, as reported for {len(costs)} calls")
-        return
+        return missing
 
 
 def open_log(proj):
@@ -3603,7 +3609,7 @@ if __name__ == "__main__":
     cmd, pos, opts = command_line(sys.argv[1:])
     proj = pos[0]
     if cmd == "run":
-        run(proj, opts)
+        sys.exit(1 if run(proj, opts) else 0)  # so that "run && bake" stops
     elif cmd == "status":
         status(proj)
     elif cmd == "lint":

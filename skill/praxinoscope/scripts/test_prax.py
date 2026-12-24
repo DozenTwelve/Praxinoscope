@@ -1432,6 +1432,12 @@ def test_a_slip_in_only_draws_nothing_and_zero_is_off():
             p = px("run", d, "--only", only)
             assert p.returncode and "--only" in p.stderr and not os.path.exists(os.path.join(d, "calls")), p
         assert px("run", d, "--only=a", "--stale=0").returncode == 0 and calls() == 1
+        both = [{"id": i, "kind": "s", "subject": "x"} for i in "ab"]  # "run && bake" must not go on with half a set
+        json.dump(both, open(os.path.join(d, "assets.json"), "w"))
+        open(os.path.join(d, "log.tsv"), "a").write("01-01 00:00:00\tb\tBLOCKED\t1s\n")
+        p = px("run", d)
+        assert p.returncode == 1 and "not tried again: b" in p.stdout and not p.stderr and calls() == 1, p
+        assert px("run", d, "--only", "a").returncode == 0  # what it was not asked for does not count
         json.dump([{"id": "a", "kind": "s", "subject": "other"}], open(os.path.join(d, "assets.json"), "w"))
         px("run", d, "--stale", "0")
         assert calls() == 1 and not os.path.exists(os.path.join(d, "_rejected"))
