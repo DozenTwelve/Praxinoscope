@@ -1,6 +1,6 @@
 # More pictures
 
-These pictures go with the steps in the [main README](../README.md). [`build.py`](build.py) rebuilds all of them except the review-page screenshot: `uv run --with pillow showcase/build.py`. [`reddit.py`](reddit.py) builds the Reddit gallery cards from the same folders (output is not committed).
+These pictures go with the steps in the [main README](../README.md). [`build.py`](build.py) rebuilds all of them except the review-page screenshot, the banner and the social preview: `uv run --with pillow showcase/build.py`. It needs Blender and the test projects' pictures, which are not committed. [`reddit.py`](reddit.py) builds the Reddit gallery cards from the same folders (output is not committed).
 
 ## Explore and narrow
 
@@ -51,7 +51,7 @@ A hand of the card game's cards at the size they have on screen:
 
 ![a hand of card-game cards](img/cards-hand.webp)
 
-Neon's baked sprites in a test room at 480×270, shown 3×:
+Neon's sprites in a test room at 480×270, shown 3× (made small by that project's own `post.py`, not by `bake`):
 
 ![a test room built from baked sprites](img/neon-room.webp)
 
